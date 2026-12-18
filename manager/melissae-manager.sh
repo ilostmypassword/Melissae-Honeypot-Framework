@@ -523,9 +523,9 @@ cmd_start() {
     if ! ensure_compose_cmd; then return 1; fi
     local crl_before="" crl_refreshed=0
     if [ -f "$PKI_DIR/ca.crt" ]; then
-        crl_before=$(cksum < "$CRL_FILE" 2>/dev/null || true)
+        crl_before=$(cksum "$CRL_FILE" 2>/dev/null || true)
         _ensure_crl || warn "Could not refresh the certificate revocation list"
-        [ "$(cksum < "$CRL_FILE" 2>/dev/null || true)" != "$crl_before" ] && crl_refreshed=1
+        [ "$(cksum "$CRL_FILE" 2>/dev/null || true)" != "$crl_before" ] && crl_refreshed=1
     fi
     if ! _ensure_mongo_auth; then
         error "MongoDB authentication setup failed — services not started"
