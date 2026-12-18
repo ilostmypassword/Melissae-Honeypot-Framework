@@ -12,9 +12,11 @@ import yaml
 from pymongo import MongoClient, UpdateOne
 from pymongo.errors import PyMongoError
 
-from mql import match_log
+from melissae_config import mongo_uri
 
-MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
+from mql import _eval as _eval_query, compile_query
+
+MONGO_URI = mongo_uri()
 DB_NAME = os.getenv("MONGO_DB", "melissae")
 RULES_DIR = os.getenv("MELISSAE_RULES_DIR",
                       str(Path(__file__).resolve().parent.parent.parent / "rules"))
@@ -242,7 +244,7 @@ def _fetch_logs(db, lookback: timedelta) -> List[Dict]:
         "$or": [
             {"timestamp": {"$gte": cutoff_iso}},
             {"ingested_at": {"$gte": cutoff_iso}},
-            {"date": {"$gte": cutoff_date}},
+            {"timestamp": {"$exists": False}, "date": {"$gte": cutoff_date}},
         ]
     }
     # Sort newest-first before applying the cap: without it Mongo returns an
@@ -262,17 +264,24 @@ def _fetch_logs(db, lookback: timedelta) -> List[Dict]:
 
 
 # Run a single rule against the DB; returns (alerts_emitted, groups_triggered)
-def execute_rule(rule: Dict, db, now: datetime) -> Tuple[int, int]:
+def execute_rule(rule: Dict, db, now: datetime,
+                 logs_cache: Optional[Dict[timedelta, List[Dict]]] = None) -> Tuple[int, int]:
     if not rule.get("enabled", True):
         return (0, 0)
 
     lookback = parse_lookback(rule.get("lookback", "5m"))
-    logs = _fetch_logs(db, lookback)
+    if logs_cache is not None and lookback in logs_cache:
+        logs = logs_cache[lookback]
+    else:
+        logs = _fetch_logs(db, lookback)
+        if logs_cache is not None:
+            logs_cache[lookback] = logs
 
+    tree = compile_query(rule["mql"])
     matched: List[Dict] = []
     for log in logs:
         try:
-            if match_log(log, rule["mql"]):
+            if _eval_query(tree, log):
                 matched.append(log)
         except Exception as e:
             # Skip the offending log; aborting here would let a single
@@ -397,8 +406,9 @@ def run_due_rules(now: Optional[datetime] = None,
 
     due = [r for r in rules if r["enabled"] and cron_matches(r["schedule"], now)]
     total_alerts = 0
+    logs_cache: Dict[timedelta, List[Dict]] = {}
     for rule in due:
-        emitted, _groups = execute_rule(rule, db, now)
+        emitted, _groups = execute_rule(rule, db, now, logs_cache)
         total_alerts += emitted
 
     return {"due": len(due), "executed": len(due), "alerts": total_alerts}

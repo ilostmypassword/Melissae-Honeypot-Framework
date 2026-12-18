@@ -1,0 +1,9 @@
+# Runtime state of an installed agent (never committed)
+config/
+certs/
+data/
+logs/
+daemon/.venv/
+daemon/agent.pid
+daemon/agent.log
+__pycache__/

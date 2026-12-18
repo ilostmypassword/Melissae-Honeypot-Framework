@@ -4,6 +4,7 @@ services:
     image: mongo:4.4
     container_name: melissae_mongo
     restart: unless-stopped
+    command: ["mongod", "${MONGO_AUTH:---noauth}"]
     volumes:
       - mongo_data:/data/db
     ports:
@@ -16,7 +17,7 @@ services:
     container_name: melissae_api
     restart: unless-stopped
     environment:
-      - MONGO_URI=mongodb://melissae_mongo:27017
+      - MONGO_URI=${MONGO_URI_INTERNAL:-mongodb://melissae_mongo:27017}
       - MONGO_DB=melissae
       - MELISSAE_RULES_DIR=/rules
       - INSPEKTOR_URL=http://melissae_inspektor:8088
@@ -45,6 +46,7 @@ services:
       - ./pki/ca/ca.crt:/etc/nginx/ssl/ca.crt:ro
       - ./pki/ca/certs/manager/manager.crt:/etc/nginx/ssl/manager.crt:ro
       - ./pki/ca/certs/manager/manager.key:/etc/nginx/ssl/manager.key:ro
+      - ./pki/ca/certs/manager:/etc/nginx/ssl/manager-pki:ro
     depends_on:
       - melissae_api
       - melissae_mongo
@@ -57,7 +59,7 @@ services:
     restart: unless-stopped
     profiles: ["inspektor"]
     environment:
-      - MONGO_URI=mongodb://melissae_mongo:27017
+      - MONGO_URI=${MONGO_URI_INTERNAL:-mongodb://melissae_mongo:27017}
       - MONGO_DB=melissae
       - AWS_REGION=${AWS_REGION:-us-east-1}
       - BEDROCK_MODEL_ID=${BEDROCK_MODEL_ID:-anthropic.claude-3-5-sonnet-20240620-v1:0}

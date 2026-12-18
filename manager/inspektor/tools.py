@@ -27,6 +27,16 @@ def _as_json(value) -> str:
         return str(value)
 
 
+_UNTRUSTED_OPEN = "<untrusted_honeypot_data>"
+_UNTRUSTED_CLOSE = "</untrusted_honeypot_data>"
+_UNTRUSTED_TAG_RE = re.compile(r"<\s*/?\s*untrusted_honeypot_data\s*>", re.IGNORECASE)
+
+
+def _untrusted(text: str) -> str:
+    cleaned = _UNTRUSTED_TAG_RE.sub("[tag removed]", text)
+    return f"{_UNTRUSTED_OPEN}\n{cleaned}\n{_UNTRUSTED_CLOSE}"
+
+
 @tool
 def get_global_stats() -> str:
     """Return an overview of the current threat landscape: total tracked IPs,
@@ -64,13 +74,13 @@ def get_global_stats() -> str:
     def top(d: Dict[str, int], n: int) -> Dict[str, int]:
         return dict(sorted(d.items(), key=lambda kv: -kv[1])[:n])
 
-    return _as_json({
+    return _untrusted(_as_json({
         "total_tracked_ips": len(threats),
         "verdict_counts": counts,
         "top_countries": top(countries, 8),
         "top_mitre": top(mitre, 10),
         "top_rules": top(rules, 10),
-    })
+    }))
 
 
 @tool
@@ -113,7 +123,7 @@ def list_threats(verdict: str = "", limit: int = 20) -> str:
             "first_seen": t.get("first_seen"),
             "last_seen": t.get("last_seen"),
         })
-    return _as_json(out)
+    return _untrusted(_as_json(out))
 
 
 @tool
@@ -129,8 +139,8 @@ def get_threat(ip: str) -> str:
     except PyMongoError as e:
         return f"Database error: {e}"
     if not threat:
-        return f"No threat record found for {ip}."
-    return _as_json(threat)
+        return _untrusted(f"No threat record found for {ip}.")
+    return _untrusted(_as_json(threat))
 
 
 @tool
@@ -155,7 +165,7 @@ def get_killchain(ip: str) -> str:
         return f"Database error while reading kill-chain: {e}"
 
     if not logs:
-        return f"No raw events found for {ip}."
+        return _untrusted(f"No raw events found for {ip}.")
 
     lines: List[str] = []
     for entry in logs:
@@ -167,8 +177,8 @@ def get_killchain(ip: str) -> str:
             parts.append(f"user={entry['user']}")
         if entry.get("user-agent"):
             parts.append(f"ua={entry['user-agent']}")
-        lines.append(" | ".join(p for p in parts if p))
-    return "\n".join(lines)
+        lines.append(" | ".join(str(p) for p in parts if p))
+    return _untrusted("\n".join(lines))
 
 
 @tool
@@ -195,7 +205,7 @@ def get_recent_alerts(limit: int = 30) -> str:
         )
     except PyMongoError as e:
         return f"Database error: {e}"
-    return _as_json(docs)
+    return _untrusted(_as_json(docs))
 
 
 @tool
@@ -227,8 +237,8 @@ def search_logs(field: str, value: str, limit: int = 25) -> str:
     except PyMongoError as e:
         return f"Database error: {e}"
     if not docs:
-        return f"No logs found for {f}={value}."
-    return _as_json(docs)
+        return _untrusted(f"No logs found for {f}={value}.")
+    return _untrusted(_as_json(docs))
 
 
 @tool
@@ -248,7 +258,7 @@ def get_agents() -> str:
         )
     except PyMongoError as e:
         return f"Database error: {e}"
-    return _as_json(docs)
+    return _untrusted(_as_json(docs))
 
 
 @tool
@@ -300,7 +310,7 @@ def get_log_overview(top_ips: int = 15) -> str:
     except PyMongoError:
         tracked = set()
 
-    return _as_json({
+    return _untrusted(_as_json({
         "total_events": total,
         "distinct_source_ips": distinct_ips,
         "tracked_in_threats": len(tracked),
@@ -317,7 +327,7 @@ def get_log_overview(top_ips: int = 15) -> str:
             }
             for d in top
         ],
-    })
+    }))
 
 
 # Skills are loaded on demand so the system prompt only carries a short index

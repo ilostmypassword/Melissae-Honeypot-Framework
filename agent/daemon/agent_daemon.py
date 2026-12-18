@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import signal
+import socket
 import sqlite3
 import ssl
 import subprocess
@@ -11,7 +12,7 @@ import sys
 import threading
 import time
 from datetime import datetime, timezone
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 
 import requests
@@ -154,10 +155,105 @@ class PushClient:
         resp.raise_for_status()
         return resp.json()
 
+HEALTH_SOCKET_TIMEOUT = 10
+HEALTH_MAX_CONNECTIONS = 256
+HEALTH_MAX_CONNECTIONS_PER_IP = 4
+
+
+class MTLSHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, server_address, handler_cls, ssl_context: ssl.SSLContext,
+                 max_connections: int = HEALTH_MAX_CONNECTIONS,
+                 max_per_ip: int = HEALTH_MAX_CONNECTIONS_PER_IP,
+                 socket_timeout: float = HEALTH_SOCKET_TIMEOUT):
+        self.ssl_context = ssl_context
+        self.socket_timeout = socket_timeout
+        self.max_connections = max_connections
+        self.max_per_ip = max_per_ip
+        self._conn_lock = threading.Lock()
+        self._active_total = 0
+        self._active_by_ip: dict = {}
+        super().__init__(server_address, handler_cls)
+
+    def _acquire_slot(self, ip: str) -> bool:
+        with self._conn_lock:
+            if (self._active_total >= self.max_connections
+                    or self._active_by_ip.get(ip, 0) >= self.max_per_ip):
+                return False
+            self._active_total += 1
+            self._active_by_ip[ip] = self._active_by_ip.get(ip, 0) + 1
+            return True
+
+    def _release_slot(self, ip: str) -> None:
+        with self._conn_lock:
+            self._active_total -= 1
+            remaining = self._active_by_ip.get(ip, 1) - 1
+            if remaining > 0:
+                self._active_by_ip[ip] = remaining
+            else:
+                self._active_by_ip.pop(ip, None)
+
+    def process_request(self, request, client_address):
+        ip = client_address[0] if client_address else ''
+        if not self._acquire_slot(ip):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._release_slot(ip)
+            self.shutdown_request(request)
+            raise
+
+    def process_request_thread(self, request, client_address):
+        conn = request
+        try:
+            request.settimeout(self.socket_timeout)
+            conn = self.ssl_context.wrap_socket(request, server_side=True)
+            self.finish_request(conn, client_address)
+        except (ssl.SSLError, OSError):
+            pass
+        except Exception:
+            self.handle_error(conn, client_address)
+        finally:
+            self.shutdown_request(conn)
+            self._release_slot(client_address[0] if client_address else '')
+
+
 class HealthHandler(BaseHTTPRequestHandler):
     agent_state = {}
     compose_cmd = None
     expected_manager_cn = None
+    timeout = HEALTH_SOCKET_TIMEOUT
+    manager_cn_guessed = False
+    config = None
+    last_cn_discovery = 0.0
+    discovery_lock = threading.Lock()
+
+    def _is_manager(self) -> bool:
+        expected_cn = self.__class__.expected_manager_cn
+        peer_cn = self._peer_cn()
+        if not peer_cn:
+            return False
+        if expected_cn and peer_cn == expected_cn:
+            return True
+        cls = self.__class__
+        if not cls.manager_cn_guessed:
+            return False
+        if '.' in peer_cn or ':' in peer_cn:
+            return True
+        with cls.discovery_lock:
+            if time.monotonic() - cls.last_cn_discovery < MANAGER_CN_RETRY_SECONDS:
+                return False
+            cls.last_cn_discovery = time.monotonic()
+            cn = discover_manager_cn(cls.config) if cls.config else None
+            if not cn:
+                return False
+            log.info(f"Manager certificate CN discovered: '{cn}'")
+            cls.expected_manager_cn = cn
+            cls.manager_cn_guessed = False
+        return peer_cn == cn
 
     def _peer_cn(self) -> str:
         try:
@@ -176,6 +272,9 @@ class HealthHandler(BaseHTTPRequestHandler):
         if self.path != '/health':
             self.send_error(404)
             return
+        if not self._is_manager():
+            self._json_response(403, {'error': 'Caller is not the manager'})
+            return
         state = self.__class__.agent_state
         body = json.dumps(state, default=str).encode()
         self.send_response(200)
@@ -189,14 +288,19 @@ class HealthHandler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
 
-        expected_cn = self.__class__.expected_manager_cn
-        peer_cn = self._peer_cn()
-        if not expected_cn or peer_cn != expected_cn:
-            log.warning(f"/command rejected: peer CN '{peer_cn}' != expected '{expected_cn}'")
+        if not self._is_manager():
+            log.warning(f"/command rejected: peer CN '{self._peer_cn()}' "
+                        f"!= expected '{self.__class__.expected_manager_cn}'")
             self._json_response(403, {'error': 'Caller is not the manager'})
             return
 
-        content_length = int(self.headers.get('Content-Length', 0))
+        try:
+            content_length = int(self.headers.get('Content-Length', 0))
+        except ValueError:
+            content_length = -1
+        if content_length < 0:
+            self._json_response(400, {'error': 'Invalid Content-Length'})
+            return
         if content_length > 4096:
             self._json_response(413, {'error': 'Payload too large'})
             return
@@ -205,6 +309,9 @@ class HealthHandler(BaseHTTPRequestHandler):
             raw = self.rfile.read(content_length)
             data = json.loads(raw)
         except (json.JSONDecodeError, ValueError):
+            self._json_response(400, {'error': 'Invalid JSON'})
+            return
+        if not isinstance(data, dict):
             self._json_response(400, {'error': 'Invalid JSON'})
             return
 
@@ -299,6 +406,37 @@ class HealthHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
+MANAGER_CN_RETRY_SECONDS = 300
+
+
+def discover_manager_cn(config: dict):
+    mgr_cfg = config['manager']
+    url = mgr_cfg.get('url', '')
+    hostport = url.split('://', 1)[-1].split('/', 1)[0]
+    if hostport.startswith('['):
+        host, _, rest = hostport[1:].partition(']')
+        port = rest.lstrip(':') or '443'
+    else:
+        host, _, port = hostport.partition(':')
+        port = port or '443'
+    if not host:
+        return None
+    try:
+        ctx = ssl.create_default_context(cafile=mgr_cfg['ca_cert'])
+        ctx.load_cert_chain(config['agent']['cert'], config['agent']['key'])
+        with socket.create_connection((host, int(port)), timeout=5) as sock:
+            with ctx.wrap_socket(sock, server_hostname=host) as tls:
+                cert = tls.getpeercert()
+    except (OSError, ValueError, ssl.SSLError) as e:
+        log.debug(f"Manager CN discovery failed: {e}")
+        return None
+    for rdn in cert.get('subject', ()):
+        for key, value in rdn:
+            if key == 'commonName' and value:
+                return value
+    return None
+
+
 def start_health_server(config: dict, agent_state: dict):
     agent_cfg = config['agent']
     mgr_cfg = config['manager']
@@ -306,7 +444,14 @@ def start_health_server(config: dict, agent_state: dict):
 
     HealthHandler.agent_state = agent_state
 
+    HealthHandler.config = config
     expected_cn = mgr_cfg.get('expected_cn')
+    if not expected_cn:
+        expected_cn = discover_manager_cn(config)
+        if expected_cn:
+            log.info(f"Manager certificate CN discovered: '{expected_cn}'")
+    HealthHandler.manager_cn_guessed = not expected_cn
+    HealthHandler.last_cn_discovery = time.monotonic()
     if not expected_cn:
         url = mgr_cfg.get('url', '')
         host = url.split('://', 1)[-1].split('/', 1)[0].split(':', 1)[0]
@@ -330,8 +475,7 @@ def start_health_server(config: dict, agent_state: dict):
     ctx.verify_mode = ssl.CERT_REQUIRED
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
 
-    server = HTTPServer(('0.0.0.0', port), HealthHandler)
-    server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    server = MTLSHTTPServer(('0.0.0.0', port), HealthHandler, ctx)
 
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

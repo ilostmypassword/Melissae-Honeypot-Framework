@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import ssl
 import urllib.request
 from datetime import datetime, timezone
@@ -9,7 +10,9 @@ from datetime import datetime, timezone
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
-MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
+from melissae_config import mongo_uri
+
+MONGO_URI = mongo_uri()
 DB_NAME = os.getenv("MONGO_DB", "melissae")
 
 CERTS_DIR = os.getenv("MELISSAE_CERTS_DIR",
@@ -54,10 +57,41 @@ def poll_agent(agent: dict, ssl_ctx: ssl.SSLContext) -> dict:
             "error": str(e),
         }
 
+_AGENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def purge_delivered_agent_keys(db) -> None:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    try:
+        db["enrollment_tokens"].delete_many({"expires_at": {"$lte": now_iso}})
+        waiting = {d.get("agent_id") for d in db["enrollment_tokens"].find({}, {"agent_id": 1})}
+        delivered = db["agents"].find({"status": {"$nin": ["pending", None]}}, {"agent_id": 1})
+        agent_ids = [d.get("agent_id") for d in delivered]
+    except PyMongoError as e:
+        print(f"[health_poller] key cleanup skipped: {e}")
+        return
+
+    certs_root = os.path.realpath(os.path.join(CERTS_DIR, "certs"))
+    for agent_id in agent_ids:
+        if not isinstance(agent_id, str) or not _AGENT_ID_RE.match(agent_id):
+            continue
+        if agent_id in waiting or agent_id == "manager":
+            continue
+        key_path = os.path.realpath(os.path.join(certs_root, agent_id, f"{agent_id}.key"))
+        if not key_path.startswith(certs_root + os.sep) or not os.path.isfile(key_path):
+            continue
+        try:
+            os.remove(key_path)
+            print(f"[health_poller] removed delivered private key of agent {agent_id}")
+        except OSError as e:
+            print(f"[health_poller] cannot remove {key_path}: {e}")
+
+
 def main():
     try:
         client = MongoClient(MONGO_URI)
         db = client[DB_NAME]
+        purge_delivered_agent_keys(db)
         agents = list(db["agents"].find({"host": {"$exists": True}}))
     except PyMongoError as e:
         print(f"[health_poller] MongoDB error: {e}")

@@ -47,11 +47,41 @@ export const mdComponents = {
       {children}
     </td>
   ),
-  a: ({ children, href }) => (
-    <a href={href} className="text-accent hover:text-accent-hover underline" target="_blank" rel="noreferrer">
-      {children}
-    </a>
-  ),
+  a: ({ children, href }) => {
+    if (!isTrustedLink(href)) {
+      return (
+        <span className="text-text-secondary">
+          {children}
+          {href && String(children) !== href ? <code className="ml-1 font-mono text-[11px] text-text-muted">{href}</code> : null}
+        </span>
+      )
+    }
+    return (
+      <a href={href} className="text-accent hover:text-accent-hover underline" target="_blank" rel="noopener noreferrer">
+        {children}
+      </a>
+    )
+  },
+}
+
+const TRUSTED_LINK_HOSTS = [
+  'attack.mitre.org',
+  'cve.mitre.org',
+  'www.cve.org',
+  'nvd.nist.gov',
+  'www.cisa.gov',
+  'melissae-documentation.readthedocs.io',
+]
+
+export function isTrustedLink(href) {
+  if (!href) return false
+  try {
+    const url = new URL(href)
+    if (url.protocol !== 'https:') return false
+    return TRUSTED_LINK_HOSTS.includes(url.hostname.toLowerCase())
+  } catch {
+    return false
+  }
 }
 
 

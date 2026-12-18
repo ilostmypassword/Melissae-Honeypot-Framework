@@ -1,4 +1,5 @@
 import re
+from functools import lru_cache
 from typing import Dict, Iterable, List, Optional, Tuple
 
 _FIELD_GETTERS = {
@@ -146,18 +147,24 @@ def _eval(node: Tuple, log: Dict) -> bool:
     return False
 
 
+@lru_cache(maxsize=256)
+def compile_query(query: str) -> Tuple:
+    if not query or not query.strip():
+        return ("TRUE",)
+    tokens = _tokenize(query)
+    if not tokens:
+        return ("TRUE",)
+    return _Parser(tokens).parse_or()
+
+
 def match_log(log: Dict, query: str) -> bool:
     if not query or not query.strip():
         return True
-    tokens = _tokenize(query)
-    if not tokens:
-        return True
-    parser = _Parser(tokens)
-    tree = parser.parse_or()
-    return _eval(tree, log)
+    return _eval(compile_query(query), log)
 
 
 def filter_logs(logs: Iterable[Dict], query: str) -> List[Dict]:
     if not query or not query.strip():
         return list(logs)
-    return [log for log in logs if match_log(log, query)]
+    tree = compile_query(query)
+    return [log for log in logs if _eval(tree, log)]

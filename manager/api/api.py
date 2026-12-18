@@ -16,6 +16,22 @@ app = Flask(__name__)
 _cors_origins = os.getenv("CORS_ORIGINS", "http://localhost:9999,http://127.0.0.1:9999,http://localhost:8080,http://127.0.0.1:8080")
 CORS(app, resources={r"/api/*": {"origins": [o.strip() for o in _cors_origins.split(",") if o.strip()]}})
 
+CSRF_HEADER = "X-Melissae-Request"
+CSRF_EXEMPT_PATHS = {"/api/ingest", "/api/enroll"}
+RESERVED_AGENT_IDS = {"manager", "ca", "crl"}
+
+
+@app.before_request
+def _csrf_protect():
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return None
+    if request.path in CSRF_EXEMPT_PATHS:
+        return None
+    if request.headers.get(CSRF_HEADER) != "1":
+        return jsonify({"error": "Missing or invalid CSRF header"}), 403
+    return None
+
+
 MONGO_URI = os.getenv("MONGO_URI", "mongodb://melissae_mongo:27017")
 DB_NAME = os.getenv("MONGO_DB", "melissae")
 INSPEKTOR_URL = os.getenv("INSPEKTOR_URL", "http://melissae_inspektor:8088")
@@ -41,6 +57,70 @@ def _sanitize_str(val, max_len=MAX_FIELD_LEN):
     while cleaned.startswith("$"):
         cleaned = cleaned[1:]
     return cleaned[:max_len]
+
+MAX_LOG_KEYS = 32
+_LOG_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_SERVER_LOG_KEYS = {"_id", "hash", "agent_id", "ingested_at"}
+
+
+def _sanitize_log_entry(entry):
+    if len(entry) > MAX_LOG_KEYS:
+        return None
+    sanitized = {}
+    for k, v in entry.items():
+        if not isinstance(k, str) or not _LOG_KEY_RE.match(k) or k in _SERVER_LOG_KEYS:
+            continue
+        if isinstance(v, str):
+            sanitized[k] = _sanitize_str(v)
+        elif isinstance(v, bool) or v is None:
+            sanitized[k] = v
+        elif isinstance(v, int):
+            if -(2 ** 63) <= v < 2 ** 63:
+                sanitized[k] = v
+        elif isinstance(v, float):
+            if v == v and v not in (float("inf"), float("-inf")):
+                sanitized[k] = v
+    for field in REQUIRED_LOG_FIELDS:
+        if not isinstance(sanitized.get(field), str) or not sanitized[field]:
+            return None
+    return sanitized
+
+
+def _update_ip_stats(db, inserted_docs):
+    per_ip = {}
+    for doc in inserted_docs:
+        ip = doc.get("ip")
+        if not isinstance(ip, str) or not ip:
+            continue
+        s = per_ip.setdefault(ip, {"count": 0, "first": None, "last": None,
+                                   "agents": set(), "protocols": set()})
+        s["count"] += 1
+        ts = doc.get("timestamp")
+        if isinstance(ts, str):
+            s["first"] = ts if s["first"] is None or ts < s["first"] else s["first"]
+            s["last"] = ts if s["last"] is None or ts > s["last"] else s["last"]
+        if doc.get("agent_id"):
+            s["agents"].add(doc["agent_id"])
+        if isinstance(doc.get("protocol"), str) and doc["protocol"]:
+            s["protocols"].add(doc["protocol"])
+    if not per_ip:
+        return
+    ops = []
+    for ip, s in per_ip.items():
+        update = {
+            "$inc": {"count": s["count"]},
+            "$addToSet": {"agents": {"$each": sorted(s["agents"])},
+                          "protocols": {"$each": sorted(s["protocols"])}},
+        }
+        if s["first"] is not None:
+            update["$min"] = {"first_seen": s["first"]}
+            update["$max"] = {"last_seen": s["last"]}
+        ops.append(UpdateOne({"_id": ip}, update, upsert=True))
+    try:
+        db["ip_stats"].bulk_write(ops, ordered=False)
+    except PyMongoError:
+        pass
+
 
 def _compute_uid(log):
     key_fields = ['protocol', 'timestamp', 'date', 'hour', 'ip', 'port', 'action', 'path', 'user', 'user-agent']
@@ -455,6 +535,7 @@ def api_ingest():
         db = get_db()
         col = db["logs"]
         bulk_ops = []
+        docs = []
         seen = set()
         duplicates = 0
         ingested_at = _format_utc_iso(datetime.now(timezone.utc))
@@ -466,12 +547,9 @@ def api_ingest():
             if not REQUIRED_LOG_FIELDS.issubset(entry.keys()):
                 continue
 
-            sanitized = {}
-            for k, v in entry.items():
-                if isinstance(v, str):
-                    sanitized[k] = _sanitize_str(v)
-                else:
-                    sanitized[k] = v
+            sanitized = _sanitize_log_entry(entry)
+            if sanitized is None:
+                continue
 
             if not _normalize_log_timestamp(sanitized):
                 continue
@@ -481,13 +559,16 @@ def api_ingest():
             # uses it to evaluate logs that reach the manager after a backlog
             sanitized["ingested_at"] = ingested_at
 
-            uid = entry.get("hash") or _compute_uid(sanitized)
+            uid = hashlib.sha256(
+                f"{sanitized['agent_id']}|{_compute_uid(sanitized)}".encode("utf-8")
+            ).hexdigest()
             if uid in seen:
                 duplicates += 1
                 continue
             seen.add(uid)
 
             sanitized["_id"] = uid
+            docs.append(sanitized)
             bulk_ops.append(UpdateOne(
                 {"_id": uid},
                 {"$setOnInsert": sanitized},
@@ -499,6 +580,8 @@ def api_ingest():
             result = col.bulk_write(bulk_ops, ordered=False)
             ingested = result.upserted_count
             duplicates += (len(bulk_ops) - ingested)
+            inserted = [docs[i] for i in sorted(result.upserted_ids or {})]
+            _update_ip_stats(db, inserted)
 
         db["agents"].update_one(
             {"agent_id": agent_id},
@@ -661,8 +744,10 @@ def api_enroll():
             return jsonify({"error": "Invalid or expired token"}), 403
 
         agent_id = doc.get("agent_id", "")
-        if not isinstance(agent_id, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", agent_id):
+        if not isinstance(agent_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", agent_id):
             return jsonify({"error": "Invalid agent id"}), 500
+        if agent_id.lower() in RESERVED_AGENT_IDS:
+            return jsonify({"error": "Invalid agent id"}), 403
 
         cert_dir = doc.get("cert_dir", "")
         pki_base = os.path.abspath(os.getenv("MELISSAE_CERTS_DIR", "/certs"))
@@ -694,7 +779,12 @@ def api_enroll():
             upsert=True
         )
 
-        return jsonify({"status": "ok", "agent_id": agent_id, "agent_crt": bundle["agent_crt"], "agent_key": bundle["agent_key"], "ca_crt": bundle["ca_crt"]})
+        response = {"status": "ok", "agent_id": agent_id, "agent_crt": bundle["agent_crt"],
+                    "agent_key": bundle["agent_key"], "ca_crt": bundle["ca_crt"]}
+        manager_cn = doc.get("manager_cn")
+        if isinstance(manager_cn, str) and re.fullmatch(r"[A-Za-z0-9._:-]{1,253}", manager_cn):
+            response["manager_cn"] = manager_cn
+        return jsonify(response)
 
     except PyMongoError:
         return jsonify({"error": "Enrollment failed"}), 500

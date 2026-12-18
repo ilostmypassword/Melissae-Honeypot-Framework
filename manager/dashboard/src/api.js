@@ -1,5 +1,8 @@
 const API_BASE = '/api'
 
+const WRITE_HEADERS = { 'X-Melissae-Request': '1' }
+const JSON_WRITE_HEADERS = { ...WRITE_HEADERS, 'Content-Type': 'application/json' }
+
 // Fetch paginated logs (accepts an agent_id string or { agent_id, log_id })
 export async function fetchLogs(opts = {}) {
   const options = typeof opts === 'string' ? { agent_id: opts } : (opts || {})
@@ -78,7 +81,10 @@ export async function fetchInspektorStatus() {
 }
 
 export async function generateInspektorReport() {
-  const res = await fetch(`${API_BASE}/inspektor/generate`, { method: 'POST' })
+  const res = await fetch(`${API_BASE}/inspektor/generate`, {
+    method: 'POST',
+    headers: WRITE_HEADERS,
+  })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data?.error || `API error ${res.status}`)
   return data
@@ -88,7 +94,7 @@ export async function generateInspektorReport() {
 export async function sendInspektorChat(message, history = []) {
   const res = await fetch(`${API_BASE}/inspektor/chat`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: JSON_WRITE_HEADERS,
     body: JSON.stringify({ message, history }),
   })
   const data = await res.json().catch(() => ({}))
@@ -134,7 +140,7 @@ export async function fetchGeoIP(ips) {
     try {
       const res = await fetch(`${API_BASE}/geoip`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: JSON_WRITE_HEADERS,
         body: JSON.stringify({ ips: uncached }),
       })
       if (res.ok) {
@@ -177,7 +183,7 @@ export async function fetchAlertCounts(filters = {}) {
 export async function updateAlertStatus(alertId, status) {
   const res = await fetch(`${API_BASE}/alerts/${encodeURIComponent(alertId)}/status`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: JSON_WRITE_HEADERS,
     body: JSON.stringify({ status }),
   })
   if (!res.ok) throw new Error(`API error ${res.status}`)
@@ -192,7 +198,7 @@ export async function updateAlertsBulk(ids, status) {
     const slice = ids.slice(i, i + CHUNK)
     const res = await fetch(`${API_BASE}/alerts/bulk-status`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: JSON_WRITE_HEADERS,
       body: JSON.stringify({ ids: slice, status }),
     })
     if (!res.ok) throw new Error(`API error ${res.status}`)

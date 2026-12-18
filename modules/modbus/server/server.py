@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 import asyncio
+import os
 import logging
 import random
 import string
+import struct
 from datetime import datetime
 from typing import Dict
 
-LOG_FILE = '/host-logs/modbus/modbus.log'
+LOG_FILE = os.environ.get('MODBUS_LOG_FILE', '/host-logs/modbus/modbus.log')
 
 logging.basicConfig(
     level=logging.INFO,
@@ -91,83 +93,234 @@ class ModbusHoneypot:
         return f"{info['VendorName']} {info['ProductName']} {info['ModelName']} Serial:{info['SerialNumber']} FW:{info['MajorMinorRevision']}"
 
 class ConnectionLogger:
-    def __init__(self):
-        self.active_connections = set()
-        
     def log_connection(self, client_ip: str, action: str):
         logger.info(f"{client_ip} | {action}")
-        
-    def connection_made(self, transport):
-        if hasattr(transport, 'get_extra_info'):
-            peer = transport.get_extra_info('peername')
-            if peer:
-                client_ip = peer[0]
-                self.active_connections.add(client_ip)
-                self.log_connection(client_ip, "Connection established")
-                
-    def connection_lost(self, transport, exc):
-        if hasattr(transport, 'get_extra_info'):
-            peer = transport.get_extra_info('peername')
-            if peer:
-                client_ip = peer[0]
-                self.active_connections.discard(client_ip)
-                if exc:
-                    self.log_connection(client_ip, "Connection failed")
-                else:
-                    self.log_connection(client_ip, "Connection closed")
 
 connection_logger = ConnectionLogger()
+
+MBAP_HEADER_LEN = 7
+MAX_PDU_LEN = 253
+MAX_READ_BITS = 2000
+MAX_READ_REGISTERS = 125
+MAX_WRITE_COILS = 1968
+MAX_WRITE_REGISTERS = 123
+IDLE_TIMEOUT = 120
+MAX_CONNECTIONS = 64
+
+ILLEGAL_FUNCTION = 0x01
+ILLEGAL_DATA_ADDRESS = 0x02
+ILLEGAL_DATA_VALUE = 0x03
+
+FUNCTION_NAMES = {
+    1: "Read Coils",
+    2: "Read Discrete Inputs",
+    3: "Read Holding Registers",
+    4: "Read Input Registers",
+    5: "Write Single Coil",
+    6: "Write Single Register",
+    15: "Write Multiple Coils",
+    16: "Write Multiple Registers",
+    43: "Read Device Identification",
+}
+READ_FUNCTIONS = {1, 2, 3, 4, 43}
+WRITE_FUNCTIONS = {5, 6, 15, 16}
+
+
+class ModbusError(Exception):
+    def __init__(self, code: int):
+        super().__init__(code)
+        self.code = code
+
+
+def _pack_bits(bits) -> bytes:
+    out = bytearray((len(bits) + 7) // 8)
+    for i, bit in enumerate(bits):
+        if bit:
+            out[i // 8] |= 1 << (i % 8)
+    return bytes(out)
+
+
+class ModbusDevice:
+    def __init__(self, honeypot: ModbusHoneypot):
+        self.info = honeypot.device.device_info
+        regs = honeypot.device.get_registers()
+        self.coils = regs['co']
+        self.discrete_inputs = regs['di']
+        self.holding = regs['hr']
+        self.input_regs = regs['ir']
+
+    @staticmethod
+    def _range(table, start: int, qty: int, max_qty: int):
+        if not 1 <= qty <= max_qty:
+            raise ModbusError(ILLEGAL_DATA_VALUE)
+        if start + qty > len(table):
+            raise ModbusError(ILLEGAL_DATA_ADDRESS)
+
+    def handle(self, fc: int, data: bytes) -> bytes:
+        if fc in (1, 2):
+            if len(data) != 4:
+                raise ModbusError(ILLEGAL_DATA_VALUE)
+            start, qty = struct.unpack('>HH', data)
+            table = self.coils if fc == 1 else self.discrete_inputs
+            self._range(table, start, qty, MAX_READ_BITS)
+            payload = _pack_bits(table[start:start + qty])
+            return bytes([len(payload)]) + payload
+
+        if fc in (3, 4):
+            if len(data) != 4:
+                raise ModbusError(ILLEGAL_DATA_VALUE)
+            start, qty = struct.unpack('>HH', data)
+            table = self.holding if fc == 3 else self.input_regs
+            self._range(table, start, qty, MAX_READ_REGISTERS)
+            values = table[start:start + qty]
+            return bytes([qty * 2]) + struct.pack(f'>{qty}H', *values)
+
+        if fc == 5:
+            if len(data) != 4:
+                raise ModbusError(ILLEGAL_DATA_VALUE)
+            addr, value = struct.unpack('>HH', data)
+            if value not in (0x0000, 0xFF00):
+                raise ModbusError(ILLEGAL_DATA_VALUE)
+            self._range(self.coils, addr, 1, 1)
+            self.coils[addr] = 1 if value == 0xFF00 else 0
+            return data
+
+        if fc == 6:
+            if len(data) != 4:
+                raise ModbusError(ILLEGAL_DATA_VALUE)
+            addr, value = struct.unpack('>HH', data)
+            self._range(self.holding, addr, 1, 1)
+            self.holding[addr] = value
+            return data
+
+        if fc == 15:
+            if len(data) < 5:
+                raise ModbusError(ILLEGAL_DATA_VALUE)
+            start, qty, count = struct.unpack('>HHB', data[:5])
+            if count != (qty + 7) // 8 or len(data) != 5 + count:
+                raise ModbusError(ILLEGAL_DATA_VALUE)
+            self._range(self.coils, start, qty, MAX_WRITE_COILS)
+            raw = data[5:]
+            for i in range(qty):
+                self.coils[start + i] = (raw[i // 8] >> (i % 8)) & 1
+            return data[:4]
+
+        if fc == 16:
+            if len(data) < 5:
+                raise ModbusError(ILLEGAL_DATA_VALUE)
+            start, qty, count = struct.unpack('>HHB', data[:5])
+            if count != qty * 2 or len(data) != 5 + count:
+                raise ModbusError(ILLEGAL_DATA_VALUE)
+            self._range(self.holding, start, qty, MAX_WRITE_REGISTERS)
+            self.holding[start:start + qty] = list(struct.unpack(f'>{qty}H', data[5:]))
+            return data[:4]
+
+        if fc == 43:
+            return self._device_identification(data)
+
+        raise ModbusError(ILLEGAL_FUNCTION)
+
+    def _device_objects(self):
+        return [
+            self.info['VendorName'],
+            self.info['ProductCode'],
+            self.info['MajorMinorRevision'],
+            self.info['VendorUrl'],
+            self.info['ProductName'],
+            self.info['ModelName'],
+            self.info['DeviceName'],
+        ]
+
+    def _device_identification(self, data: bytes) -> bytes:
+        if not data or data[0] != 0x0E:
+            raise ModbusError(ILLEGAL_FUNCTION)
+        if len(data) != 3:
+            raise ModbusError(ILLEGAL_DATA_VALUE)
+        code, obj_id = data[1], data[2]
+        objects = self._device_objects()
+        if code == 4:
+            if obj_id >= len(objects):
+                raise ModbusError(ILLEGAL_DATA_ADDRESS)
+            ids = [obj_id]
+        elif code in (1, 2, 3):
+            last = 3 if code == 1 else len(objects)
+            first = obj_id if obj_id < last else 0
+            ids = list(range(first, last))
+        else:
+            raise ModbusError(ILLEGAL_DATA_VALUE)
+        body = bytearray()
+        for i in ids:
+            value = objects[i].encode('ascii', 'replace')[:64]
+            body += bytes([i, len(value)]) + value
+        return bytes([0x0E, code, 0x82, 0x00, 0x00, len(ids)]) + bytes(body)
+
 
 class ModbusTCPServer:
     def __init__(self, honeypot: ModbusHoneypot):
         self.honeypot = honeypot
-        
+        self.device = ModbusDevice(honeypot)
+        self.connections = 0
+
+    def process_frame(self, client_ip: str, frame: bytes) -> bytes:
+        tid, _pid, _length, unit = struct.unpack('>HHHB', frame[:MBAP_HEADER_LEN])
+        pdu = frame[MBAP_HEADER_LEN:]
+        fc = pdu[0]
+        name = FUNCTION_NAMES.get(fc, f"Function {fc}")
+
+        if fc in READ_FUNCTIONS:
+            connection_logger.log_connection(client_ip, f"Read request - {name}")
+        elif fc in WRITE_FUNCTIONS:
+            connection_logger.log_connection(client_ip, f"Write request - {name}")
+        else:
+            connection_logger.log_connection(client_ip, f"Unknown request - Function {fc}")
+
+        try:
+            resp_pdu = bytes([fc]) + self.device.handle(fc, pdu[1:])
+        except ModbusError as e:
+            resp_pdu = bytes([(fc | 0x80) & 0xFF, e.code])
+        return struct.pack('>HHHB', tid, 0, len(resp_pdu) + 1, unit) + resp_pdu
+
     async def handle_client(self, reader, writer):
         addr = writer.get_extra_info('peername')
         client_ip = addr[0] if addr else "unknown"
-        
+
+        if self.connections >= MAX_CONNECTIONS:
+            writer.close()
+            return
+        self.connections += 1
         connection_logger.log_connection(client_ip, "Connection established")
-        
+
+        buffer = b''
         try:
             while True:
-                data = await reader.read(1024)
+                data = await asyncio.wait_for(reader.read(4096), timeout=IDLE_TIMEOUT)
                 if not data:
                     break
-                    
-                if len(data) >= 8:
-                    function_code = data[7] if len(data) > 7 else 0
-                    
-                    function_names = {
-                        1: "Read Coils",
-                        2: "Read Discrete Inputs", 
-                        3: "Read Holding Registers",
-                        4: "Read Input Registers",
-                        5: "Write Single Coil",
-                        6: "Write Single Register",
-                        15: "Write Multiple Coils",
-                        16: "Write Multiple Registers"
-                    }
-                    
-                    function_name = function_names.get(function_code, f"Function {function_code}")
-                    
-                    if function_code in [1, 2, 3, 4]:
-                        connection_logger.log_connection(client_ip, f"Read request - {function_name}")
-                    elif function_code in [5, 6, 15, 16]:
-                        connection_logger.log_connection(client_ip, f"Write attempt - {function_name}")
-                        connection_logger.log_connection(client_ip, f"Write successful - {function_name}")
-                    else:
-                        connection_logger.log_connection(client_ip, f"Unknown request - Function {function_code}")
-                
-                response = data[:6] + bytes([0x02, 0x83, 0x02])
-                writer.write(response)
+                buffer += data
+                while len(buffer) >= MBAP_HEADER_LEN:
+                    _tid, pid, length = struct.unpack('>HHH', buffer[:6])
+                    if pid != 0 or not 2 <= length <= MAX_PDU_LEN + 1:
+                        connection_logger.log_connection(client_ip, "Unknown request - Malformed frame")
+                        return
+                    frame_len = 6 + length
+                    if len(buffer) < frame_len:
+                        break
+                    frame, buffer = buffer[:frame_len], buffer[frame_len:]
+                    writer.write(self.process_frame(client_ip, frame))
                 await writer.drain()
-                
-        except Exception as e:
-            connection_logger.log_connection(client_ip, f"Connection error: {str(e)}")
+
+        except asyncio.TimeoutError:
+            pass
+        except (ConnectionError, OSError) as e:
+            connection_logger.log_connection(client_ip, f"Connection error: {e.__class__.__name__}")
         finally:
+            self.connections -= 1
             connection_logger.log_connection(client_ip, "Connection closed")
             writer.close()
-            await writer.wait_closed()
+            try:
+                await writer.wait_closed()
+            except (ConnectionError, OSError):
+                pass
 
 async def run_server(honeypot: ModbusHoneypot):
     server_instance = ModbusTCPServer(honeypot)

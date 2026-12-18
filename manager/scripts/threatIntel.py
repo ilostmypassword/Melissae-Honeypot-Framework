@@ -14,14 +14,24 @@ from typing import Dict, List, Optional
 from pymongo import MongoClient, UpdateOne
 from pymongo.errors import PyMongoError
 
+import ip_stats
+from melissae_config import mongo_uri, setting
+
 from rule_engine import run_due_rules
 
-MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
+MONGO_URI = mongo_uri()
 DB_NAME = os.getenv("MONGO_DB", "melissae")
 
 VERDICT_MALICIOUS = 70
 VERDICT_SUSPICIOUS = 30
 ALERTS_LOOKBACK_DAYS = 90
+
+
+def _benign_idle_hours() -> int:
+    try:
+        return max(0, int(setting("MELISSAE_BENIGN_IDLE_HOURS", "0")))
+    except ValueError:
+        return 0
 
 
 def _parse_iso(value: Optional[str]) -> Optional[datetime]:
@@ -125,15 +135,8 @@ def batch_geolocate(ips: List[str]) -> Dict[str, Dict]:
     return results
 
 
-def _aggregate_alerts_by_ip(db) -> Dict[str, Dict]:
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=ALERTS_LOOKBACK_DAYS)).isoformat()
-    cursor = db["alerts"].find(
-        {"created_at": {"$gte": cutoff}, "ip": {"$ne": None}},
-        {"_id": 0, "rule_id": 1, "rule_name": 1, "severity": 1, "score": 1,
-         "ip": 1, "agent_id": 1, "tags": 1, "mitre": 1,
-         "created_at": 1, "updated_at": 1},
-    )
-    by_ip: Dict[str, Dict] = defaultdict(lambda: {
+def _new_bucket() -> Dict:
+    return {
         "rules": {},
         "agents": set(),
         "tags": set(),
@@ -141,91 +144,95 @@ def _aggregate_alerts_by_ip(db) -> Dict[str, Dict]:
         "alert_count": 0,
         "first_seen": None,
         "last_seen": None,
-    })
-    for doc in cursor:
-        ip = doc.get("ip")
-        if not ip:
-            continue
-        rid = doc.get("rule_id") or "unknown"
-        bucket = by_ip[ip]
-        bucket["alert_count"] += 1
-        if doc.get("agent_id"):
-            bucket["agents"].add(doc["agent_id"])
-        for t in doc.get("tags") or []:
-            bucket["tags"].add(t)
-        for m in doc.get("mitre") or []:
-            bucket["mitre"].add(m)
-        rule_entry = bucket["rules"].setdefault(rid, {
-            "name": doc.get("rule_name", rid),
-            "score": int(doc.get("score") or 0),
-            "severity": doc.get("severity", "medium"),
-            "count": 0,
-            "last_seen": None,
-        })
-        rule_entry["count"] += 1
-        ts = _parse_iso(doc.get("created_at"))
-        if ts:
-            if bucket["first_seen"] is None or ts < bucket["first_seen"]:
-                bucket["first_seen"] = ts
-            if bucket["last_seen"] is None or ts > bucket["last_seen"]:
-                bucket["last_seen"] = ts
-            rule_last = _parse_iso(rule_entry["last_seen"])
-            if rule_last is None or ts > rule_last:
-                rule_entry["last_seen"] = _format_utc_iso(ts)
-    return by_ip
+    }
 
-def _aggregate_passive_ips_from_logs(db, alerted_ips: set) -> Dict[str, Dict]:
-    by_ip: Dict[str, Dict] = {}
-    try:
-        pipeline = [
-            {"$match": {"ip": {"$nin": list(alerted_ips), "$ne": None, "$exists": True}}},
-            {"$group": {
-                "_id": "$ip",
-                "agents": {"$addToSet": "$agent_id"},
-                "first_seen": {"$min": "$timestamp"},
-                "last_seen": {"$max": "$timestamp"},
-                "count": {"$sum": 1},
-            }},
-        ]
-        cursor = db["logs"].aggregate(pipeline, allowDiskUse=True)
-    except PyMongoError as e:
-        print(f"[threatIntel] passive aggregation error: {e}")
-        return by_ip
 
-    for doc in cursor:
-        ip = doc.get("_id")
+def _flatten(values) -> set:
+    out = set()
+    for v in values or []:
+        if isinstance(v, list):
+            out.update(x for x in v if x)
+        elif v:
+            out.add(v)
+    return out
+
+
+def _aggregate_alerts_by_ip(db) -> Dict[str, Dict]:
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=ALERTS_LOOKBACK_DAYS)).isoformat()
+    pipeline = [
+        {"$match": {"created_at": {"$gte": cutoff}, "ip": {"$ne": None}}},
+        {"$group": {
+            "_id": {"ip": "$ip", "rule_id": "$rule_id"},
+            "name": {"$first": "$rule_name"},
+            "score": {"$first": "$score"},
+            "severity": {"$first": "$severity"},
+            "count": {"$sum": 1},
+            "first_seen": {"$min": "$created_at"},
+            "last_seen": {"$max": "$created_at"},
+            "agents": {"$addToSet": "$agent_id"},
+            "tags": {"$addToSet": "$tags"},
+            "mitre": {"$addToSet": "$mitre"},
+        }},
+    ]
+    by_ip: Dict[str, Dict] = defaultdict(_new_bucket)
+    for row in db["alerts"].aggregate(pipeline, allowDiskUse=True):
+        key = row.get("_id") or {}
+        ip = key.get("ip")
         if not ip or not isinstance(ip, str):
             continue
-        first_seen = _parse_iso(doc.get("first_seen"))
-        last_seen = _parse_iso(doc.get("last_seen"))
-        agents = {a for a in (doc.get("agents") or []) if a}
-        by_ip[ip] = {
-            "rules": {},
-            "agents": agents,
-            "tags": set(),
-            "mitre": set(),
-            "alert_count": 0,
-            "log_count": int(doc.get("count") or 0),
-            "first_seen": first_seen,
-            "last_seen": last_seen,
-            "passive": True,
+        rid = key.get("rule_id") or "unknown"
+        bucket = by_ip[ip]
+        count = int(row.get("count") or 0)
+        bucket["alert_count"] += count
+        bucket["agents"].update(a for a in (row.get("agents") or []) if a)
+        bucket["tags"].update(_flatten(row.get("tags")))
+        bucket["mitre"].update(_flatten(row.get("mitre")))
+        first = _parse_iso(row.get("first_seen"))
+        last = _parse_iso(row.get("last_seen"))
+        if first and (bucket["first_seen"] is None or first < bucket["first_seen"]):
+            bucket["first_seen"] = first
+        if last and (bucket["last_seen"] is None or last > bucket["last_seen"]):
+            bucket["last_seen"] = last
+        bucket["rules"][rid] = {
+            "name": row.get("name", rid) if row.get("name") is not None else rid,
+            "score": int(row.get("score") or 0),
+            "severity": row.get("severity", "medium") or "medium",
+            "count": count,
+            "last_seen": _format_utc_iso(last) if last else None,
         }
     return by_ip
 
-def _protocols_by_ip(db) -> Dict[str, List[str]]:
+
+def _load_ip_stats(db) -> Dict[str, Dict]:
+    ip_stats.ensure(db)
     try:
-        cursor = db["logs"].aggregate([
-            {"$match": {"ip": {"$ne": None}}},
-            {"$group": {"_id": "$ip", "protocols": {"$addToSet": "$protocol"}}},
-        ], allowDiskUse=True)
-        return {
-            doc["_id"]: sorted(p for p in (doc.get("protocols") or [])
-                               if isinstance(p, str) and p)
-            for doc in cursor if isinstance(doc.get("_id"), str)
-        }
+        return {doc["_id"]: doc for doc in db[ip_stats.COLLECTION].find({})
+                if isinstance(doc.get("_id"), str) and doc["_id"]}
     except PyMongoError as e:
-        print(f"[threatIntel] protocol aggregation error: {e}")
+        print(f"[threatIntel] ip_stats read error: {e}")
         return {}
+
+
+def _passive_buckets(stats: Dict[str, Dict], alerted_ips: set) -> Dict[str, Dict]:
+    by_ip: Dict[str, Dict] = {}
+    for ip, doc in stats.items():
+        if ip in alerted_ips:
+            continue
+        bucket = _new_bucket()
+        bucket.update({
+            "agents": {a for a in (doc.get("agents") or []) if a},
+            "log_count": int(doc.get("count") or 0),
+            "first_seen": _parse_iso(doc.get("first_seen")),
+            "last_seen": _parse_iso(doc.get("last_seen")),
+            "passive": True,
+        })
+        by_ip[ip] = bucket
+    return by_ip
+
+
+def _protocols_from_stats(stats: Dict[str, Dict]) -> Dict[str, List[str]]:
+    return {ip: sorted(p for p in (doc.get("protocols") or []) if isinstance(p, str) and p)
+            for ip, doc in stats.items()}
 
 
 def _rule_contribution(score: int, count: int) -> float:
@@ -280,8 +287,16 @@ def _compute_threat(ip: str, bucket: Dict) -> Dict:
 def recompute_threats(db) -> int:
     by_ip = _aggregate_alerts_by_ip(db)
 
-    passive_by_ip = _aggregate_passive_ips_from_logs(db, set(by_ip.keys()))
-    by_ip.update(passive_by_ip)
+    stats = _load_ip_stats(db)
+    by_ip.update(_passive_buckets(stats, set(by_ip.keys())))
+
+    idle_hours = _benign_idle_hours()
+    if idle_hours > 0:
+        idle_cutoff = datetime.now(timezone.utc) - timedelta(hours=idle_hours)
+        for ip in [ip for ip, b in by_ip.items()
+                   if _compute_threat(ip, b)["verdict"] == "benign"
+                   and (b["last_seen"] is None or b["last_seen"] < idle_cutoff)]:
+            del by_ip[ip]
 
     if not by_ip:
         try:
@@ -297,7 +312,7 @@ def recompute_threats(db) -> int:
     if new_ips:
         existing_geo.update(batch_geolocate(new_ips))
 
-    protocols_by_ip = _protocols_by_ip(db)
+    protocols_by_ip = _protocols_from_stats(stats)
 
     ops = []
     for ip, bucket in by_ip.items():
