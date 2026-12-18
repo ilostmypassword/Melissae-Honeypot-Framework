@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.7-brightgreen?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/version-2.8-brightgreen?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=white" alt="React" />
   <img src="https://img.shields.io/badge/Vite-6-646CFF?style=flat-square&logo=vite&logoColor=white" alt="Vite" />
   <img src="https://img.shields.io/badge/Tailwind-3.4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white" alt="Tailwind" />
@@ -39,79 +39,68 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 - **Zero-trust by default** : Every agent talks to the manager over mTLS (ECDSA P-384), enrolled with one-time tokens.
 - **Rule-based scoring** : 14 YAML detection rules rate each IP from 0 to 100 (benign · suspicious · malicious).
 - **Inspektor AI** : Optional threat analyst on AWS Bedrock + LangChain; chat with your hive, export PDF briefings. Enabled at install or later with the `inspektor` manager command.
-- **Real-time dashboard** : Live topology, GeoIP map, kill-chains, log search with logical operators, STIX 2.1 export, `Ctrl/⌘+K` command palette.
+- **Investigation dashboard** : Attacker profiles with shell session replay and extracted IOCs, keyboard-driven alert triage, server-side search with logical operators, GeoIP map, fleet health, STIX 2.1 export and a `Ctrl/⌘+K` command palette.
 - **7 honeypot modules** : Web (Nginx/Apache), SSH, FTP, Telnet, Modbus/ICS, MQTT, plus CVE-specific decoys.
 
 <br>
 
 <details open>
-<summary><strong>📊 Dashboard Overview</strong></summary>
+<summary><strong>📊 Overview</strong></summary>
 <br>
 <p align="center">
-  <img width="1919" height="935" alt="dashboard-overview" src="https://github.com/user-attachments/assets/a7152b82-eb67-4de3-ad9d-6a20bfe5d414" />
+  <img width="1920" height="935" alt="Overview: KPIs, new alerts, live topology, daily activity" src="docs/screenshots/overview.png" />
 </p>
 </details>
 
 <details>
-<summary><strong>🚨 Rule-Based Alerting</strong></summary>
+<summary><strong>🚨 Alert triage &amp; detection rules</strong></summary>
 <br>
 <p align="center">
-  <img width="1919" height="936" alt="rule-based-alerting" src="https://github.com/user-attachments/assets/46e526f1-f263-46d7-b90f-1077ec8fb2b3" />
+  <img width="1920" height="935" alt="Alert queue grouped by rule and source, new since last visit" src="docs/screenshots/alerts.png" />
+</p>
+<p align="center">
+  <img width="1920" height="935" alt="Detection rules with severity, score and trigger" src="docs/screenshots/rules.png" />
 </p>
 </details>
 
 <details>
-<summary><strong>📈 Statistics & Charts</strong></summary>
+<summary><strong>🕵️ Attacker profile &amp; session replay</strong></summary>
 <br>
 <p align="center">
-  <img width="1919" height="934" alt="stats-charts" src="https://github.com/user-attachments/assets/9ad682fb-bd93-4124-974c-a7391d672940" />
+  <img width="1920" height="935" alt="Attacker profile: verdict breakdown, timeline, analyst note, alerts" src="docs/screenshots/attacker-profile.png" />
 </p>
 <p align="center">
-  <img width="1919" height="934" alt="stats-charts-2" src="https://github.com/user-attachments/assets/7db1a9be-3ef9-4cc8-9ec5-0237a215e591" />
-</p>
-<p align="center">
-  <img width="1919" height="935" alt="stats-charts3" src="https://github.com/user-attachments/assets/d907675f-5516-4e1d-a59d-53e94d78f08a" />
-</p>
-<p align="center">
-  <img width="1919" height="937" alt="stats-charts4" src="https://github.com/user-attachments/assets/1aa5f1a2-1a2f-4d6d-a6ba-d8d449bf20ce" />
+  <img width="1920" height="935" alt="Shell session replay with tagged commands, extracted IOCs and credentials" src="docs/screenshots/session-replay.png" />
 </p>
 </details>
 
 <details>
-<summary><strong>🛰️ Agents Management</strong></summary>
+<summary><strong>🌍 Attackers, GeoIP map &amp; insights</strong></summary>
 <br>
 <p align="center">
-  <img width="1919" height="935" alt="agent-management" src="https://github.com/user-attachments/assets/8fce3966-21c0-4558-9f60-c4ce655bff3e" />
+  <img width="1920" height="935" alt="Attackers list with verdicts, scores and STIX export" src="docs/screenshots/attackers.png" />
+</p>
+<p align="center">
+  <img width="1920" height="935" alt="GeoIP attack origins map" src="docs/screenshots/attack-map.png" />
+</p>
+<p align="center">
+  <img width="1920" height="935" alt="Insights: logins, Modbus writes, most active attackers, countries" src="docs/screenshots/insights.png" />
 </p>
 </details>
 
 <details>
-<summary><strong>🌍 GeoIP Attack Map</strong></summary>
+<summary><strong>🔎 Search</strong></summary>
 <br>
 <p align="center">
-  <img width="1919" height="934" alt="geoip" src="https://github.com/user-attachments/assets/31a25d91-1f4b-4fed-9d67-570281fdb738" />
-</p>
-<p align="center">
-  <img width="1919" height="935" alt="geoip2" src="https://github.com/user-attachments/assets/044bc2bd-47bf-4b87-9ef3-daf0e61c72cc" />
+  <img width="1920" height="935" alt="Server-side search with logical operators" src="docs/screenshots/search.png" />
 </p>
 </details>
 
 <details>
-<summary><strong>🔎 Search Engine</strong></summary>
+<summary><strong>🛰️ Sensors</strong></summary>
 <br>
 <p align="center">
-  <img width="1919" height="935" alt="search" src="https://github.com/user-attachments/assets/5dc76dee-c527-43f8-a44d-981d1ca4950a" />
-</p>
-</details>
-
-<details>
-<summary><strong>🧠 Threat Intelligence</strong></summary>
-<br>
-<p align="center">
-  <img width="1919" height="933" alt="threat-intel" src="https://github.com/user-attachments/assets/103fefff-673d-4061-8882-707df3b96e2d" />
-</p>
-<p align="center">
-  <img width="1918" height="934" alt="threat-intel2" src="https://github.com/user-attachments/assets/ba65750b-ffc1-47f7-81f0-4b3f2c4195c2" />
+  <img width="1920" height="935" alt="Sensor fleet health, modules and egress firewall status" src="docs/screenshots/sensors.png" />
 </p>
 </details>
 
@@ -119,7 +108,7 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 <summary><strong>🐝 Inspektor AI</strong></summary>
 <br>
 <p align="center">
-  <img width="1919" height="935" alt="inspektor" src="https://github.com/user-attachments/assets/597ee1de-ac0f-4d4c-a0da-4af10ee245a9" />
+  <img width="1920" height="935" alt="Inspektor AI briefing and chat" src="docs/screenshots/inspektor.png" />
 </p>
 </details>
 
