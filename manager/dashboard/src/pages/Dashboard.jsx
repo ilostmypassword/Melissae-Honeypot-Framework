@@ -15,7 +15,7 @@ import { formatNumber } from '../utils'
 import { buildGroups } from './Alerts'
 
 const REFRESH_INTERVAL = 30_000
-const INTRUSION_QUERY = '(protocol:ssh OR protocol:ftp OR protocol:telnet) AND (action:successful OR action:accepted OR action:"session opened")'
+const INTRUSION_QUERY = '(protocol:ssh OR protocol:ftp OR protocol:telnet) AND action:successful'
 
 
 export default function Dashboard() {

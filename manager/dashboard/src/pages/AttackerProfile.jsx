@@ -20,6 +20,15 @@ const TAG_STYLES = {
 const PRIVATE_IP = /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|f[cd][0-9a-f]{2}:|fe80:)/i
 const TIMELINE_BINS = 120
 
+function clock(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return '--:--'
+  const total = Math.floor(ms / 1000)
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const sec = String(total % 60).padStart(2, '0')
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`
+}
+
 
 export default function AttackerProfile() {
   const { ip } = useParams()
@@ -418,7 +427,10 @@ function SessionCard({ session, defaultOpen }) {
         </span>
         <span className="text-[11px] text-text-muted">{formatDuration(duration)}</span>
         {session.users.length > 0 && (
-          <span className="text-[11px] text-text-muted">as <span className="font-mono text-text-secondary">{session.users.join(', ')}</span></span>
+          <span className="text-[11px] text-text-muted" title={session.users.join(', ')}>
+            as <span className="font-mono text-text-secondary">{session.users.slice(0, 3).join(', ')}</span>
+            {session.users.length > 3 && ` +${session.users.length - 3}`}
+          </span>
         )}
         <span className="text-[11px] text-text-muted">
           {session.failed_logins > 0 && `${session.failed_logins} failed · `}
@@ -442,7 +454,7 @@ function SessionCard({ session, defaultOpen }) {
             const offset = timestampToMs(c.timestamp) - startMs
             return (
               <div key={i} className="flex gap-3 group">
-                <span className="text-text-muted/60 shrink-0 w-14 text-right select-none">+{formatDuration(offset)}</span>
+                <span className="text-text-muted/60 shrink-0 w-16 text-right select-none whitespace-nowrap tabular-nums">+{clock(offset)}</span>
                 <div className="min-w-0 flex-1">
                   <span className="text-verdict-benign select-none">{c.user || session.users[0] || 'root'}@{host}</span>
                   <span className="text-text-muted select-none">:~$ </span>
@@ -454,7 +466,7 @@ function SessionCard({ session, defaultOpen }) {
               </div>
             )
           })}
-          {playing && <span className="inline-block w-2 h-4 bg-text-secondary animate-pulse align-middle ml-[4.25rem]" />}
+          {playing && <span className="inline-block w-2 h-4 bg-text-secondary animate-pulse align-middle ml-[4.75rem]" />}
         </div>
       )}
     </div>

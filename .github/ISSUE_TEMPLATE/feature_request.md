@@ -2,7 +2,7 @@
 name: Feature request
 about: Suggest an idea for this project
 title: "[FEAT]"
-labels: enhancement, v2.7
+labels: enhancement, v2.8
 assignees: ''
 
 ---

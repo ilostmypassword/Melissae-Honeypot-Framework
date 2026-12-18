@@ -298,7 +298,7 @@ def api_logs_stats():
                 ]}, 1, 0]}},
                 "successTelnet": {"$sum": {"$cond": [{"$and": [
                     {"$eq": ["$protocol", "telnet"]},
-                    {"$regexMatch": {"input": {"$toLower": {"$ifNull": ["$action", ""]}}, "regex": "session opened"}},
+                    {"$regexMatch": {"input": {"$toLower": {"$ifNull": ["$action", ""]}}, "regex": "successful|session opened"}},
                 ]}, 1, 0]}},
                 "modbusWrites": {"$sum": {"$cond": [{"$and": [
                     {"$eq": ["$protocol", "modbus"]},
@@ -695,7 +695,7 @@ def _profile_activity(events):
                 http_paths[ev["path"]] = http_paths.get(ev["path"], 0) + 1
             if ev.get("user-agent"):
                 http_agents[ev["user-agent"]] = http_agents.get(ev["user-agent"], 0) + 1
-        elif proto == "ftp" and re.search(r"\b(STOR|RETR|DELE|MKD|RMD|APPE|RNFR|RNTO|SITE)\b", action):
+        elif proto == "ftp" and re.match(r"(PUT|GET|DELETE|MKDIR|RMDIR|RENAME (FROM|TO)|APPEND|SITE)\b", action):
             files[action] = files.get(action, 0) + 1
         elif proto == "modbus" and "write" in action.lower():
             modbus_writes += 1

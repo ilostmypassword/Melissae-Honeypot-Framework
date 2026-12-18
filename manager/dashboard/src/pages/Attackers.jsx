@@ -368,9 +368,9 @@ function InsightsView() {
   if (!data) return <Skeleton />
 
   const outcomes = [
-    { label: 'SSH logins', value: stats?.successSSH, q: 'protocol:ssh AND (action:successful OR action:accepted)' },
+    { label: 'SSH logins', value: stats?.successSSH, q: 'protocol:ssh AND action:successful' },
     { label: 'FTP logins', value: stats?.successFTP, q: 'protocol:ftp AND action:successful' },
-    { label: 'Telnet sessions', value: stats?.successTelnet, q: 'protocol:telnet AND action:"session opened"' },
+    { label: 'Telnet logins', value: stats?.successTelnet, q: 'protocol:telnet AND action:successful' },
     { label: 'Modbus writes', value: stats?.modbusWrites, q: 'protocol:modbus AND action:write' },
   ]
 
