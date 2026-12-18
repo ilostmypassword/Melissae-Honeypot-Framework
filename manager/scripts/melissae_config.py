@@ -1,0 +1,40 @@
+import os
+from typing import Dict
+
+MANAGER_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ENV_FILE = os.path.join(MANAGER_DIR, ".env")
+MONGO_APP_USER = "melissae"
+
+
+def load_env(path: str = ENV_FILE) -> Dict[str, str]:
+    values: Dict[str, str] = {}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            for raw in f:
+                line = raw.rstrip("\r\n")
+                if not line or line.lstrip().startswith("#") or "=" not in line:
+                    continue
+                key, value = line.split("=", 1)
+                values[key.strip()] = value
+    except OSError:
+        pass
+    return values
+
+
+def setting(name: str, default: str = "") -> str:
+    value = os.getenv(name)
+    if value is not None and value != "":
+        return value
+    return load_env().get(name, default)
+
+
+def mongo_uri() -> str:
+    explicit = os.getenv("MONGO_URI")
+    if explicit:
+        return explicit
+    env = load_env()
+    password = env.get("MONGO_APP_PASSWORD", "")
+    if env.get("MONGO_AUTH") == "--auth" and password:
+        return (f"mongodb://{MONGO_APP_USER}:{password}@127.0.0.1:27017/"
+                f"melissae?authSource=admin")
+    return "mongodb://localhost:27017"

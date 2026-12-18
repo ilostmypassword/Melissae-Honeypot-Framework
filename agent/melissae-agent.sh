@@ -7,13 +7,18 @@ cd "$WORKING_DIRECTORY" || exit 1
 compose_cmd=()
 COMPOSE_FILE="docker-compose.yml"
 VERSION="2.7"
-CONFIG_FILE="$WORKING_DIRECTORY/daemon/config.yml"
+CONFIG_DIR="$WORKING_DIRECTORY/config"
+CONFIG_FILE="$CONFIG_DIR/config.yml"
+LEGACY_CONFIG_FILE="$WORKING_DIRECTORY/daemon/config.yml"
 CERTS_DIR="$WORKING_DIRECTORY/certs"
 LOGS_DIR="$WORKING_DIRECTORY/logs"
 DATA_DIR="$WORKING_DIRECTORY/data"
 PID_FILE="$WORKING_DIRECTORY/daemon/agent.pid"
 DAEMON_LOG="$WORKING_DIRECTORY/daemon/agent.log"
 VENV_PYTHON="$WORKING_DIRECTORY/daemon/.venv/bin/python"
+FIREWALL_SCRIPT="$WORKING_DIRECTORY/melissae-firewall.sh"
+AGENT_UNIT="melissae-agent.service"
+EGRESS_UNIT="melissae-egress.service"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -53,6 +58,118 @@ EOF
     echo -e "       ${CYAN}Melissae Agent${RESET}  ${DIM}v${VERSION}${RESET}"
     echo -e "       ${DIM}Type 'help' for available commands${RESET}"
     echo
+}
+
+_migrate_config() {
+    [ -f "$CONFIG_FILE" ] && return 0
+    [ -f "$LEGACY_CONFIG_FILE" ] || return 0
+    local modified=0
+    if git -C "$WORKING_DIRECTORY" ls-files --error-unmatch daemon/config.yml >/dev/null 2>&1; then
+        git -C "$WORKING_DIRECTORY" diff --quiet -- daemon/config.yml 2>/dev/null || modified=1
+    elif grep -qF "$CERTS_DIR/" "$LEGACY_CONFIG_FILE" 2>/dev/null; then
+        modified=1
+    fi
+    [ "$modified" = 1 ] || return 0
+    mkdir -p "$CONFIG_DIR" || return 1
+    (umask 077; cp "$LEGACY_CONFIG_FILE" "$CONFIG_FILE") || return 1
+    git -C "$WORKING_DIRECTORY" checkout -- daemon/config.yml >/dev/null 2>&1 || true
+    info "Configuration moved to config/config.yml"
+}
+
+_systemd_available() {
+    command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]
+}
+
+_agent_unit_installed() {
+    _systemd_available && [ -f "/etc/systemd/system/$AGENT_UNIT" ]
+}
+
+_docker_distro() {
+    local id="" id_like=""
+    if [ -r /etc/os-release ]; then
+        id=$(. /etc/os-release && echo "${ID:-}")
+        id_like=$(. /etc/os-release && echo "${ID_LIKE:-}")
+    fi
+    case "$id" in
+        debian|ubuntu) echo "$id"; return 0 ;;
+    esac
+    case " $id_like " in
+        *" ubuntu "*) echo "ubuntu"; return 0 ;;
+        *" debian "*) echo "debian"; return 0 ;;
+    esac
+    error "Unsupported distribution '${id:-unknown}': install Docker manually, then re-run install"
+    return 1
+}
+
+apply_firewall() {
+    if [ ! -f "$FIREWALL_SCRIPT" ]; then
+        error "Firewall script missing: $FIREWALL_SCRIPT"
+        return 1
+    fi
+    if ! sudo bash "$FIREWALL_SCRIPT" apply; then
+        error "Could not apply the egress firewall (iptables)"
+        return 1
+    fi
+}
+
+install_systemd_units() {
+    if ! _systemd_available; then
+        warn "systemd not available: the daemon will run with nohup and the firewall must be re-applied after a reboot (start does it)"
+        return 0
+    fi
+    if [[ "$WORKING_DIRECTORY" =~ [[:space:]] ]]; then
+        warn "Install path contains spaces: systemd units skipped (nohup fallback)"
+        return 0
+    fi
+    local user group
+    user=$(id -un)
+    group=$(id -gn)
+
+    sudo tee "/etc/systemd/system/$EGRESS_UNIT" > /dev/null << UNITEOF
+[Unit]
+Description=Melissae - egress firewall of the shell honeypots
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target docker.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/bash $FIREWALL_SCRIPT apply
+
+[Install]
+WantedBy=multi-user.target
+UNITEOF
+
+    sudo tee "/etc/systemd/system/$AGENT_UNIT" > /dev/null << UNITEOF
+[Unit]
+Description=Melissae agent daemon
+Wants=network-online.target
+After=network-online.target docker.service $EGRESS_UNIT
+
+[Service]
+Type=simple
+User=$user
+Group=$group
+SupplementaryGroups=docker
+WorkingDirectory=$WORKING_DIRECTORY/daemon
+ExecStart=$VENV_PYTHON $WORKING_DIRECTORY/daemon/agent_daemon.py --config $CONFIG_FILE
+Restart=on-failure
+RestartSec=5
+StandardOutput=append:$DAEMON_LOG
+StandardError=append:$DAEMON_LOG
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+UNITEOF
+
+    sudo systemctl daemon-reload \
+        && sudo systemctl enable "$EGRESS_UNIT" > /dev/null 2>&1 \
+        && sudo systemctl enable "$AGENT_UNIT" > /dev/null 2>&1 \
+        && success "systemd units installed ($AGENT_UNIT, $EGRESS_UNIT)" \
+        || warn "Could not enable the systemd units"
 }
 
 ensure_compose_cmd() {
@@ -176,7 +293,8 @@ cmd_help() {
     echo -e "  ${CYAN}daemon-log${RESET} [count]            Show agent daemon log"
     echo
     echo -e "${BOLD}${WHITE}MANAGEMENT${RESET}"
-    echo -e "  ${CYAN}install${RESET} <manager-url> <token> Install agent and enroll with manager"
+    echo -e "  ${CYAN}install${RESET} <url> <token> <pin>   Install agent and enroll with manager"
+    echo -e "  ${CYAN}firewall${RESET} [status|apply]       Egress firewall of the shell honeypots"
     echo
     echo -e "${BOLD}${WHITE}SHELL${RESET}"
     echo -e "  ${CYAN}clear${RESET}                        Clear screen"
@@ -187,13 +305,28 @@ cmd_help() {
 }
 
 cmd_install() {
-    if [ $# -lt 2 ]; then
-        warn "Usage: install <manager-url> <enrollment-token>"
-        echo -e "${DIM}  Example: install https://192.168.1.10:8443 a1b2c3d4e5...${RESET}"
+    if [ $# -lt 3 ]; then
+        warn "Usage: install <manager-url> <enrollment-token> <manager-pin>"
+        echo -e "${DIM}  Copy the exact command printed by 'enroll' on the manager, e.g.:"
+        echo -e "  install https://192.168.1.10:8443 a1b2c3d4e5... sha256//AbCd...=${RESET}"
         return 1
     fi
-    local manager_url="$1"
+    local manager_url="${1%/}"
     local token="$2"
+    local manager_pin="$3"
+
+    if [[ ! "$manager_url" =~ ^https://[A-Za-z0-9.:_-]+(:[0-9]{1,5})?$ ]] && [[ ! "$manager_url" =~ ^https://\[[0-9A-Fa-f:.]+\](:[0-9]{1,5})?$ ]]; then
+        error "Invalid manager URL (expected https://<host>:8443)"
+        return 1
+    fi
+    if [[ ! "$token" =~ ^[a-f0-9]{64}$ ]]; then
+        error "Invalid enrollment token (64 hex characters expected)"
+        return 1
+    fi
+    if [[ ! "$manager_pin" =~ ^sha256//[A-Za-z0-9+/]{43}=$ ]]; then
+        error "Invalid manager pin (expected sha256//<base64>, as printed by 'enroll')"
+        return 1
+    fi
 
     echo
     info "Starting Melissae Agent installation..."
@@ -201,7 +334,7 @@ cmd_install() {
 
     info "Installing prerequisites..."
     sudo apt-get update > /dev/null 2>&1
-    sudo apt-get install -y ca-certificates curl jq openssl python3 > /dev/null 2>&1
+    sudo apt-get install -y ca-certificates curl jq openssl python3 iptables > /dev/null 2>&1
 
     if ! command -v uv >/dev/null 2>&1; then
         info "Installing uv..."
@@ -218,10 +351,12 @@ cmd_install() {
         info "Docker already installed"
     else
         info "Installing Docker..."
+        local docker_distro
+        docker_distro=$(_docker_distro) || return 1
         sudo install -m 0755 -d /etc/apt/keyrings > /dev/null 2>&1
-        sudo curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc > /dev/null 2>&1
+        sudo curl -fsSL "https://download.docker.com/linux/${docker_distro}/gpg" -o /etc/apt/keyrings/docker.asc > /dev/null 2>&1
         sudo chmod a+r /etc/apt/keyrings/docker.asc > /dev/null 2>&1
-        echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/debian $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null 2>&1
+        echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/${docker_distro} $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}") stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null 2>&1
         sudo apt-get update > /dev/null 2>&1
         sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin > /dev/null 2>&1
         sudo systemctl enable --now docker > /dev/null 2>&1
@@ -235,15 +370,23 @@ cmd_install() {
     local curl_err
     curl_err=$(mktemp)
     local response
-    response=$(curl -sk -X POST "$enroll_url" \
+    response=$(curl -sS -k --pinnedpubkey "$manager_pin" --proto '=https' \
+        --connect-timeout 15 --max-time 60 \
+        -X POST "$enroll_url" \
         -H "Content-Type: application/json" \
         -d "{\"token\": \"$token\"}" \
         -w "\n%{http_code}" 2>"$curl_err")
+    local curl_rc=$?
 
     local http_code body
     http_code=$(echo "$response" | tail -1)
     body=$(echo "$response" | sed '$d')
 
+    if [ "$curl_rc" = "90" ]; then
+        error "Manager public key does not match the pin: enrollment aborted (possible interception, or wrong pin)"
+        rm -f "$curl_err"
+        return 1
+    fi
     if [ "$http_code" != "200" ]; then
         error "Enrollment failed (HTTP $http_code)"
         [ -s "$curl_err" ] && echo -e "${DIM}$(cat "$curl_err")${RESET}"
@@ -253,11 +396,15 @@ cmd_install() {
     fi
     rm -f "$curl_err"
 
-    local agent_id
+    local agent_id manager_cn
     agent_id=$(echo "$body" | jq -r '.agent_id' 2>/dev/null)
-    if [ -z "$agent_id" ] || [ "$agent_id" = "null" ]; then
+    if [[ ! "$agent_id" =~ ^[A-Za-z0-9_-]{1,64}$ ]]; then
         error "Invalid enrollment response"
         return 1
+    fi
+    manager_cn=$(echo "$body" | jq -r '.manager_cn // empty' 2>/dev/null)
+    if [[ ! "$manager_cn" =~ ^[A-Za-z0-9._:-]{1,253}$ ]]; then
+        manager_cn=""
     fi
 
     (umask 077; echo "$body" | jq -r '.agent_key' 2>/dev/null | base64 -d > "$CERTS_DIR/agent.key")
@@ -273,17 +420,31 @@ cmd_install() {
         error "Invalid CA certificate received"
         return 1
     fi
+    if ! openssl verify -CAfile "$CERTS_DIR/ca.crt" "$CERTS_DIR/agent.crt" >/dev/null 2>&1; then
+        error "Agent certificate is not signed by the received CA"
+        return 1
+    fi
+    local crt_pub key_pub
+    crt_pub=$(openssl x509 -in "$CERTS_DIR/agent.crt" -noout -pubkey 2>/dev/null)
+    key_pub=$(openssl pkey -in "$CERTS_DIR/agent.key" -pubout 2>/dev/null)
+    if [ -z "$crt_pub" ] || [ "$crt_pub" != "$key_pub" ]; then
+        error "Agent private key does not match its certificate"
+        return 1
+    fi
 
     success "Enrolled as '$agent_id' — certificates saved"
 
     info "Generating configuration..."
-    mkdir -p "$DATA_DIR" "$LOGS_DIR"
-    cat > "$CONFIG_FILE" << CFGEOF
+    mkdir -p "$DATA_DIR" "$LOGS_DIR" "$CONFIG_DIR"
+    local expected_cn_line=""
+    [ -n "$manager_cn" ] && expected_cn_line="  expected_cn: \"$manager_cn\""
+    (umask 077; cat > "$CONFIG_FILE") << CFGEOF
 agent_id: "$agent_id"
 
 manager:
   url: "$manager_url"
   ca_cert: "$CERTS_DIR/ca.crt"
+$expected_cn_line
 
 agent:
   cert: "$CERTS_DIR/agent.crt"
@@ -329,7 +490,7 @@ CFGEOF
 
     info "Testing mTLS connection to manager..."
     local test_result
-    test_result=$(curl -sk -o /dev/null -w "%{http_code}" \
+    test_result=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 \
         --cert "$CERTS_DIR/agent.crt" \
         --key "$CERTS_DIR/agent.key" \
         --cacert "$CERTS_DIR/ca.crt" \
@@ -342,19 +503,14 @@ CFGEOF
     fi
 
     echo
-    info "Configuring admin SSH port..."
-    local random_port=$((RANDOM % 10000 + 20000))
-    sudo sed -i '/^Port /s/^/#/' /etc/ssh/sshd_config > /dev/null 2>&1
-    echo "Port $random_port" | sudo tee -a /etc/ssh/sshd_config > /dev/null 2>&1
-    success "SSH admin port: $random_port"
-
-    local answer=""
-    read -r -p "Restart SSH now? (yes/no): " answer
-    if [ "$answer" = "yes" ]; then
-        sudo systemctl disable --now ssh.socket > /dev/null 2>&1
-        sudo systemctl restart sshd > /dev/null 2>&1
-        success "SSH restarted"
+    info "Installing the egress firewall of the shell honeypots..."
+    if apply_firewall; then
+        success "Egress firewall active (shell honeypots cannot open outbound connections)"
     fi
+    install_systemd_units
+
+    echo
+    configure_admin_ssh_port
 
     echo
     success "Agent installation complete!"
@@ -366,13 +522,53 @@ CFGEOF
     echo
 }
 
-daemon_running() {
+configure_admin_ssh_port() {
+    local sshd_config=/etc/ssh/sshd_config marker="# Melissae: admin SSH port"
+    local current_port
+    current_port=$(sudo awk '$1 == "Port" && $2 ~ /^[0-9]+$/ {print $2; exit}' "$sshd_config" 2>/dev/null)
+    if sudo grep -qxF "$marker" "$sshd_config" 2>/dev/null || { [ -n "$current_port" ] && [ "$current_port" != "22" ]; }; then
+        info "Admin SSH port already configured (${current_port:-custom}) — unchanged"
+        return 0
+    fi
+
+    info "Configuring admin SSH port..."
+    local random_port=$((RANDOM % 10000 + 20000))
+    sudo sed -i '/^Port /s/^/#/' "$sshd_config" > /dev/null 2>&1
+    printf '%s\nPort %s\n' "$marker" "$random_port" | sudo tee -a "$sshd_config" > /dev/null 2>&1
+    success "SSH admin port: $random_port"
+
+    local answer=""
+    read -r -p "Restart SSH now? (yes/no): " answer
+    if [ "$answer" = "yes" ]; then
+        sudo systemctl disable --now ssh.socket > /dev/null 2>&1
+        { sudo systemctl restart ssh || sudo systemctl restart sshd; } > /dev/null 2>&1
+        success "SSH restarted"
+    fi
+}
+
+_nohup_daemon_running() {
     [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null
+}
+
+_unit_daemon_running() {
+    _agent_unit_installed && systemctl is-active --quiet "$AGENT_UNIT"
+}
+
+daemon_running() {
+    _unit_daemon_running || _nohup_daemon_running
+}
+
+daemon_pid() {
+    if _unit_daemon_running; then
+        systemctl show -p MainPID --value "$AGENT_UNIT" 2>/dev/null
+    else
+        cat "$PID_FILE" 2>/dev/null
+    fi
 }
 
 start_daemon() {
     if daemon_running; then
-        info "Agent daemon already running (PID $(cat "$PID_FILE"))"
+        info "Agent daemon already running (PID $(daemon_pid))"
         return 0
     fi
     if [ ! -f "$CONFIG_FILE" ]; then
@@ -383,6 +579,22 @@ start_daemon() {
     info "Starting agent daemon on host..."
     if [ ! -f "$VENV_PYTHON" ]; then
         error "Python venv not found. Run 'install' first."
+        return 1
+    fi
+    if _systemd_available && ! _agent_unit_installed; then
+        install_systemd_units
+    fi
+    if _agent_unit_installed; then
+        if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+            kill "$(cat "$PID_FILE")" 2>/dev/null
+            sleep 2
+        fi
+        rm -f "$PID_FILE"
+        if sudo systemctl start "$AGENT_UNIT" && sleep 1 && systemctl is-active --quiet "$AGENT_UNIT"; then
+            success "Agent daemon started ($AGENT_UNIT, PID $(daemon_pid)) — log: daemon/agent.log"
+            return 0
+        fi
+        error "Agent daemon failed to start — check daemon/agent.log and 'journalctl -u $AGENT_UNIT'"
         return 1
     fi
     nohup "$VENV_PYTHON" "$WORKING_DIRECTORY/daemon/agent_daemon.py" \
@@ -404,6 +616,11 @@ stop_daemon() {
     if ! daemon_running; then
         info "Agent daemon not running"
         return 0
+    fi
+    if _unit_daemon_running; then
+        info "Stopping agent daemon ($AGENT_UNIT)..."
+        sudo systemctl stop "$AGENT_UNIT"
+        _nohup_daemon_running || { success "Agent daemon stopped"; return 0; }
     fi
     local pid
     pid=$(cat "$PID_FILE")
@@ -427,9 +644,14 @@ cmd_status() {
     echo -e "${BOLD}${WHITE}   AGENT DAEMON${RESET}"
     echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
     if daemon_running; then
-        echo -e "   ${GREEN}●${RESET}  daemon                    ${DIM}PID $(cat "$PID_FILE")${RESET}"
+        echo -e "   ${GREEN}●${RESET}  daemon                    ${DIM}PID $(daemon_pid)${RESET}"
     else
         echo -e "   ${RED}○${RESET}  daemon                    ${DIM}not running${RESET}"
+    fi
+    if sudo -n bash "$FIREWALL_SCRIPT" status >/dev/null 2>&1; then
+        echo -e "   ${GREEN}●${RESET}  egress firewall           ${DIM}shell honeypots isolated${RESET}"
+    elif sudo -n true 2>/dev/null; then
+        echo -e "   ${RED}○${RESET}  egress firewall           ${DIM}INACTIVE — 'start' applies it${RESET}"
     fi
     echo
     echo -e "${BOLD}${WHITE}   HONEYPOT SERVICES${RESET}"
@@ -559,8 +781,10 @@ cmd_start() {
             return 1
         fi
 
+        _ensure_shell_isolation "${services[@]}" || return 1
         info "Starting ${#services[@]} enabled services..."
         "${compose_cmd[@]}" up --detach --quiet-pull "${services[@]}" 2>&1
+        docker network rm agent_cve_isolated >/dev/null 2>&1 || true
         start_daemon
     else
         local service
@@ -571,6 +795,7 @@ cmd_start() {
             return 1
         fi
 
+        _ensure_shell_isolation "$service" || return 1
         info "Starting $target..."
         if [ "$target" = "http" ]; then
             "${compose_cmd[@]}" up --detach --quiet-pull melissae_apache1 melissae_apache2 melissae_proxy 2>&1
@@ -579,6 +804,20 @@ cmd_start() {
         fi
     fi
     success "Services started"
+}
+
+_ensure_shell_isolation() {
+    local svc needs=0
+    for svc in "$@"; do
+        case "$svc" in
+            melissae_ssh|melissae_telnet|melissae_cve_*) needs=1 ;;
+        esac
+    done
+    [ "$needs" = 1 ] || return 0
+    if ! apply_firewall; then
+        error "Shell honeypots not started: they must not run without the egress firewall"
+        return 1
+    fi
 }
 
 cmd_stop() {
@@ -634,6 +873,7 @@ cmd_update() {
 
     echo
     info "Step 2/3: Pulling latest changes (git pull)..."
+    _migrate_config
     if ! git -C "$repo_root" pull --ff-only; then
         error "git pull failed. Resolve conflicts manually then re-run 'update'."
         return 1
@@ -673,16 +913,23 @@ cmd_buffer() {
         return
     fi
 
-    local total pending size oldest
-    total=$(sqlite3 "$db_path" "SELECT COUNT(*) FROM pending_logs;" 2>/dev/null || echo "?")
-    pending=$(sqlite3 "$db_path" "SELECT COUNT(*) FROM pending_logs WHERE sent = 0;" 2>/dev/null || echo "?")
-    size=$(du -sh "$db_path" 2>/dev/null | awk '{print $1}' || echo "?")
-    oldest=$(sqlite3 "$db_path" "SELECT MIN(created_at) FROM pending_logs WHERE sent = 0;" 2>/dev/null || echo "none")
+    local py stats pending oldest size
+    py="$VENV_PYTHON"
+    [ -x "$py" ] || py=python3
+    stats=$("$py" - "$db_path" 2>/dev/null <<'PY'
+import sqlite3, sys
+conn = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True, timeout=5)
+count, oldest = conn.execute("SELECT COUNT(*), MIN(created_at) FROM pending_logs").fetchone()
+print(f"{count}|{oldest or 'none'}")
+PY
+)
+    pending=$(printf '%s' "$stats" | cut -d'|' -f1)
+    oldest=$(printf '%s' "$stats" | cut -d'|' -f2)
+    size=$(du -sh "$db_path" 2>/dev/null | awk '{print $1}')
 
-    echo -e "   ${WHITE}Total entries:${RESET}    $total"
-    echo -e "   ${WHITE}Pending:${RESET}          $pending"
-    echo -e "   ${WHITE}DB size:${RESET}          $size"
-    echo -e "   ${WHITE}Oldest pending:${RESET}   $oldest"
+    echo -e "   ${WHITE}Pending logs:${RESET}     ${pending:-?}"
+    echo -e "   ${WHITE}Oldest pending:${RESET}   ${oldest:-?}"
+    echo -e "   ${WHITE}DB size:${RESET}          ${size:-?}"
     echo
 }
 
@@ -693,7 +940,7 @@ cmd_test_connection() {
     fi
 
     local manager_url
-    manager_url=$(grep "url:" "$CONFIG_FILE" | head -1 | awk '{print $2}' | tr -d '"')
+    manager_url=$(grep "^  url:" "$CONFIG_FILE" | head -1 | awk '{print $2}' | tr -d '"')
 
     if [ -z "$manager_url" ]; then
         error "Manager URL not found in config"
@@ -703,7 +950,7 @@ cmd_test_connection() {
     info "Testing mTLS connection to $manager_url..."
 
     local http_code
-    http_code=$(curl -sk -o /dev/null -w "%{http_code}" \
+    http_code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 \
         --cert "$CERTS_DIR/agent.crt" \
         --key "$CERTS_DIR/agent.key" \
         --cacert "$CERTS_DIR/ca.crt" \
@@ -724,21 +971,17 @@ cmd_test_connection() {
 
     info "Testing health endpoint locally..."
     local health_code
-    health_code=$(curl -sk -o /dev/null -w "%{http_code}" \
+    health_code=$(curl -sk -o /dev/null -w "%{http_code}" --max-time 10 \
         --cert "$CERTS_DIR/agent.crt" \
         --key "$CERTS_DIR/agent.key" \
         --cacert "$CERTS_DIR/ca.crt" \
         "https://127.0.0.1:8444/health" 2>/dev/null)
 
-    if [ "$health_code" = "200" ] || [ "$health_code" = "000" ]; then
-        if [ "$health_code" = "200" ]; then
-            success "Health endpoint OK"
-        else
-            warn "Health endpoint not responding (daemon not started?)"
-        fi
-    else
-        warn "Health endpoint: HTTP $health_code"
-    fi
+    case "$health_code" in
+        200|403) success "Health endpoint OK (reserved to the manager)" ;;
+        000)     warn "Health endpoint not responding (daemon not started?)" ;;
+        *)       warn "Health endpoint: HTTP $health_code" ;;
+    esac
 }
 
 cmd_logs() {
@@ -800,6 +1043,25 @@ cmd_daemon_log() {
     echo
 }
 
+cmd_firewall() {
+    case "${1:-status}" in
+        status)
+            if sudo bash "$FIREWALL_SCRIPT" status; then
+                success "Shell honeypots cannot open outbound connections"
+            else
+                warn "Egress firewall inactive — run 'firewall apply' (or 'start')"
+            fi
+            ;;
+        apply)
+            apply_firewall && success "Egress firewall applied"
+            ;;
+        *)
+            warn "Usage: firewall [status|apply]"
+            return 1
+            ;;
+    esac
+}
+
 main_loop() {
     print_banner
 
@@ -840,6 +1102,7 @@ main_loop() {
             logs)            cmd_logs "${params[@]}" ;;
             daemon-log)      cmd_daemon_log "${params[@]}" ;;
             install)         cmd_install "${params[@]}" ;;
+            firewall)        cmd_firewall "${params[@]}" ;;
             clear|cls)       clear ;;
             banner)          print_banner ;;
             version|ver)     echo -e "${DIM}Melissae Agent v${VERSION}${RESET}" ;;
@@ -848,6 +1111,8 @@ main_loop() {
         esac
     done
 }
+_migrate_config
+
 if [ "${1:-}" = "install" ]; then
     shift
     cmd_install "$@"

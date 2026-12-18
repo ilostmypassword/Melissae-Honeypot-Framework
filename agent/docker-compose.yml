@@ -15,7 +15,7 @@ services:
     restart: unless-stopped
 
   melissae_proxy:
-    image: nginx:latest
+    image: nginx:1
     container_name: melissae_proxy
     restart: unless-stopped
     ports:
@@ -50,6 +50,18 @@ services:
       - "22:22"
     volumes:
       - ./logs/ssh:/host-logs/ssh
+    networks:
+      - melissae_shells
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - NET_RAW
+      - MKNOD
+      - SETFCAP
+      - SETPCAP
+    pids_limit: 256
+    mem_limit: 256m
+    cpus: 0.5
 
   melissae_modbus:
     build:
@@ -63,7 +75,7 @@ services:
       - ./logs/modbus:/host-logs/modbus
 
   melissae_mqtt:
-    image: eclipse-mosquitto:latest
+    image: eclipse-mosquitto:2
     container_name: melissae_mqtt
     restart: unless-stopped
     user: root
@@ -91,6 +103,18 @@ services:
       - "23:23"
     volumes:
       - ./logs/telnet:/host-logs/telnet
+    networks:
+      - melissae_shells
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - NET_RAW
+      - MKNOD
+      - SETFCAP
+      - SETPCAP
+    pids_limit: 256
+    mem_limit: 256m
+    cpus: 0.5
 
   melissae_cve_2026_24061:
     build:
@@ -126,14 +150,17 @@ services:
     mem_limit: 128m
     cpus: 0.5
     networks:
-      - cve_isolated
+      - melissae_shells
     sysctls:
       - net.ipv4.ip_unprivileged_port_start=0
 
 networks:
-  cve_isolated:
+  melissae_shells:
     driver: bridge
-    internal: false
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.name: melissae-sh0
+      com.docker.network.bridge.enable_icc: "false"
     ipam:
       config:
-        - subnet: 172.30.0.0/24
+        - subnet: 172.30.1.0/24

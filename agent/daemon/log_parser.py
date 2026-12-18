@@ -7,16 +7,30 @@ import re
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
+_IPV4 = r'\d{1,3}(?:\.\d{1,3}){3}'
+
+SYSLOG_LINE_RE = re.compile(
+    r'^(?P<ts>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})'
+    r'|[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})'
+    r'\s+\S+\s+(?P<proc>[^\s\[\]:]+)(?:\[(?P<pid>\d+)\])?:\s(?P<msg>.*)$'
+)
+
+SYSLOG_REPEATED_RE = re.compile(r'^message repeated \d+ times: \[ ?(?P<inner>.*)\]$')
+
+SSH_MESSAGE_PATTERNS = [
+    re.compile(
+        r'(?P<action>Failed password|Accepted password|Accepted publickey'
+        r'|Accepted keyboard-interactive(?:/pam)?) for (?:invalid user )?(?P<user>.*)'
+        rf' from (?P<ip>{_IPV4}) port (?P<port>\d+)(?: ssh2(?:: .*)?)?'
+    ),
+    re.compile(
+        rf'(?P<action>Invalid user) (?P<user>.*) from (?P<ip>{_IPV4}) port (?P<port>\d+)'
+    ),
+]
+
 PATTERNS = {
     'ssh_auth': {
         'source': 'ssh/sshd.log',
-        'patterns': {
-            'date': re.compile(r'(?P<date>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}\+\d{2}:\d{2})'),
-            'ip': re.compile(r'from\s+(?P<ip>\d+\.\d+\.\d+\.\d+)'),
-            'action': re.compile(r'(?P<action>Failed password|Accepted password|Accepted publickey|Accepted keyboard-interactive|Invalid user|Connection closed)'),
-            'user': re.compile(r'(?:for|user)\s+(?:invalid user\s+)?(?P<user>\S+)'),
-            'port': re.compile(r'port\s+(?P<port>\d+)')
-        }
     },
     'ssh_commands': {
         'source': 'ssh/commands.log',
@@ -25,11 +39,12 @@ PATTERNS = {
     'ftp': {
         'source': 'ftp/vsftpd.log',
         'patterns': {
-            'connect': re.compile(r'(\w{3} \w{3} \s?\d{1,2} \d{2}:\d{2}:\d{2} \d{4}) \[pid \d+\] CONNECT: Client "(?P<ip>\d+\.\d+\.\d+\.\d+)"'),
-            'login': re.compile(r'(\w{3} \w{3} \s?\d{1,2} \d{2}:\d{2}:\d{2} \d{4}) \[pid \d+\] \[(?P<user>[^\]]+)\] (?P<status>OK|FAIL) LOGIN: Client "(?P<ip>\d+\.\d+\.\d+\.\d+)"'),
-            'transfer': re.compile(r'(\w{3} \w{3} \s?\d{1,2} \d{2}:\d{2}:\d{2} \d{4}) \[pid \d+\] \[(?P<user>[^\]]+)\] OK (?P<type>UPLOAD|DOWNLOAD): Client "(?P<ip>\d+\.\d+\.\d+\.\d+)", "(?P<file>.+?)", (?P<size>\d+) bytes'),
-            'transfer_fail': re.compile(r'(\w{3} \w{3} \s?\d{1,2} \d{2}:\d{2}:\d{2} \d{4}) \[pid \d+\] \[(?P<user>[^\]]+)\] FAIL (?P<type>UPLOAD|DOWNLOAD): Client "(?P<ip>\d+\.\d+\.\d+\.\d+)", "(?P<file>.+?)",'),
-            'command': re.compile(r'(\w{3} \w{3} \s?\d{1,2} \d{2}:\d{2}:\d{2} \d{4}) \[pid \d+\] \[(?P<user>[^\]]*)\] FTP command: Client "(?P<ip>\d+\.\d+\.\d+\.\d+)", "(?P<cmd>DELE|MKD|RMD|CWD|RNFR|RNTO|APPE|SITE|RETR|STOR|STOU|LIST|NLST|MLSD|MLST|SIZE|MDTM)(?: (?P<arg>[^"]+))?"')
+            'connect': re.compile(rf'(\w{{3}} \w{{3}} \s?\d{{1,2}} \d{{2}}:\d{{2}}:\d{{2}} \d{{4}}) \[pid (?P<pid>\d+)\] CONNECT: Client "(?P<ip>{_IPV4})"$'),
+            'login': re.compile(rf'(\w{{3}} \w{{3}} \s?\d{{1,2}} \d{{2}}:\d{{2}}:\d{{2}} \d{{4}}) \[pid (?P<pid>\d+)\] \[(?P<user>.*)\] (?P<status>OK|FAIL) LOGIN: Client "(?P<ip>{_IPV4})"(?:, .*)?$'),
+            'transfer': re.compile(rf'(\w{{3}} \w{{3}} \s?\d{{1,2}} \d{{2}}:\d{{2}}:\d{{2}} \d{{4}}) \[pid (?P<pid>\d+)\] \[(?P<user>[^\]]+)\] OK (?P<type>UPLOAD|DOWNLOAD): Client "(?P<ip>{_IPV4})", "(?P<file>.+?)", (?P<size>\d+) bytes'),
+            'transfer_fail': re.compile(rf'(\w{{3}} \w{{3}} \s?\d{{1,2}} \d{{2}}:\d{{2}}:\d{{2}} \d{{4}}) \[pid (?P<pid>\d+)\] \[(?P<user>[^\]]+)\] FAIL (?P<type>UPLOAD|DOWNLOAD): Client "(?P<ip>{_IPV4})", "(?P<file>.+?)",'),
+            'command': re.compile(rf'(\w{{3}} \w{{3}} \s?\d{{1,2}} \d{{2}}:\d{{2}}:\d{{2}} \d{{4}}) \[pid (?P<pid>\d+)\] \[(?P<user>[^\]]*)\] FTP command: Client "(?P<ip>{_IPV4})", "(?P<cmd>DELE|MKD|RMD|CWD|RNFR|RNTO|APPE|SITE|RETR|STOR|STOU|LIST|NLST|MLSD|MLST|SIZE|MDTM)(?: (?P<arg>[^"]+))?"'),
+            'any': re.compile(rf'(\w{{3}} \w{{3}} \s?\d{{1,2}} \d{{2}}:\d{{2}}:\d{{2}} \d{{4}}) \[pid (?P<pid>\d+)\] (?:\[[^\]]*\] )?[A-Z][A-Za-z ]*: Client "(?P<ip>{_IPV4})"'),
         }
     },
     'http': {
@@ -43,11 +58,11 @@ PATTERNS = {
     'mqtt': {
         'source': 'mqtt/mosquitto.log',
         'patterns': {
-            'connect': re.compile(r'(?P<date>\d+): New client connected from (?P<ip>\d+\.\d+\.\d+\.\d+):\d+'),
-            'disconnect': re.compile(r'(?P<date>\d+): Client (?P<user>\S+) disconnected\.'),
-            'subscribe': re.compile(r'(?P<date>\d+): Received SUBSCRIBE from (?P<user>\S+)'),
+            'connect': re.compile(rf'^(?P<date>\d+): New client connected from (?P<ip>{_IPV4}):\d+(?: as (?P<client>\S+))?'),
+            'disconnect': re.compile(r'^(?P<date>\d+): Client (?P<user>\S+) disconnected\.'),
+            'subscribe': re.compile(r'^(?P<date>\d+): Received SUBSCRIBE from (?P<user>\S+)'),
             'subscribe_topic': re.compile(r'^\s+(?P<path>\S+)'),
-            'publish': re.compile(r"(?P<date>\d+): Received PUBLISH from (?P<user>\S+).*?'(?P<path>[^']+)'.*?(?P<size>\d+)\s+bytes$")
+            'publish': re.compile(r"^(?P<date>\d+): Received PUBLISH from (?P<user>\S+) \(.*?'(?P<path>.*)', \.\.\. \((?P<size>\d+) bytes\)\)?$")
         }
     },
     'telnet': {
@@ -91,8 +106,20 @@ PATTERNS = {
     }
 }
 
-TELNET_PID_RE = re.compile(r'login\[(?P<pid>\d+)\]:')
-TELNET_RHOST_RE = re.compile(r'rhost=(?P<ip>\d+\.\d+\.\d+\.\d+)')
+TELNET_PID_RE = re.compile(r'^\S+\s+\S+\s+login\[(?P<pid>\d+)\]:')
+TELNET_RHOST_RE = re.compile(
+    rf'^\S+\s+\S+\s+login\[\d+\]:\s+pam_unix\(login:\w+\):[^=]*?(?:\s\w+=\S*)*?\s+rhost=(?P<ip>{_IPV4})(?:\s|$)'
+)
+
+MAX_STATE_MAP_ENTRIES = 5000
+
+
+def remember(mapping: Dict[str, str], key: str, value: str,
+             max_entries: int = MAX_STATE_MAP_ENTRIES) -> None:
+    mapping.pop(key, None)
+    mapping[key] = value
+    while len(mapping) > max_entries:
+        mapping.pop(next(iter(mapping)))
 
 def compute_uid(log: Dict) -> str:
     key_fields = ['protocol', 'timestamp', 'date', 'hour', 'ip', 'port', 'action', 'path', 'user', 'user-agent']
@@ -194,43 +221,46 @@ def parse_ssh_auth(logs_dir: str, file_states: Dict) -> List[Dict]:
     logs = []
     source = os.path.join(logs_dir, PATTERNS['ssh_auth']['source'])
     for line in read_new_lines(source, file_states):
-        p = PATTERNS['ssh_auth']['patterns']
-        date_match = p['date'].search(line)
-        ip_match = p['ip'].search(line)
-        action_match = p['action'].search(line)
-        user_match = p['user'].search(line)
-        port_match = p['port'].search(line)
+        header = SYSLOG_LINE_RE.match(line.rstrip('\r\n'))
+        if not header or not header.group('proc').startswith('sshd'):
+            continue
+        msg = header.group('msg').rstrip()
+        repeated = SYSLOG_REPEATED_RE.match(msg)
+        if repeated:
+            msg = repeated.group('inner').rstrip()
 
-        if not ip_match or not action_match:
+        match = None
+        for pattern in SSH_MESSAGE_PATTERNS:
+            match = pattern.fullmatch(msg)
+            if match:
+                break
+        if not match:
             continue
 
-        dt = None
-        if date_match:
-            dt = datetime.strptime(date_match.group('date'), "%Y-%m-%dT%H:%M:%S.%f%z")
-        else:
-            syslog_date = re.match(r'^(?P<month>\w{3})\s+(?P<day>\d{1,2})\s+(?P<time>\d{2}:\d{2}:\d{2})', line)
-            if syslog_date:
-                year = datetime.now(timezone.utc).year
-                dt = datetime.strptime(
-                    f"{year} {syslog_date.group('month')} {syslog_date.group('day')} {syslog_date.group('time')}",
-                    "%Y %b %d %H:%M:%S"
-                )
+        dt = _parse_syslog_ts(header.group('ts'))
         if not dt:
             continue
 
-        action_desc = {
-            'Accepted password': 'Login successful',
-            'Accepted publickey': 'Login successful',
-            'Accepted keyboard-interactive': 'Login successful',
-            'Failed password': 'Login failed',
-            'Invalid user': 'Login failed',
-            'Connection closed': 'Connection closed'
-        }.get(action_match.group('action'), action_match.group('action'))
+        action = match.group('action')
+        if action.startswith('Accepted'):
+            action_desc = 'Login successful'
+        else:
+            action_desc = 'Login failed'
 
-        logs.append(create_entry('ssh', dt, ip_match.group('ip'), action_desc,
-                                 user=user_match.group('user') if user_match else None,
-                                 port=int(port_match.group('port')) if port_match else None))
+        logs.append(create_entry('ssh', dt, match.group('ip'), action_desc,
+                                 user=match.group('user') or None,
+                                 port=int(match.group('port'))))
     return logs
+
+
+def _parse_syslog_ts(raw: str) -> Optional[datetime]:
+    try:
+        if raw[:4].isdigit():
+            return parse_iso8601_ts(raw)
+        year = datetime.now(timezone.utc).year
+        return datetime.strptime(f"{year} {' '.join(raw.split())}", "%Y %b %d %H:%M:%S")
+    except ValueError:
+        return None
 
 def parse_ssh_commands(logs_dir: str, file_states: Dict) -> List[Dict]:
     logs = []
@@ -264,38 +294,71 @@ _FTP_CMD_LABELS = {
     'MDTM': 'MDTM',
 }
 
-def parse_ftp(logs_dir: str, file_states: Dict) -> List[Dict]:
+_FTP_CLIENT_MARKER = 'Client "'
+_FTP_PID_RE = re.compile(r'\w{3} \w{3} \s?\d{1,2} \d{2}:\d{2}:\d{2} \d{4} \[pid (?P<pid>\d+)\] ')
+_FTP_CLIENT_IP_RE = re.compile(rf'Client "({_IPV4})"')
+
+
+def _resolve_ambiguous_ftp_ip(line: str, pid_to_ip: Dict[str, str]) -> Optional[str]:
+    pid_match = _FTP_PID_RE.match(line)
+    if pid_match and pid_match.group('pid') in pid_to_ip:
+        return pid_to_ip[pid_match.group('pid')]
+    connected = set(pid_to_ip.values())
+    known = {ip for ip in _FTP_CLIENT_IP_RE.findall(line) if ip in connected}
+    return known.pop() if len(known) == 1 else None
+
+
+def parse_ftp(logs_dir: str, file_states: Dict,
+              pid_to_ip: Optional[Dict[str, str]] = None) -> List[Dict]:
     logs = []
+    if pid_to_ip is None:
+        pid_to_ip = {}
+    p = PATTERNS['ftp']['patterns']
     source = os.path.join(logs_dir, PATTERNS['ftp']['source'])
     for line in read_new_lines(source, file_states):
+        line = line.rstrip('\r\n')
+        markers = line.count(_FTP_CLIENT_MARKER)
+        if markers == 0:
+            continue
+        resolved_ip = None
+        if markers == 1:
+            trusted = p['connect'].match(line) or p['login'].match(line) or p['any'].match(line)
+            if trusted is not None:
+                remember(pid_to_ip, trusted.group('pid'), trusted.group('ip'))
+        else:
+            resolved_ip = _resolve_ambiguous_ftp_ip(line, pid_to_ip)
+            if resolved_ip is None:
+                continue
+
         for pattern_name in ['command', 'transfer', 'transfer_fail', 'connect', 'login']:
-            pattern = PATTERNS['ftp']['patterns'][pattern_name]
-            match = pattern.match(line)
-            if match:
-                dt = datetime.strptime(match.group(1), '%a %b %d %H:%M:%S %Y')
-                if pattern_name == 'command':
-                    cmd = match.group('cmd')
-                    arg = (match.group('arg') or '').strip()
-                    label = _FTP_CMD_LABELS.get(cmd, cmd)
-                    action = f"{label} {arg}" if arg else label
-                    user = match.group('user') or None
-                    logs.append(create_entry('ftp', dt, match.group('ip'), action, user=user))
-                elif pattern_name == 'transfer':
-                    verb = 'PUT' if match.group('type') == 'UPLOAD' else 'GET'
-                    logs.append(create_entry('ftp', dt, match.group('ip'),
-                                             f"{verb} {match.group('file')} ({match.group('size')} bytes)",
-                                             user=match.group('user')))
-                elif pattern_name == 'transfer_fail':
-                    verb = 'PUT' if match.group('type') == 'UPLOAD' else 'GET'
-                    logs.append(create_entry('ftp', dt, match.group('ip'),
-                                             f"{verb} {match.group('file')} (failed)",
-                                             user=match.group('user')))
-                elif pattern_name == 'connect':
-                    logs.append(create_entry('ftp', dt, match.group('ip'), 'Connection established'))
-                elif pattern_name == 'login':
-                    status = 'Login successful' if match.group('status') == 'OK' else 'Login failed'
-                    logs.append(create_entry('ftp', dt, match.group('ip'), status, user=match.group('user')))
-                break
+            match = p[pattern_name].match(line)
+            if not match:
+                continue
+            ip = resolved_ip or match.group('ip')
+            dt = datetime.strptime(match.group(1), '%a %b %d %H:%M:%S %Y')
+            if pattern_name == 'command':
+                cmd = match.group('cmd')
+                arg = (match.group('arg') or '').strip()
+                label = _FTP_CMD_LABELS.get(cmd, cmd)
+                action = f"{label} {arg}" if arg else label
+                user = match.group('user') or None
+                logs.append(create_entry('ftp', dt, ip, action, user=user))
+            elif pattern_name == 'transfer':
+                verb = 'PUT' if match.group('type') == 'UPLOAD' else 'GET'
+                logs.append(create_entry('ftp', dt, ip,
+                                         f"{verb} {match.group('file')} ({match.group('size')} bytes)",
+                                         user=match.group('user')))
+            elif pattern_name == 'transfer_fail':
+                verb = 'PUT' if match.group('type') == 'UPLOAD' else 'GET'
+                logs.append(create_entry('ftp', dt, ip,
+                                         f"{verb} {match.group('file')} (failed)",
+                                         user=match.group('user')))
+            elif pattern_name == 'connect':
+                logs.append(create_entry('ftp', dt, ip, 'Connection established'))
+            elif pattern_name == 'login':
+                status = 'Login successful' if match.group('status') == 'OK' else 'Login failed'
+                logs.append(create_entry('ftp', dt, ip, status, user=match.group('user')))
+            break
     return logs
 
 def parse_http(logs_dir: str, file_states: Dict) -> List[Dict]:
@@ -347,9 +410,8 @@ def parse_mqtt(logs_dir: str, file_states: Dict, client_ip_map: Dict[str, str]) 
         if m:
             dt = datetime.fromtimestamp(int(m.group('date')), timezone.utc)
             ip = m.group('ip')
-            client_match = re.search(r'as\s+(?P<client>\S+)', line)
-            if client_match:
-                client_ip_map[client_match.group('client')] = ip
+            if m.group('client'):
+                remember(client_ip_map, m.group('client'), ip)
             logs.append(create_entry('mqtt', dt, ip, 'Client connected'))
             i += 1
             continue
@@ -401,14 +463,14 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
 
     for line in lines:
         line = line.rstrip('\n')
-        pid_match = TELNET_PID_RE.search(line)
+        pid_match = TELNET_PID_RE.match(line)
         pid = pid_match.group('pid') if pid_match else None
 
-        rhost_match = TELNET_RHOST_RE.search(line)
+        rhost_match = TELNET_RHOST_RE.match(line)
         if rhost_match:
             last_ip = rhost_match.group('ip')
             if pid:
-                pid_to_ip[pid] = last_ip
+                remember(pid_to_ip, pid, last_ip)
 
         if 'root_login' in p:
             m = p['root_login'].match(line)
@@ -439,7 +501,7 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
         if 'pam_failure' in p:
             m = p['pam_failure'].match(line)
             if m and pid:
-                pid_to_ip[pid] = m.group('ip')
+                remember(pid_to_ip, pid, m.group('ip'))
 
     return logs
 
@@ -487,12 +549,14 @@ MODULE_PARSERS = {
 
 _NEEDS_PID_MAP = {parse_telnet, parse_telnet_cve}
 _NEEDS_CLIENT_MAP = {parse_mqtt}
+_NEEDS_FTP_PID_MAP = {parse_ftp}
 
 def parse_all_modules(logs_dir: str, enabled_modules: Dict[str, str],
                       state: Dict) -> List[Dict]:
     file_states = state.setdefault('files', {})
     pid_to_ip = state.setdefault('telnet_pid_to_ip', {})
     mqtt_client_ip_map = state.setdefault('mqtt_client_ip_map', {})
+    ftp_pid_to_ip = state.setdefault('ftp_pid_to_ip', {})
     all_logs: List[Dict] = []
 
     for module_name in enabled_modules:
@@ -502,6 +566,8 @@ def parse_all_modules(logs_dir: str, enabled_modules: Dict[str, str],
                 all_logs.extend(parser_fn(logs_dir, file_states, pid_to_ip))
             elif parser_fn in _NEEDS_CLIENT_MAP:
                 all_logs.extend(parser_fn(logs_dir, file_states, mqtt_client_ip_map))
+            elif parser_fn in _NEEDS_FTP_PID_MAP:
+                all_logs.extend(parser_fn(logs_dir, file_states, ftp_pid_to_ip))
             else:
                 all_logs.extend(parser_fn(logs_dir, file_states))
 

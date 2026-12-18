@@ -170,6 +170,11 @@ def _stringify(value) -> str:
         return str(value)
 
 
+def _strip_fence(text: str) -> str:
+    return (text.replace(tools._UNTRUSTED_OPEN + "\n", "")
+                .replace("\n" + tools._UNTRUSTED_CLOSE, ""))
+
+
 def _truncate(text: str, limit: int = _MAX_OBS_CHARS) -> str:
     if len(text) <= limit:
         return text
@@ -195,7 +200,7 @@ def _trace_from_steps(result) -> List[Dict]:
             "step": idx + 1,
             "tool": getattr(action, "tool", "") or "",
             "input": _truncate(_stringify(getattr(action, "tool_input", ""))),
-            "output": _truncate(_stringify(observation)),
+            "output": _truncate(_strip_fence(_stringify(observation))),
             "thought": _truncate(thought, 1500),
         })
     return trace

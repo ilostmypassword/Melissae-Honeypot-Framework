@@ -153,10 +153,13 @@ cd Melissae/agent/ && chmod +x melissae-agent.sh
 ./melissae-agent.sh
 ```
 ```text
-agent:? [0 active] > install https://<manager-ip>:8443 <token>
+agent:? [0 active] > install https://<manager-ip>:8443 <token> <pin>
 agent:my-agent [0 active] > enable <module>
 agent:my-agent [0 active] > start
 ```
+
+> [!NOTE]
+> Copy the `install` line printed by `enroll` on the manager: `<pin>` (`sha256//…`) is the fingerprint of the manager's public key, checked before the agent trusts anything it receives. The SSH, Telnet and CVE honeypots run on an isolated network and cannot open outbound connections (`firewall status`).
 
 ### 3. Open the dashboard
 

@@ -1,7 +1,7 @@
 FROM node:lts-alpine AS build
 WORKDIR /app
 COPY package*.json ./
-RUN npm install --legacy-peer-deps
+RUN npm ci --legacy-peer-deps
 COPY index.html vite.config.js tailwind.config.js postcss.config.js ./
 COPY src/ src/
 COPY public/ public/
