@@ -130,17 +130,21 @@ def list_threats(verdict: str = "", limit: int = 20) -> str:
 def get_threat(ip: str) -> str:
     """Return the full threat record for a single attacker IP: score, verdict,
     geolocation, matched detection rules (id, name, severity, score, count),
-    MITRE techniques, tags, agents that saw it, and first/last seen. Use this for
-    a deep dive on a specific IP."""
+    MITRE techniques, tags, agents that saw it, first/last seen, and the
+    analyst's note on this IP when the operator wrote one. Use this for a deep
+    dive on a specific IP."""
     if DB is None:
         return "Database unavailable."
     try:
         threat = DB["threats"].find_one({"ip": str(ip)}, {"_id": 0})
+        note = DB["ip_notes"].find_one({"_id": str(ip)})
     except PyMongoError as e:
         return f"Database error: {e}"
-    if not threat:
-        return _untrusted(f"No threat record found for {ip}.")
-    return _untrusted(_as_json(threat))
+    body = _untrusted(_as_json(threat) if threat else f"No threat record found for {ip}.")
+    if note and note.get("text"):
+        body += ("\n\nAnalyst note (written by the operator, trusted, "
+                 f"updated {note.get('updated_at', 'unknown')}):\n{note['text']}")
+    return body
 
 
 @tool

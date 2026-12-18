@@ -130,7 +130,7 @@ def compute_uid(log: Dict) -> str:
 def create_entry(protocol: str, dt: datetime, ip: str, action: str,
                  path: str = None, user_agent: str = None,
                  user: Optional[str] = None, cve: Optional[str] = None,
-                 port: Optional[int] = None) -> Dict:
+                 port: Optional[int] = None, kind: Optional[str] = None) -> Dict:
     if dt.tzinfo is not None:
         dt = dt.astimezone(timezone.utc)
     else:
@@ -154,6 +154,8 @@ def create_entry(protocol: str, dt: datetime, ip: str, action: str,
         entry["cve"] = cve
     if port is not None:
         entry["port"] = port
+    if kind:
+        entry["kind"] = kind
     entry["hash"] = compute_uid(entry)
     return entry
 
@@ -271,7 +273,7 @@ def parse_ssh_commands(logs_dir: str, file_states: Dict) -> List[Dict]:
             dt = datetime.strptime(match.group('date'), "%Y-%m-%d %H:%M:%S")
             raw_command = match.group('command').strip()
             cleaned_command = re.sub(r'^\d+\s+', '', raw_command)
-            logs.append(create_entry('ssh', dt, match.group('ip'), cleaned_command))
+            logs.append(create_entry('ssh', dt, match.group('ip'), cleaned_command, kind='command'))
     return logs
 
 _FTP_CMD_LABELS = {
@@ -518,7 +520,8 @@ def parse_telnet_commands(logs_dir: str, file_states: Dict) -> List[Dict]:
         if match:
             dt = datetime.strptime(match.group('date'), "%Y-%m-%d %H:%M:%S")
             cleaned = re.sub(r'^\d+\s+', '', match.group('command').strip())
-            logs.append(create_entry('telnet', dt, match.group('ip'), cleaned, user=match.group('user')))
+            logs.append(create_entry('telnet', dt, match.group('ip'), cleaned, user=match.group('user'),
+                                     kind='command'))
     return logs
 
 def parse_telnet_cve(logs_dir: str, file_states: Dict, pid_to_ip: Dict[str, str]) -> List[Dict]:
@@ -534,7 +537,8 @@ def parse_telnet_cve_commands(logs_dir: str, file_states: Dict) -> List[Dict]:
         if match:
             dt = datetime.strptime(match.group('date'), "%Y-%m-%d %H:%M:%S")
             cleaned = re.sub(r'^\d+\s+', '', match.group('command').strip())
-            logs.append(create_entry('telnet', dt, match.group('ip'), cleaned, user=match.group('user')))
+            logs.append(create_entry('telnet', dt, match.group('ip'), cleaned, user=match.group('user'),
+                                     kind='command'))
     return logs
 
 MODULE_PARSERS = {

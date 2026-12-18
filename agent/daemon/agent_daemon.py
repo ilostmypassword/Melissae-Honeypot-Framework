@@ -482,6 +482,19 @@ def start_health_server(config: dict, agent_state: dict):
     log.info(f"Health endpoint listening on :{port} (mTLS)")
     return server
 
+EGRESS_STATUS_FILE = '/run/melissae/egress.status'
+
+
+def egress_firewall_status() -> dict:
+    try:
+        with open(EGRESS_STATUS_FILE, encoding='utf-8') as f:
+            parts = f.read(200).split()
+    except OSError:
+        return {'state': 'unknown', 'since': None}
+    state = parts[0] if parts and parts[0] in ('active', 'inactive') else 'unknown'
+    return {'state': state, 'since': parts[1] if len(parts) > 1 else None}
+
+
 def get_container_statuses() -> list:
     try:
         out = subprocess.check_output(
@@ -614,6 +627,7 @@ def main():
         agent_state.update({
             'uptime_seconds': int((datetime.now(timezone.utc) - start_time).total_seconds()),
             'modules': get_container_statuses(),
+            'egress_firewall': egress_firewall_status(),
             'buffer': {
                 'pending_logs': pending,
                 'oldest_pending': buffer.oldest_pending(),

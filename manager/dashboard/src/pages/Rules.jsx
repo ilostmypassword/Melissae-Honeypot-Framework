@@ -2,18 +2,15 @@ import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { fetchRules } from '../api'
 import { SeverityTag } from '../components/Tags'
-import { formatTimestampUTC } from '../utils'
+import PageTabs from '../components/PageTabs'
+import { ALERT_TABS } from './Alerts'
+import { formatTimestampUTC, mitreUrl } from '../utils'
 
 const REFRESH_INTERVAL = 30_000
 const SEVERITIES = ['critical', 'high', 'medium', 'low']
 // Trigger and last-run columns only show on wide screens
 const COLS = 'md:grid-cols-[72px_1fr_96px_56px_20px] xl:grid-cols-[80px_1fr_100px_64px_100px_180px_20px]'
 
-// MITRE technique id -> ATT&CK URL (sub-techniques use a nested path)
-function mitreUrl(id) {
-  const [base, sub] = String(id).toUpperCase().split('.')
-  return `https://attack.mitre.org/techniques/${base}/${sub ? `${sub}/` : ''}`
-}
 
 function scoreTone(score) {
   if (score >= 70) return 'text-verdict-malicious'
@@ -89,10 +86,10 @@ export default function Rules() {
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Header */}
+      <PageTabs title="Alerts" tabs={ALERT_TABS} />
       <div className="flex items-end justify-between flex-wrap gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-text-primary tracking-tight">Detection Rules</h1>
-          <p className="text-xs text-text-secondary mt-1">
+          <p className="text-xs text-text-secondary">
             {rules.length} rules — <span className="text-verdict-benign">{enabledCount} enabled</span>
             {rules.length - enabledCount > 0 && (
               <span className="text-text-muted">, {rules.length - enabledCount} disabled</span>

@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { Line, Bar, Doughnut } from 'react-chartjs-2'
-import { formatNumber, getLogDateKey, getLogHourKey } from '../utils'
+import { getLogDateKey, getLogHourKey } from '../utils'
 
 // Chart components accept raw logs or pre-aggregated timeline buckets: buckets
 // carry the same date/hour/protocol/agent_id fields plus a `count` weight.
@@ -238,73 +238,8 @@ export function AgentBarChart({ logs, agentIds, onAgentClick }) {
 }
 
 
-export function TopAttackersList({ logs, geoData = {}, onIPClick, limit = 10 }) {
-  const sorted = useMemo(() => {
-    const ipCounts = logs.reduce((acc, l) => {
-      const ip = l.ip || 'Unknown'
-      acc[ip] = (acc[ip] || 0) + 1
-      return acc
-    }, {})
-    return Object.entries(ipCounts).sort((a, b) => b[1] - a[1]).slice(0, limit)
-  }, [logs, limit])
-
-  if (sorted.length === 0) return <div className="text-text-muted text-sm italic py-4 text-center">No data</div>
-  const max = sorted[0][1]
-
-  return (
-    <div className="space-y-2">
-      {sorted.map(([ip, count]) => {
-        const cc = geoData[ip]
-        const flag = cc && cc !== '??' ? countryFlag(cc) : null
-        return (
-          <button key={ip} onClick={() => onIPClick?.(ip)} className="w-full flex items-center gap-3 group hover:bg-surface-hover/50 rounded-lg px-2 py-1.5 transition-colors">
-            {flag ? (
-              <span className="text-sm w-6 text-center shrink-0" title={cc}>{flag}</span>
-            ) : (
-              <span className="w-6 text-center text-[10px] text-text-muted shrink-0">—</span>
-            )}
-            <code className="text-xs font-mono text-accent group-hover:text-accent-hover w-[120px] text-left shrink-0">{ip}</code>
-            <div className="flex-1 bg-surface-tertiary rounded-full h-2 overflow-hidden">
-              <div className="bg-verdict-malicious/55 h-full rounded-full transition-all" style={{ width: `${(count / max) * 100}%` }} />
-            </div>
-            <span className="text-xs font-mono text-text-secondary w-[50px] text-right shrink-0">{formatNumber(count)}</span>
-          </button>
-        )
-      })}
-    </div>
-  )
-}
 
 
-export function TopCredentials({ logs, limit = 10 }) {
-  const creds = useMemo(() => {
-    const counts = {}
-    for (const l of logs) {
-      if (!l.user || !['ssh', 'ftp', 'telnet'].includes(l.protocol)) continue
-      const user = l.user.trim()
-      if (!user) continue
-      counts[user] = (counts[user] || 0) + 1
-    }
-    return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, limit)
-  }, [logs, limit])
-
-  if (creds.length === 0) return <div className="text-text-muted text-sm italic py-4 text-center">No credential data available</div>
-  const max = creds[0][1]
-
-  return (
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-1.5">
-      {creds.map(([user, count]) => (
-        <div key={user} className="flex items-center gap-3 py-1">
-          <code className="text-xs font-mono text-text-primary w-[140px] truncate shrink-0">{user}</code>
-          <div className="flex-1 bg-surface-tertiary rounded-full h-1.5 overflow-hidden">
-            <div className="bg-verdict-suspicious/50 h-full rounded-full" style={{ width: `${(count / max) * 100}%` }} />
-          </div>
-          <span className="text-xs font-mono text-text-muted w-[40px] text-right shrink-0">{count}</span>
-        </div>
-      ))}
-    </div>
-  )
-}
 
 
 const _PROTO_LIST = ['ssh', 'ftp', 'http', 'modbus', 'mqtt', 'telnet']
@@ -367,48 +302,4 @@ export function ProtocolTimelineChart({ logs }) {
       }}
     />
   )
-}
-
-// Generic top-N ranked list (fieldFn extracts the value to rank from a log)
-export function TopHTTPTable({ logs, fieldFn, emptyLabel = 'data', accent = CHART_ACCENT, onItemClick, limit = 10 }) {
-  const sorted = useMemo(() => {
-    const counts = {}
-    for (const l of logs) {
-      if (l.protocol !== 'http') continue
-      const raw = fieldFn(l)
-      if (!raw) continue
-      const key = String(raw).slice(0, 200).trim()
-      if (!key) continue
-      counts[key] = (counts[key] || 0) + 1
-    }
-    return Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, limit)
-  }, [logs, fieldFn, limit])
-
-  if (sorted.length === 0) return <div className="text-text-muted text-sm italic py-4 text-center">No {emptyLabel} data</div>
-  const max = sorted[0][1]
-
-  return (
-    <div className="space-y-1.5">
-      {sorted.map(([key, count]) => (
-        <button
-          key={key}
-          onClick={() => onItemClick?.(key)}
-          className="w-full flex items-center gap-3 group hover:bg-surface-hover/50 rounded-lg px-2 py-1.5 transition-colors"
-        >
-          <code className="text-xs font-mono text-text-primary flex-1 text-left truncate min-w-0">{key}</code>
-          <div className="w-20 bg-surface-tertiary rounded-full h-1.5 overflow-hidden shrink-0">
-            <div className="h-full rounded-full transition-all" style={{ width: `${(count / max) * 100}%`, backgroundColor: accent + 'aa' }} />
-          </div>
-          <span className="text-xs font-mono text-text-secondary w-[40px] text-right shrink-0">{formatNumber(count)}</span>
-        </button>
-      ))}
-    </div>
-  )
-}
-
-
-function countryFlag(cc) {
-  if (!cc || cc.length !== 2) return null
-  const points = [...cc.toUpperCase()].map(c => 0x1F1E6 - 65 + c.charCodeAt(0))
-  return String.fromCodePoint(...points)
 }

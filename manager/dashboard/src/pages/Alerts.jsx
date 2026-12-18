@@ -1,8 +1,49 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { fetchAlertCounts, fetchAlerts, updateAlertStatus, updateAlertsBulk } from '../api'
+import { fetchAlertCounts, fetchAlerts, fetchNotes, updateAlertStatus, updateAlertsBulk } from '../api'
 import { SeverityTag, AlertStatusTag, ProtocolTag } from '../components/Tags'
-import { formatNumber, formatTimestampUTC, parseTimestampValue, sameUTCDate, timestampToMs } from '../utils'
+import IpLink from '../components/IpLink'
+import PageTabs from '../components/PageTabs'
+import { useScope } from '../context/ScopeContext'
+import { formatNumber, formatTimestampUTC, parseTimestampValue, sameUTCDate, timeAgo, timestampToMs } from '../utils'
+
+const LAST_VISIT_KEY = 'melissae.alerts.lastVisit'
+export const ALERT_TABS = [
+  { to: '/alerts', label: 'Queue' },
+  { to: '/alerts/rules', label: 'Detection rules' },
+]
+const SHORTCUTS = [
+  ['j / k', 'Next / previous row'],
+  ['x', 'Select row'],
+  ['a', 'Acknowledge (selection or row)'],
+  ['r', 'Resolve (selection or row)'],
+  ['u', 'Re-open (selection or row)'],
+  ['e', 'Expand / collapse group'],
+  ['o / Enter', 'Open attacker profile'],
+  ['l', 'Show matching logs'],
+  ['n', 'Toggle "new since last visit"'],
+  ['?', 'Show this help'],
+]
+
+function readLastVisit() {
+  try {
+    const v = Number(localStorage.getItem(LAST_VISIT_KEY))
+    return Number.isFinite(v) && v > 0 ? v : null
+  } catch {
+    return null
+  }
+}
+
+function writeLastVisit() {
+  try { localStorage.setItem(LAST_VISIT_KEY, String(Date.now())) } catch { /* ignore */ }
+}
+
+function isTypingTarget(el) {
+  if (!el) return false
+  const tag = el.tagName
+  if (tag === 'INPUT') return !['checkbox', 'radio', 'button'].includes(el.type)
+  return el.isContentEditable || tag === 'TEXTAREA' || tag === 'SELECT'
+}
 
 const REFRESH_INTERVAL = 20_000
 const STATUS_FILTERS = [
@@ -25,7 +66,6 @@ const VIEW_MODES = [
 ]
 
 const SEVERITY_ORDER = { critical: 0, high: 1, medium: 2, low: 3 }
-const STATUS_ORDER = { new: 0, acknowledged: 1, resolved: 2 }
 
 function sortAlerts(list) {
   return [...list].sort((a, b) => {
@@ -201,6 +241,7 @@ function countStats(alerts, groups, counts) {
 
 export default function Alerts() {
   const navigate = useNavigate()
+  const { params: scopeParams } = useScope()
   const [searchParams, setSearchParams] = useSearchParams()
   const [alerts, setAlerts] = useState([])
   const [loading, setLoading] = useState(true)
@@ -213,26 +254,44 @@ export default function Alerts() {
   const [expanded, setExpanded] = useState(new Set())
   const [alertCounts, setAlertCounts] = useState(null)
   const [busy, setBusy] = useState(false)
+  const [notes, setNotes] = useState({})
+  const [lastVisit] = useState(readLastVisit)
+  const [onlySinceVisit, setOnlySinceVisit] = useState(false)
+  const [focusIdx, setFocusIdx] = useState(-1)
+  const [showHelp, setShowHelp] = useState(false)
+  const tableRef = useRef(null)
+
+  useEffect(() => {
+    writeLastVisit()
+    const onHide = () => { if (document.visibilityState === 'hidden') writeLastVisit() }
+    document.addEventListener('visibilitychange', onHide)
+    return () => {
+      document.removeEventListener('visibilitychange', onHide)
+      writeLastVisit()
+    }
+  }, [])
 
   const load = useCallback(async () => {
     try {
-      const filters = {}
+      const filters = { ...scopeParams }
       if (statusFilter) filters.status = statusFilter
       if (severityFilter) filters.severity = severityFilter
       if (ruleFilter) filters.rule_id = ruleFilter
-      const [data, counts] = await Promise.all([
+      const [data, counts, noteMap] = await Promise.all([
         fetchAlerts({ ...filters, limit: 5000 }),
         fetchAlertCounts(filters).catch(() => null),
+        fetchNotes().catch(() => null),
       ])
       setAlerts(sortAlerts(data))
       setAlertCounts(counts)
+      if (noteMap) setNotes(noteMap)
       setError(null)
     } catch (err) {
       setError(err.message)
     } finally {
       setLoading(false)
     }
-  }, [statusFilter, severityFilter, ruleFilter])
+  }, [statusFilter, severityFilter, ruleFilter, scopeParams])
 
   useEffect(() => {
     load()
@@ -242,12 +301,15 @@ export default function Alerts() {
 
 
   useEffect(() => {
-    const next = new URLSearchParams()
-    if (statusFilter) next.set('status', statusFilter)
-    if (severityFilter) next.set('severity', severityFilter)
-    if (ruleFilter) next.set('rule_id', ruleFilter)
-    if (viewMode !== 'grouped') next.set('view', viewMode)
-    setSearchParams(next, { replace: true })
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev)
+      const put = (k, v) => (v ? next.set(k, v) : next.delete(k))
+      put('status', statusFilter)
+      put('severity', severityFilter)
+      put('rule_id', ruleFilter)
+      put('view', viewMode !== 'grouped' ? viewMode : '')
+      return next.toString() === prev.toString() ? prev : next
+    }, { replace: true })
   }, [statusFilter, severityFilter, ruleFilter, viewMode, setSearchParams])
 
   const ruleOptions = useMemo(() => {
@@ -258,7 +320,17 @@ export default function Alerts() {
     return [...seen.entries()].sort((a, b) => a[1].localeCompare(b[1]))
   }, [alerts])
 
-  const groups = useMemo(() => buildGroups(alerts), [alerts])
+  const isFresh = useCallback(ts => lastVisit != null && timestampToMs(ts) > lastVisit, [lastVisit])
+  const allGroups = useMemo(() => buildGroups(alerts), [alerts])
+  const freshCount = useMemo(() => allGroups.filter(g => isFresh(g.last_seen)).length, [allGroups, isFresh])
+  const groups = useMemo(
+    () => (onlySinceVisit ? allGroups.filter(g => isFresh(g.last_seen)) : allGroups),
+    [allGroups, onlySinceVisit, isFresh],
+  )
+  const visibleAlerts = useMemo(
+    () => (onlySinceVisit ? alerts.filter(a => isFresh(a.created_at)) : alerts),
+    [alerts, onlySinceVisit, isFresh],
+  )
 
   useEffect(() => {
     const visibleIds = new Set(alerts.map(a => a._id))
@@ -296,7 +368,7 @@ export default function Alerts() {
     })
   }
   const toggleAllFlat = () => {
-    const visibleIds = alerts.map(a => a._id)
+    const visibleIds = visibleAlerts.map(a => a._id)
     setSelected(prev => visibleIds.length > 0 && visibleIds.every(id => prev.has(id)) ? new Set() : new Set(visibleIds))
   }
   const toggleAllGroups = () => {
@@ -338,6 +410,67 @@ export default function Alerts() {
     }
   }
 
+  const rows = viewMode === 'grouped' ? groups : visibleAlerts
+  const rowMembers = row => (viewMode === 'grouped' ? row.members : [row])
+
+  useEffect(() => {
+    setFocusIdx(i => (rows.length === 0 ? -1 : Math.min(i, rows.length - 1)))
+  }, [rows.length])
+
+  useEffect(() => {
+    if (focusIdx < 0) return
+    tableRef.current?.querySelector(`[data-row="${focusIdx}"]`)?.scrollIntoView({ block: 'nearest' })
+  }, [focusIdx])
+
+  const keyHandler = useRef(null)
+  keyHandler.current = e => {
+    if (e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target)) return
+    if (document.querySelector('[role="dialog"]') && !showHelp) return
+    const row = focusIdx >= 0 ? rows[focusIdx] : null
+    const targetMembers = statusFilterFn => {
+      const pool = selected.size > 0
+        ? alerts.filter(a => selected.has(a._id))
+        : row ? rowMembers(row) : []
+      return pool.filter(statusFilterFn).map(a => a._id)
+    }
+    const key = e.key
+    if (key === 'Enter' && e.target.closest?.('button, a, input')) return
+    if (key === '?') { setShowHelp(v => !v); e.preventDefault(); return }
+    if (key === 'Escape') { setShowHelp(false); return }
+    if (showHelp) return
+    if (key === 'j' || key === 'ArrowDown') {
+      if (rows.length) setFocusIdx(i => Math.min(rows.length - 1, i + 1))
+    } else if (key === 'k' || key === 'ArrowUp') {
+      if (rows.length) setFocusIdx(i => Math.max(0, i - 1))
+    } else if (key === 'x' && row) {
+      toggleSelectedMany(rowMembers(row).map(m => m._id))
+    } else if (key === 'a') {
+      bulkSet(targetMembers(m => m.status === 'new'), 'acknowledged')
+    } else if (key === 'r') {
+      bulkSet(targetMembers(m => m.status !== 'resolved'), 'resolved')
+    } else if (key === 'u') {
+      bulkSet(targetMembers(m => m.status !== 'new'), 'new')
+    } else if (key === 'e' && row && viewMode === 'grouped') {
+      toggleExpanded(row.key)
+    } else if ((key === 'o' || key === 'Enter') && row?.ip) {
+      navigate(`/attackers/${encodeURIComponent(row.ip)}`)
+    } else if (key === 'l' && row) {
+      const q = viewMode === 'grouped' ? groupSearchQuery(row) : alertSearchQuery(row)
+      if (q) navigate(`/search?q=${encodeURIComponent(q)}`)
+    } else if (key === 'n' && lastVisit != null) {
+      setOnlySinceVisit(v => !v)
+    } else {
+      return
+    }
+    e.preventDefault()
+  }
+
+  useEffect(() => {
+    const h = e => keyHandler.current?.(e)
+    window.addEventListener('keydown', h)
+    return () => window.removeEventListener('keydown', h)
+  }, [])
+
   if (loading) {
     return (
       <div className="space-y-6 animate-fade-in">
@@ -350,9 +483,13 @@ export default function Alerts() {
 
   const groupedIds = groups.flatMap(g => g.ids)
   const groupedSelectedAll = groupedIds.length > 0 && groupedIds.every(id => selected.has(id))
-  const flatSelectedAll = alerts.length > 0 && alerts.every(a => selected.has(a._id))
+  const flatSelectedAll = visibleAlerts.length > 0 && visibleAlerts.every(a => selected.has(a._id))
 
   const navigateLogsForAlert = alert => {
+    if (alert?.log_id && /^[A-Fa-f0-9]+$/.test(alert.log_id)) {
+      navigate(`/search?log_id=${encodeURIComponent(alert.log_id)}`)
+      return
+    }
     const query = alertSearchQuery(alert)
     if (query) navigate(`/search?q=${encodeURIComponent(query)}`)
   }
@@ -365,12 +502,37 @@ export default function Alerts() {
   return (
     <div className="space-y-6 animate-fade-in">
 
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <h1 className="text-xl font-semibold text-text-primary tracking-tight">Alerts</h1>
-          <span className="text-[10px] text-text-muted font-mono tracking-wide">
+      <PageTabs title="Alerts" tabs={ALERT_TABS}>
+        <button
+          onClick={() => setShowHelp(true)}
+          className="text-[11px] text-text-muted hover:text-text-primary transition-colors"
+          title="Keyboard shortcuts"
+        >
+          <kbd className="font-mono px-1.5 py-0.5 rounded bg-surface-tertiary border border-border">?</kbd> shortcuts
+        </button>
+      </PageTabs>
+
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-h-[32px]">
+        <div className="flex items-center gap-3 flex-wrap">
+          <span className="text-[11px] text-text-muted font-mono tracking-wide">
             {stats.total} total · {stats.groups} groups · {stats.new} new
           </span>
+          {lastVisit != null && (
+            <button
+              onClick={() => setOnlySinceVisit(v => !v)}
+              aria-pressed={onlySinceVisit}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+                onlySinceVisit
+                  ? 'bg-accent/15 border-accent/40 text-accent-hover'
+                  : freshCount > 0
+                    ? 'border-verdict-malicious/30 text-verdict-malicious hover:bg-verdict-malicious/10'
+                    : 'border-border text-text-muted hover:text-text-secondary'
+              }`}
+              title={`Last visit: ${formatTimestampUTC(new Date(lastVisit).toISOString())}`}
+            >
+              {freshCount} new since last visit ({timeAgo(new Date(lastVisit).toISOString())})
+            </button>
+          )}
         </div>
         {selected.size > 0 && (
           <div className="flex items-center gap-2">
@@ -437,15 +599,15 @@ export default function Alerts() {
       </div>
 
 
-      <div className="glass-card overflow-hidden">
+      <div className="glass-card overflow-hidden" ref={tableRef}>
         {stats.total > alerts.length && (
           <div className="px-4 py-2 border-b border-border/50 bg-surface-tertiary/40 text-[11px] text-text-muted font-mono">
             Showing latest {formatNumber(alerts.length)} of {formatNumber(stats.total)} matching alerts. Counters include all matches.
           </div>
         )}
-        {alerts.length === 0 ? (
+        {rows.length === 0 ? (
           <div className="px-6 py-12 text-center text-text-muted text-sm">
-            No alerts match the current filters.
+            {onlySinceVisit ? 'Nothing new since your last visit.' : 'No alerts match the current filters.'}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -481,9 +643,14 @@ export default function Alerts() {
               </thead>
               <tbody>
                 {viewMode === 'grouped'
-                  ? groups.map(g => (
+                  ? groups.map((g, idx) => (
                       <GroupRows
                         key={g.key}
+                        idx={idx}
+                        focused={idx === focusIdx}
+                        fresh={isFresh(g.last_seen)}
+                        note={notes[g.ip]?.text}
+                        onFocus={() => setFocusIdx(idx)}
                         group={g}
                         status={groupStatus(g)}
                         expanded={expanded.has(g.key)}
@@ -492,7 +659,6 @@ export default function Alerts() {
                         onToggleExpand={() => toggleExpanded(g.key)}
                         onToggleSelect={() => toggleSelectedMany(g.ids)}
                         onToggleMember={toggleSelected}
-                        onNavigateIp={ip => navigate(`/search?q=${encodeURIComponent(`ip:${ip}`)}`)}
                         onNavigateGroupLogs={navigateLogsForGroup}
                         onNavigateAlertLogs={navigateLogsForAlert}
                         onAck={() => bulkSet(g.members.filter(m => m.status === 'new').map(m => m._id), 'acknowledged')}
@@ -502,14 +668,18 @@ export default function Alerts() {
                         onMemberStatus={setStatus}
                       />
                     ))
-                  : alerts.map(a => (
+                  : visibleAlerts.map((a, idx) => (
                       <FlatRow
                         key={a._id}
+                        idx={idx}
+                        focused={idx === focusIdx}
+                        fresh={isFresh(a.created_at)}
+                        note={notes[a.ip]?.text}
+                        onFocus={() => setFocusIdx(idx)}
                         alert={a}
                         selected={selected.has(a._id)}
                         busy={busy}
                         onToggle={() => toggleSelected(a._id)}
-                        onNavigateIp={ip => navigate(`/search?q=${encodeURIComponent(`ip:${ip}`)}`)}
                         onNavigateLogs={navigateLogsForAlert}
                         onStatus={setStatus}
                       />
@@ -519,8 +689,40 @@ export default function Alerts() {
           </div>
         )}
       </div>
+
+      {showHelp && <ShortcutHelp onClose={() => setShowHelp(false)} />}
     </div>
   )
+}
+
+function ShortcutHelp({ onClose }) {
+  return (
+    <div
+      className="fixed inset-0 z-[10000] flex items-center justify-center px-4 bg-black/60 backdrop-blur-sm animate-fade-in"
+      onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}
+    >
+      <div role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" className="glass-card w-full max-w-sm p-5 shadow-2xl">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-sm font-semibold text-text-primary">Keyboard shortcuts</h2>
+          <button onClick={onClose} className="text-text-muted hover:text-text-primary" aria-label="Close">✕</button>
+        </div>
+        <dl className="space-y-2">
+          {SHORTCUTS.map(([k, label]) => (
+            <div key={k} className="flex items-center justify-between gap-4 text-xs">
+              <dt><kbd className="font-mono px-1.5 py-0.5 rounded bg-surface-tertiary border border-border text-text-primary">{k}</kbd></dt>
+              <dd className="text-text-secondary text-right">{label}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </div>
+  )
+}
+
+function rowClass(focused, fresh) {
+  return `border-b border-border/40 transition-colors ${
+    focused ? 'bg-accent/10 outline outline-1 -outline-offset-1 outline-accent/40' : 'hover:bg-surface-hover/20'
+  } ${fresh ? 'shadow-[inset_3px_0_0] shadow-verdict-malicious/70' : ''}`
 }
 
 function FilterPills({ label, options, value, onChange }) {
@@ -547,15 +749,16 @@ function FilterPills({ label, options, value, onChange }) {
 }
 
 function GroupRows({
+  idx, focused, fresh, note, onFocus,
   group, status, expanded, allSelected, busy,
-  onToggleExpand, onToggleSelect, onToggleMember, onNavigateIp,
+  onToggleExpand, onToggleSelect, onToggleMember,
   onNavigateGroupLogs, onNavigateAlertLogs,
   onAck, onResolve, onReopen, memberSelected, onMemberStatus,
 }) {
   const activeCount = (group.status_counts.new || 0) + (group.status_counts.acknowledged || 0)
   return (
     <>
-      <tr className="border-b border-border/40 hover:bg-surface-hover/20 transition-colors">
+      <tr data-row={idx} onClick={onFocus} className={rowClass(focused, fresh)}>
         <td className="px-3 py-2.5">
           <input
             type="checkbox"
@@ -587,16 +790,7 @@ function GroupRows({
           </div>
         </td>
         <td className="px-3 py-2.5">
-          {group.ip ? (
-            <button
-              onClick={() => onNavigateIp(group.ip)}
-              className="text-xs font-mono text-accent hover:underline"
-            >
-              {group.ip}
-            </button>
-          ) : (
-            <span className="text-xs text-text-muted">—</span>
-          )}
+          <IpLink ip={group.ip} note={note} />
         </td>
         <td className="px-3 py-2.5">
           <span className="inline-flex items-center gap-1.5">
@@ -714,9 +908,9 @@ function GroupRows({
   )
 }
 
-function FlatRow({ alert: a, selected, busy, onToggle, onNavigateIp, onNavigateLogs, onStatus }) {
+function FlatRow({ idx, focused, fresh, note, onFocus, alert: a, selected, busy, onToggle, onNavigateLogs, onStatus }) {
   return (
-    <tr className="border-b border-border/40 hover:bg-surface-hover/20 transition-colors">
+    <tr data-row={idx} onClick={onFocus} className={rowClass(focused, fresh)}>
       <td className="px-3 py-2.5">
         <input
           type="checkbox"
@@ -736,16 +930,7 @@ function FlatRow({ alert: a, selected, busy, onToggle, onNavigateIp, onNavigateL
         </div>
       </td>
       <td className="px-3 py-2.5">
-        {a.ip ? (
-          <button
-            onClick={() => onNavigateIp(a.ip)}
-            className="text-xs font-mono text-accent hover:underline"
-          >
-            {a.ip}
-          </button>
-        ) : (
-          <span className="text-xs text-text-muted">—</span>
-        )}
+        <IpLink ip={a.ip} note={note} />
       </td>
       <td className="px-3 py-2.5">
         {a.protocol ? <ProtocolTag protocol={a.protocol} /> : <span className="text-xs text-text-muted">—</span>}

@@ -96,7 +96,7 @@ export default function Agents() {
     <div className="space-y-6 animate-fade-in">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-text-primary tracking-tight">Agents</h1>
+          <h1 className="text-xl font-semibold text-text-primary tracking-tight">Sensors</h1>
           <p className="text-xs text-text-secondary mt-1">
             {total} registered — {healthy} healthy
             {modulesTotal > 0 && (
@@ -116,7 +116,7 @@ export default function Agents() {
       {agents.length === 0 ? (
         <div className="glass-card p-12 text-center">
           <div className="text-3xl mb-3 opacity-30">⬡</div>
-          <p className="text-text-secondary">No agents registered yet</p>
+          <p className="text-text-secondary">No sensor registered yet</p>
           <p className="text-sm text-text-muted mt-1">
             Use <code className="text-accent">melissae-manager.sh enroll</code> to add an agent
           </p>
@@ -143,6 +143,8 @@ function AgentCard({ agent }) {
   const uptime = health.uptime_seconds
   const version = health.version
   const pending = health.buffer?.pending_logs
+  const oldestPending = health.buffer?.oldest_pending
+  const egress = health.egress_firewall?.state
   const lastPush = health.last_push || agent.last_push
 
   const running = modules.filter(m => m.status === 'running')
@@ -182,7 +184,21 @@ function AgentCard({ agent }) {
         {agent.registered_at && <InfoCell label="Registered" value={formatTime(agent.registered_at)} />}
         {!isUnreachable && uptime != null && <InfoCell label="Uptime" value={formatUptime(uptime)} />}
         {!isUnreachable && pending != null && (
-          <InfoCell label="Buffer" value={String(pending)} highlight={pending > 500} />
+          <InfoCell
+            label="Unsent logs"
+            value={pending > 0 && oldestPending ? `${pending} (since ${formatTime(oldestPending)})` : String(pending)}
+            highlight={pending > 500}
+            danger={pending > 10_000}
+          />
+        )}
+        {!isUnreachable && egress && (
+          <InfoCell
+            label="Egress firewall"
+            value={egress}
+            highlight={egress === 'unknown'}
+            danger={egress === 'inactive'}
+            good={egress === 'active'}
+          />
         )}
       </div>
 
@@ -237,11 +253,15 @@ function AgentCard({ agent }) {
   )
 }
 
-function InfoCell({ label, value, highlight }) {
+function InfoCell({ label, value, highlight, danger, good }) {
+  const tone = danger ? 'text-verdict-malicious font-semibold'
+    : highlight ? 'text-verdict-suspicious'
+      : good ? 'text-verdict-benign'
+        : 'text-text-secondary'
   return (
     <div className="flex flex-col gap-0.5 min-w-0">
       <span className="text-[9px] uppercase tracking-wider text-text-muted font-medium">{label}</span>
-      <span className={`font-mono text-[11px] truncate ${highlight ? 'text-verdict-suspicious' : 'text-text-secondary'}`}>{value}</span>
+      <span className={`font-mono text-[11px] truncate ${tone}`} title={String(value)}>{value}</span>
     </div>
   )
 }
