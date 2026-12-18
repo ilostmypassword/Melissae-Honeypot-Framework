@@ -1,40 +1,30 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
-import { fetchAlertCounts } from '../api'
+import { fetchAgents, fetchAlertCounts } from '../api'
 import { useInspektor } from '../context/InspektorContext'
+import { isScopedPath } from '../context/ScopeContext'
 import CommandPalette from './CommandPalette'
+import HealthBanner, { fleetIssues } from './HealthBanner'
+import ScopeBar from './ScopeBar'
 
 const ALERT_BADGE_REFRESH = 20_000
+const FLEET_REFRESH = 30_000
 
 const navSections = [
   {
-    label: 'Overview',
+    label: 'Monitor',
     items: [
-      { to: '/', label: 'Dashboard', icon: DashboardIcon },
-      { to: '/agents', label: 'Agents', icon: AgentIcon },
-    ],
-  },
-  {
-    label: 'Detection & Stats',
-    items: [
+      { to: '/', label: 'Overview', icon: DashboardIcon },
       { to: '/alerts', label: 'Alerts', icon: AlertIcon, badge: 'alerts' },
-      { to: '/rules', label: 'Rules', icon: RulesIcon },
-      { to: '/stats/activity', label: 'Traffic', icon: ActivityIcon },
-      { to: '/stats/attackers', label: 'Threats', icon: AttackerIcon },
+      { to: '/agents', label: 'Sensors', icon: AgentIcon, badge: 'sensors' },
     ],
   },
   {
-    label: 'Intelligence',
+    label: 'Investigate',
     items: [
-      { to: '/inspektor', label: 'Inspektor', icon: InspektorIcon, badge: 'inspektor' },
-      { to: '/threats', label: 'Threat Intelligence', icon: ThreatIcon },
-    ],
-  },
-  {
-    label: 'Explore',
-    items: [
+      { to: '/attackers', label: 'Attackers', icon: AttackerIcon },
       { to: '/search', label: 'Search', icon: SearchIcon },
-      { to: '/map', label: 'Geo Map', icon: MapIcon },
+      { to: '/inspektor', label: 'Inspektor', icon: InspektorIcon, badge: 'inspektor' },
     ],
   },
 ]
@@ -46,6 +36,8 @@ export default function Layout({ children }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [alertBadge, setAlertBadge] = useState(0)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [agents, setAgents] = useState([])
+  const [now, setNow] = useState(() => Date.now())
 
 
   useEffect(() => {
@@ -87,9 +79,29 @@ export default function Layout({ children }) {
     return () => { cancelled = true; clearInterval(t) }
   }, [])
 
+  useEffect(() => {
+    let cancelled = false
+    const tick = async () => {
+      try {
+        const data = await fetchAgents()
+        if (!cancelled && Array.isArray(data)) setAgents(data)
+      } catch {
+        /* ignore: best-effort */
+      }
+      if (!cancelled) setNow(Date.now())
+    }
+    tick()
+    const t = setInterval(tick, FLEET_REFRESH)
+    return () => { cancelled = true; clearInterval(t) }
+  }, [])
+
+  const issues = useMemo(() => fleetIssues(agents, now), [agents, now])
+  const scoped = isScopedPath(location.pathname)
+
   const badgeValue = key => {
     if (key === 'alerts') return alertBadge
     if (key === 'inspektor') return inspektorUnread
+    if (key === 'sensors') return issues.length
     return 0
   }
 
@@ -161,7 +173,9 @@ export default function Layout({ children }) {
                   const badgeCount = item.badge ? badgeValue(item.badge) : 0
                   const badgeTone = item.badge === 'inspektor'
                     ? 'bg-accent text-white'
-                    : 'bg-verdict-malicious text-white'
+                    : item.badge === 'sensors' && !issues.some(i => i.level === 'critical')
+                      ? 'bg-verdict-suspicious text-white'
+                      : 'bg-verdict-malicious text-white'
                   return (
                     <NavLink
                       key={item.to}
@@ -194,7 +208,7 @@ export default function Layout({ children }) {
 
         <div className="px-5 py-4 border-t border-border">
           <p className="text-[9px] text-text-muted uppercase tracking-[0.2em]">
-            v2.7
+            v2.8
           </p>
         </div>
       </nav>
@@ -213,6 +227,15 @@ export default function Layout({ children }) {
           <img src="/logo.png" alt="Melissae" className="h-6 w-auto" />
           <span className="text-sm font-semibold text-text-primary tracking-tight">Melissae</span>
         </header>
+
+        <HealthBanner issues={issues} />
+
+        {scoped && (
+          <div className="lg:sticky lg:top-0 z-20 flex items-center justify-end gap-3 px-4 sm:px-6 py-2 bg-surface/85 backdrop-blur border-b border-border/60">
+            <span className="text-[10px] uppercase tracking-widest text-text-muted hidden sm:inline">Scope</span>
+            <ScopeBar agents={agents} />
+          </div>
+        )}
 
         <main className="flex-1 px-4 py-4 sm:px-6 sm:py-6 min-w-0">
           {children}
@@ -256,25 +279,7 @@ function SearchIcon({ active }) {
   )
 }
 
-function MapIcon({ active }) {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 transition-colors ${active ? 'text-accent' : 'text-text-muted group-hover:text-text-secondary'}`}>
-      <circle cx="12" cy="12" r="10" />
-      <path d="M2 12h20" />
-      <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-    </svg>
-  )
-}
 
-function ThreatIcon({ active }) {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 transition-colors ${active ? 'text-accent' : 'text-text-muted group-hover:text-text-secondary'}`}>
-      <path d="M12 2L2 7l10 5 10-5-10-5z" />
-      <path d="M2 17l10 5 10-5" />
-      <path d="M2 12l10 5 10-5" />
-    </svg>
-  )
-}
 
 function InspektorIcon({ active }) {
   return (
@@ -286,13 +291,6 @@ function InspektorIcon({ active }) {
   )
 }
 
-function ActivityIcon({ active }) {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 transition-colors ${active ? 'text-accent' : 'text-text-muted group-hover:text-text-secondary'}`}>
-      <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-    </svg>
-  )
-}
 
 function AttackerIcon({ active }) {
   return (
@@ -307,16 +305,6 @@ function AttackerIcon({ active }) {
   )
 }
 
-function RulesIcon({ active }) {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 transition-colors ${active ? 'text-accent' : 'text-text-muted group-hover:text-text-secondary'}`}>
-      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-      <polyline points="14 2 14 8 20 8" />
-      <line x1="8" y1="13" x2="16" y2="13" />
-      <line x1="8" y1="17" x2="13" y2="17" />
-    </svg>
-  )
-}
 
 function AlertIcon({ active }) {
   return (

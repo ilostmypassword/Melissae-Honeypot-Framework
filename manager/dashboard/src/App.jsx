@@ -13,13 +13,12 @@ import {
 import { Routes, Route, Navigate } from 'react-router-dom'
 import Layout from './components/Layout'
 import { InspektorProvider } from './context/InspektorContext'
+import { ScopeProvider } from './context/ScopeContext'
 import Dashboard from './pages/Dashboard'
 import Search from './pages/Search'
-import ThreatIntel from './pages/ThreatIntel'
-import Map from './pages/Map'
+import Attackers from './pages/Attackers'
+import AttackerProfile from './pages/AttackerProfile'
 import Agents from './pages/Agents'
-import ActivityStats from './pages/ActivityStats'
-import AttackerStats from './pages/AttackerStats'
 import Alerts from './pages/Alerts'
 import Inspektor from './pages/Inspektor'
 import Rules from './pages/Rules'
@@ -32,23 +31,29 @@ ChartJS.register(
 
 export default function App() {
   return (
-    <InspektorProvider>
-      <Layout>
-        <Routes>
-          <Route path="/" element={<Dashboard />} />
-          <Route path="/inspektor" element={<Inspektor />} />
-          <Route path="/alerts" element={<Alerts />} />
-          <Route path="/rules" element={<Rules />} />
-          <Route path="/search" element={<Search />} />
-          <Route path="/threats" element={<ThreatIntel />} />
-          <Route path="/map" element={<Map />} />
-          <Route path="/agents" element={<Agents />} />
-          <Route path="/stats/activity" element={<ActivityStats />} />
-          <Route path="/stats/attackers" element={<AttackerStats />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </Layout>
-    </InspektorProvider>
+    <ScopeProvider>
+      <InspektorProvider>
+        <Layout>
+          <Routes>
+            <Route path="/" element={<Dashboard />} />
+            <Route path="/alerts" element={<Alerts />} />
+            <Route path="/alerts/rules" element={<Rules />} />
+            <Route path="/attackers" element={<Attackers view="list" />} />
+            <Route path="/attackers/map" element={<Attackers view="map" />} />
+            <Route path="/attackers/insights" element={<Attackers view="insights" />} />
+            <Route path="/attackers/:ip" element={<AttackerProfile />} />
+            <Route path="/search" element={<Search />} />
+            <Route path="/inspektor" element={<Inspektor />} />
+            <Route path="/agents" element={<Agents />} />
+            <Route path="/rules" element={<Navigate to="/alerts/rules" replace />} />
+            <Route path="/threats" element={<Navigate to="/attackers" replace />} />
+            <Route path="/map" element={<Navigate to="/attackers/map" replace />} />
+            <Route path="/stats/attackers" element={<Navigate to="/attackers/insights" replace />} />
+            <Route path="/stats/activity" element={<Navigate to="/" replace />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </Layout>
+      </InspektorProvider>
+    </ScopeProvider>
   )
 }
-

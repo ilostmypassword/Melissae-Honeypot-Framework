@@ -168,3 +168,81 @@ def filter_logs(logs: Iterable[Dict], query: str) -> List[Dict]:
         return list(logs)
     tree = compile_query(query)
     return [log for log in logs if _eval(tree, log)]
+
+
+_MATCH_NOTHING = {"_id": {"$in": []}}
+_TEXT_FIELDS = ("protocol", "action", "ip", "date", "hour", "timestamp", "user",
+                "user-agent", "path", "cve", "agent_id", "kind")
+_MONGO_FIELDS = {
+    "protocol": "protocol", "action": "action", "ip": "ip", "date": "date",
+    "user": "user", "user-agent": "user-agent", "path": "path", "cve": "cve",
+    "agent": "agent_id", "agent_id": "agent_id",
+}
+
+
+def _contains(field: str, value: str) -> Dict:
+    return {field: {"$regex": re.escape(value), "$options": "i"}}
+
+
+def _port_contains(value: str) -> Dict:
+    return {"$expr": {"$regexMatch": {
+        "input": {"$toString": {"$ifNull": ["$port", ""]}},
+        "regex": re.escape(value), "options": "i",
+    }}}
+
+
+def _term_to_mongo(term: str) -> Dict:
+    term = term.strip()
+    if not term:
+        return _MATCH_NOTHING
+    m = _FIELD_TERM_RE.match(term)
+    if m:
+        field = m.group(1).lower()
+        value = _unquote(m.group(2)).lower()
+        if not value:
+            return _MATCH_NOTHING
+        if field == "hour":
+            hour = value.split(":")[0]
+            return {"hour": {"$regex": f"^{re.escape(hour)}(:|$)", "$options": "i"}}
+        if field == "port":
+            return _port_contains(value)
+        target = _MONGO_FIELDS.get(field)
+        if target is None:
+            return _MATCH_NOTHING
+        return _contains(target, value)
+    needle = _unquote(term).lower()
+    if not needle:
+        return _MATCH_NOTHING
+    return {"$or": [_contains(f, needle) for f in _TEXT_FIELDS] + [_port_contains(needle)]}
+
+
+def _node_to_mongo(node: Tuple) -> Dict:
+    op = node[0]
+    if op == "TRUE":
+        return {}
+    if op == "TERM":
+        return _term_to_mongo(node[1])
+    if op == "NOT":
+        return {"$nor": [_node_to_mongo(node[1])]}
+    if op in ("AND", "OR"):
+        return {f"${op.lower()}": [_node_to_mongo(node[1]), _node_to_mongo(node[2])]}
+    return _MATCH_NOTHING
+
+
+def to_mongo(query: str) -> Dict:
+    return _node_to_mongo(compile_query(query or ""))
+
+
+def search_terms(query: str) -> List[str]:
+    out: List[str] = []
+
+    def walk(node: Tuple) -> None:
+        if node[0] == "TERM":
+            m = _FIELD_TERM_RE.match(node[1])
+            out.append(_unquote(m.group(2) if m else node[1]))
+        else:
+            for child in node[1:]:
+                walk(child)
+
+    walk(compile_query(query or ""))
+    return [t for t in out if t]

@@ -1,4 +1,4 @@
-from flask import Flask, jsonify, request
+from flask import Flask, Response, jsonify, request
 from flask_cors import CORS
 from pymongo import MongoClient, UpdateOne
 from pymongo.errors import PyMongoError
@@ -6,11 +6,14 @@ import base64
 import hashlib
 import ipaddress
 import json
+import math
 import os
 import re
 import urllib.request
 import urllib.error
 from datetime import datetime, timezone, timedelta
+
+from mql import search_terms, to_mongo
 
 app = Flask(__name__)
 _cors_origins = os.getenv("CORS_ORIGINS", "http://localhost:9999,http://127.0.0.1:9999,http://localhost:8080,http://127.0.0.1:8080")
@@ -209,27 +212,32 @@ def _build_alert_query(args):
     if agent_id:
         query["agent_id"] = _sanitize_str(agent_id, 64)
 
+    from_dt = _range_start(args)
+    if from_dt:
+        query["created_at"] = {"$gte": from_dt.isoformat()}
+
     return query
+
+_RANGE_DELTAS = {"24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
+
+
+def _range_start(args):
+    date_range = args.get("range")
+    now = datetime.now(timezone.utc)
+    if date_range == "today":
+        return datetime(now.year, now.month, now.day, tzinfo=timezone.utc)
+    delta = _RANGE_DELTAS.get(date_range)
+    return now - delta if delta else None
+
 
 def _build_log_stats_query(args):
     query = {}
     agent_id = args.get("agent_id")
     if agent_id:
         query["agent_id"] = _sanitize_str(agent_id, 64)
-
-    date_range = args.get("range")
-    now = datetime.now(timezone.utc)
-    if date_range == "today":
-        from_dt = datetime(now.year, now.month, now.day, tzinfo=timezone.utc)
-    elif date_range == "7d":
-        from_dt = now - timedelta(days=7)
-    elif date_range == "30d":
-        from_dt = now - timedelta(days=30)
-    else:
-        from_dt = None
-
+    from_dt = _range_start(args)
     if from_dt:
-        query["timestamp"] = {"$gte": _format_utc_iso(from_dt), "$lte": _format_utc_iso(now)}
+        query["timestamp"] = {"$gte": _format_utc_iso(from_dt)}
     return query
 
 @app.route("/api/logs", methods=["GET"])
@@ -368,6 +376,428 @@ def api_logs_timeline():
     except PyMongoError:
         return jsonify({"error": "Database error"}), 500
 
+MAX_SEARCH_PAGE = 500
+MAX_SEARCH_SKIP = 100_000
+MAX_EXPORT_LOGS = 200_000
+MAX_QUERY_LEN = 2000
+_LOG_PROJECTION = {"_id": 0, "hash": 0}
+
+
+def _search_query(args):
+    q = _sanitize_str(args.get("q", ""), MAX_QUERY_LEN)
+    parts = [p for p in (_build_log_stats_query(args), to_mongo(q)) if p]
+    if not parts:
+        return q, {}
+    return q, parts[0] if len(parts) == 1 else {"$and": parts}
+
+
+@app.route("/api/logs/search", methods=["GET"])
+def api_logs_search():
+    try:
+        limit = max(1, min(int(request.args.get("limit", 100)), MAX_SEARCH_PAGE))
+        skip = max(0, min(int(request.args.get("skip", 0)), MAX_SEARCH_SKIP))
+    except (ValueError, TypeError):
+        return jsonify({"error": "Invalid pagination parameters"}), 400
+    order = 1 if request.args.get("order") == "asc" else -1
+    q, query = _search_query(request.args)
+    try:
+        db = get_db()
+        total = (db["logs"].estimated_document_count() if not query
+                 else db["logs"].count_documents(query, maxTimeMS=20000))
+        results = list(
+            db["logs"].find(query, _LOG_PROJECTION)
+            .sort("timestamp", order).skip(skip).limit(limit)
+        )
+        return jsonify({"total": total, "results": results, "terms": search_terms(q)})
+    except PyMongoError:
+        return jsonify({"error": "Database error or query too slow"}), 500
+
+
+@app.route("/api/logs/export", methods=["GET"])
+def api_logs_export():
+    _, query = _search_query(request.args)
+    db = get_db()
+
+    def generate():
+        yield "["
+        first = True
+        try:
+            cursor = (db["logs"].find(query, _LOG_PROJECTION)
+                      .sort("timestamp", -1).limit(MAX_EXPORT_LOGS).batch_size(2000))
+            for doc in cursor:
+                yield ("" if first else ",") + json.dumps(doc, ensure_ascii=False, default=str)
+                first = False
+        except PyMongoError:
+            pass
+        yield "]"
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return Response(generate(), mimetype="application/json", headers={
+        "Content-Disposition": f'attachment; filename="melissae-logs_{stamp}.json"',
+    })
+
+
+def _trend(curr, prev):
+    if prev == 0:
+        return 100 if curr > 0 else 0
+    return int(round((curr - prev) * 100 / prev))
+
+
+@app.route("/api/logs/trends", methods=["GET"])
+def api_logs_trends():
+    now = datetime.now(timezone.utc)
+    h24 = _format_utc_iso(now - timedelta(hours=24))
+    query = {"timestamp": {"$gte": _format_utc_iso(now - timedelta(hours=48))}}
+    agent_id = request.args.get("agent_id")
+    if agent_id:
+        query["agent_id"] = _sanitize_str(agent_id, 64)
+    pipeline = [
+        {"$match": query},
+        {"$group": {
+            "_id": {"$cond": [{"$gte": ["$timestamp", h24]}, "cur", "prev"]},
+            "total": {"$sum": 1},
+            "ips": {"$addToSet": "$ip"},
+            "logins": {"$sum": {"$cond": [{"$regexMatch": {
+                "input": {"$toLower": {"$ifNull": ["$action", ""]}},
+                "regex": "^(login successful|root login successful)$"}}, 1, 0]}},
+        }},
+    ]
+    try:
+        rows = {r["_id"]: r for r in get_db()["logs"].aggregate(pipeline, allowDiskUse=True)}
+    except PyMongoError:
+        return jsonify({"error": "Database error"}), 500
+    cur, prev = rows.get("cur", {}), rows.get("prev", {})
+    return jsonify({
+        "events": _trend(cur.get("total", 0), prev.get("total", 0)),
+        "attackers": _trend(len(cur.get("ips", [])), len(prev.get("ips", []))),
+        "logins": _trend(cur.get("logins", 0), prev.get("logins", 0)),
+    })
+
+
+def _ranked(rows):
+    return [{"value": r["_id"], "count": int(r["count"])} for r in rows
+            if isinstance(r.get("_id"), (str, int)) and str(r["_id"]).strip()]
+
+
+def _top(field, limit, match=None):
+    stages = [{"$match": match}] if match else []
+    return stages + [
+        {"$group": {"_id": f"${field}", "count": {"$sum": 1}}},
+        {"$sort": {"count": -1, "_id": 1}},
+        {"$limit": limit},
+    ]
+
+
+def _threat_scope(args):
+    scope = {}
+    if args.get("agent_id"):
+        scope["agents"] = _sanitize_str(args["agent_id"], 64)
+    from_dt = _range_start(args)
+    if from_dt:
+        scope["last_seen"] = {"$gte": _format_utc_iso(from_dt)}
+    return scope
+
+
+@app.route("/api/insights", methods=["GET"])
+def api_insights():
+    http = {"protocol": "http"}
+    pipeline = [
+        {"$match": _build_log_stats_query(request.args)},
+        {"$facet": {
+            "ips": _top("ip", 10),
+            "users": _top("user", 20, {"protocol": {"$in": ["ssh", "ftp", "telnet"]},
+                                       "user": {"$type": "string", "$ne": ""}}),
+            "paths": _top("path", 10, {**http, "path": {"$type": "string", "$ne": ""}}),
+            "agents": _top("user-agent", 10, {**http, "user-agent": {"$type": "string", "$ne": ""}}),
+            "methods": _top("action", 8, http),
+        }},
+    ]
+    try:
+        db = get_db()
+        facets = next(db["logs"].aggregate(pipeline, allowDiskUse=True), {})
+        top_ips = _ranked(facets.get("ips", []))
+        known = {t["ip"]: t for t in db["threats"].find(
+            {"ip": {"$in": [r["value"] for r in top_ips]}},
+            {"_id": 0, "ip": 1, "geo": 1, "verdict": 1})}
+        for r in top_ips:
+            t = known.get(r["value"]) or {}
+            geo = t.get("geo") or {}
+            r["country_code"] = geo.get("country_code") or ""
+            r["country"] = geo.get("country") or ""
+            r["verdict"] = t.get("verdict")
+
+        countries = []
+        for row in db["threats"].aggregate([
+            {"$match": {**_threat_scope(request.args), "geo.country": {"$type": "string", "$ne": ""}}},
+            {"$group": {
+                "_id": "$geo.country",
+                "code": {"$first": "$geo.country_code"},
+                "count": {"$sum": 1},
+                "malicious": {"$sum": {"$cond": [{"$eq": ["$verdict", "malicious"]}, 1, 0]}},
+                "suspicious": {"$sum": {"$cond": [{"$eq": ["$verdict", "suspicious"]}, 1, 0]}},
+            }},
+            {"$sort": {"count": -1, "_id": 1}},
+            {"$limit": 15},
+        ]):
+            countries.append({"country": row["_id"], "country_code": row.get("code") or "",
+                              "count": row["count"], "malicious": row["malicious"],
+                              "suspicious": row["suspicious"]})
+        return jsonify({
+            "top_ips": top_ips,
+            "top_users": _ranked(facets.get("users", [])),
+            "http_paths": _ranked(facets.get("paths", [])),
+            "http_user_agents": _ranked(facets.get("agents", [])),
+            "http_methods": _ranked(facets.get("methods", [])),
+            "countries": countries,
+        })
+    except PyMongoError:
+        return jsonify({"error": "Database error"}), 500
+
+
+PROFILE_EVENT_LIMIT = 5000
+SESSION_GAP = timedelta(minutes=30)
+_AUTH_ACTION_RE = re.compile(
+    r"^(login (successful|failed)|root login successful|accepted |failed |invalid user|session opened)", re.I)
+_SUCCESS_RE = re.compile(r"successful|accepted|session opened", re.I)
+_SHELL_PROTOCOLS = {"ssh", "telnet"}
+_COMMAND_TAGS = [
+    ("download", re.compile(r"\b(wget|curl|tftp|ftpget|scp)\b|/dev/tcp/", re.I)),
+    ("execution", re.compile(r"chmod\s+(\+x|[0-7]*7[0-7]*\b)|(^|[;&|]\s*)(\./|sh\s|bash\s|python\d?\s|perl\s)|base64\s+-d", re.I)),
+    ("persistence", re.compile(r"crontab|authorized_keys|/etc/rc\.local|systemctl\s+enable|/etc/init\.d|\.bashrc|useradd|\bpasswd\s", re.I)),
+    ("recon", re.compile(r"(^|[;&|]\s*)(uname|whoami|id|hostname|ifconfig|nproc|lscpu|free|w|uptime|ps|netstat|ss|lspci|df)\b|/proc/cpuinfo|/etc/passwd|/etc/shadow|\bip\s+a", re.I)),
+    ("evasion", re.compile(r"history\s+-c|unset\s+HISTFILE|HISTFILE=|rm\s+-rf\s+/(tmp|var/log)|>\s*/var/log|pkill|kill\s+-9", re.I)),
+]
+_URL_RE = re.compile(r"\b(?:https?|ftp|tftp)://[^\s'\"<>|;`)]+", re.I)
+_IPV4_RE = re.compile(r"\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b")
+_HOST_RE = re.compile(r"^(?:[a-z0-9-]{1,63}\.)+[a-z]{2,24}$", re.I)
+
+
+def _is_command(event):
+    if event.get("kind") == "command":
+        return True
+    return (event.get("protocol") in _SHELL_PROTOCOLS
+            and not _AUTH_ACTION_RE.match(str(event.get("action") or "")))
+
+
+def _command_tags(cmd):
+    return [name for name, rx in _COMMAND_TAGS if rx.search(cmd)]
+
+
+def _ranked_counts(counts, limit=None):
+    items = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    return [{"value": k, "count": v} for k, v in (items[:limit] if limit else items)]
+
+
+def _extract_iocs(commands, attacker_ip):
+    urls, ips, domains = {}, {}, {}
+    for cmd in commands:
+        for url in _URL_RE.findall(cmd):
+            urls[url] = urls.get(url, 0) + 1
+            host = re.sub(r"^[a-z]+://", "", url, flags=re.I).split("/")[0].split(":")[0].lower()
+            if _IPV4_RE.fullmatch(host):
+                continue
+            if _HOST_RE.match(host):
+                domains[host] = domains.get(host, 0) + 1
+        for found in _IPV4_RE.findall(cmd):
+            if found != attacker_ip:
+                ips[found] = ips.get(found, 0) + 1
+    return {"urls": _ranked_counts(urls), "ips": _ranked_counts(ips), "domains": _ranked_counts(domains)}
+
+
+def _build_sessions(events):
+    sessions, current = [], {}
+    for ev in events:
+        proto = ev.get("protocol")
+        if proto not in _SHELL_PROTOCOLS:
+            continue
+        dt = _parse_log_datetime(ev)
+        if dt is None:
+            continue
+        s = current.get(proto)
+        if s is None or dt - s["end"] > SESSION_GAP:
+            s = {"protocol": proto, "start": dt, "end": dt, "users": set(), "agents": set(),
+                 "failed_logins": 0, "successful_logins": 0, "commands": []}
+            current[proto] = s
+            sessions.append(s)
+        s["end"] = max(s["end"], dt)
+        if ev.get("user"):
+            s["users"].add(ev["user"])
+        if ev.get("agent_id"):
+            s["agents"].add(ev["agent_id"])
+        action = str(ev.get("action") or "")
+        if _is_command(ev):
+            s["commands"].append({"timestamp": _format_utc_iso(dt), "command": action,
+                                  "user": ev.get("user"), "tags": _command_tags(action)})
+        elif _SUCCESS_RE.search(action):
+            s["successful_logins"] += 1
+        else:
+            s["failed_logins"] += 1
+    return [{**s, "start": _format_utc_iso(s["start"]), "end": _format_utc_iso(s["end"]),
+             "users": sorted(s["users"]), "agents": sorted(s["agents"])} for s in sessions]
+
+
+def _score_breakdown(threat):
+    rows = []
+    for r in threat.get("rules") or []:
+        count = max(1, int(r.get("count") or 1))
+        rows.append({**r, "contribution": round(int(r.get("score") or 0) + 5.0 * math.log2(count), 1)})
+    rows.sort(key=lambda r: (-r["contribution"], str(r.get("id"))))
+    return rows
+
+
+def _profile_alerts(db, ip):
+    rows = db["alerts"].aggregate([
+        {"$match": {"ip": ip}},
+        {"$sort": {"created_at": -1}},
+        {"$group": {
+            "_id": "$rule_id",
+            "rule_name": {"$first": "$rule_name"},
+            "severity": {"$first": "$severity"},
+            "score": {"$first": "$score"},
+            "count": {"$sum": 1},
+            "last_seen": {"$first": "$created_at"},
+            "first_seen": {"$last": "$created_at"},
+            "statuses": {"$push": {"id": "$_id", "status": "$status"}},
+        }},
+        {"$sort": {"last_seen": -1}},
+    ])
+    out = []
+    for r in rows:
+        statuses = r.get("statuses") or []
+        out.append({
+            "rule_id": r["_id"], "rule_name": r.get("rule_name") or r["_id"],
+            "severity": r.get("severity"), "score": r.get("score"), "count": r["count"],
+            "first_seen": r.get("first_seen"), "last_seen": r.get("last_seen"),
+            "new_ids": [x["id"] for x in statuses if x.get("status") == "new"][:1000],
+            "active_ids": [x["id"] for x in statuses if x.get("status") in ("new", "acknowledged")][:1000],
+            "resolved_ids": [x["id"] for x in statuses if x.get("status") == "resolved"][:1000],
+        })
+    return out
+
+
+def _profile_activity(events):
+    credentials, http_paths, http_agents, files, mqtt = {}, {}, {}, {}, {}
+    modbus_writes, commands = 0, []
+    for ev in events:
+        proto = ev.get("protocol")
+        action = str(ev.get("action") or "")
+        is_cmd = _is_command(ev)
+        if is_cmd:
+            commands.append(action)
+        elif ev.get("user") and proto in ("ssh", "ftp", "telnet"):
+            c = credentials.setdefault((proto, ev["user"]),
+                                       {"protocol": proto, "user": ev["user"], "attempts": 0, "success": False})
+            c["attempts"] += 1
+            if _SUCCESS_RE.search(action):
+                c["success"] = True
+        if proto == "http":
+            if ev.get("path"):
+                http_paths[ev["path"]] = http_paths.get(ev["path"], 0) + 1
+            if ev.get("user-agent"):
+                http_agents[ev["user-agent"]] = http_agents.get(ev["user-agent"], 0) + 1
+        elif proto == "ftp" and re.search(r"\b(STOR|RETR|DELE|MKD|RMD|APPE|RNFR|RNTO|SITE)\b", action):
+            files[action] = files.get(action, 0) + 1
+        elif proto == "modbus" and "write" in action.lower():
+            modbus_writes += 1
+        elif proto == "mqtt" and action.lower().startswith(("publish", "subscribe")):
+            mqtt[action] = mqtt.get(action, 0) + 1
+    creds = sorted(credentials.values(), key=lambda c: (not c["success"], -c["attempts"], c["user"]))
+    return {
+        "credentials": creds[:50],
+        "http": {"paths": _ranked_counts(http_paths, 10), "user_agents": _ranked_counts(http_agents, 5)},
+        "ftp_files": _ranked_counts(files, 20),
+        "modbus_writes": modbus_writes,
+        "mqtt": _ranked_counts(mqtt, 10),
+        "commands": commands,
+    }
+
+
+@app.route("/api/attackers/<ip>", methods=["GET"])
+def api_attacker_profile(ip):
+    try:
+        ip = str(ipaddress.ip_address(ip))
+    except ValueError:
+        return jsonify({"error": "Invalid IP address"}), 400
+    try:
+        db = get_db()
+        threat = db["threats"].find_one({"ip": ip}, {"_id": 0}) or {}
+        stats = db["ip_stats"].find_one({"_id": ip}) or {}
+        total_events = db["logs"].count_documents({"ip": ip})
+        if not threat and not total_events:
+            return jsonify({"error": "Unknown IP"}), 404
+        newest = list(db["logs"].find({"ip": ip}, {"_id": 0, "hash": 0, "ingested_at": 0})
+                      .sort("timestamp", -1).limit(PROFILE_EVENT_LIMIT))
+        events = list(reversed(newest))
+        activity = _profile_activity(events)
+        commands = activity.pop("commands")
+
+        geo = threat.get("geo") or {}
+        if not geo:
+            cached = db["geoip_cache"].find_one({"_id": ip}) or {}
+            if cached:
+                geo = {"country": cached.get("country_name") or "",
+                       "country_code": cached.get("country") if cached.get("country") != "??" else "",
+                       "city": cached.get("city") or ""}
+        note = db["ip_notes"].find_one({"_id": ip}) or {}
+        return jsonify({
+            "ip": ip,
+            "threat": {k: v for k, v in threat.items() if k != "geo"},
+            "score_breakdown": _score_breakdown(threat),
+            "geo": geo,
+            "first_seen": stats.get("first_seen") or threat.get("first_seen")
+                          or (events[0].get("timestamp") if events else None),
+            "last_seen": stats.get("last_seen") or threat.get("last_seen")
+                         or (events[-1].get("timestamp") if events else None),
+            "total_events": total_events,
+            "events": events,
+            "events_truncated": total_events > len(events),
+            "agents": sorted(set(stats.get("agents") or threat.get("agents") or [])),
+            "protocols": sorted(set(stats.get("protocols") or threat.get("protocols") or [])),
+            "alerts": _profile_alerts(db, ip),
+            "sessions": _build_sessions(events),
+            "iocs": _extract_iocs(commands, ip),
+            "note": {"text": note.get("text", ""), "updated_at": note.get("updated_at")},
+            **activity,
+        })
+    except PyMongoError:
+        return jsonify({"error": "Database error"}), 500
+
+
+MAX_NOTE_LEN = 4000
+
+
+@app.route("/api/notes", methods=["GET"])
+def api_notes():
+    try:
+        rows = get_db()["ip_notes"].find({}, {"text": 1, "updated_at": 1}).limit(5000)
+        return jsonify({r["_id"]: {"text": r.get("text", ""), "updated_at": r.get("updated_at")} for r in rows})
+    except PyMongoError:
+        return jsonify({"error": "Database error"}), 500
+
+
+@app.route("/api/attackers/<ip>/note", methods=["POST"])
+def api_attacker_note(ip):
+    try:
+        ip = str(ipaddress.ip_address(ip))
+    except ValueError:
+        return jsonify({"error": "Invalid IP address"}), 400
+    data = request.get_json(silent=True)
+    raw = data.get("text") if isinstance(data, dict) else None
+    if not isinstance(raw, str):
+        return jsonify({"error": "Expected {text}"}), 400
+    text = "".join(c for c in raw if c.isprintable() or c in "\n\t")[:MAX_NOTE_LEN].strip()
+    try:
+        notes = get_db()["ip_notes"]
+        if not text:
+            notes.delete_one({"_id": ip})
+            return jsonify({"text": "", "updated_at": None})
+        now = datetime.now(timezone.utc).isoformat()
+        notes.update_one({"_id": ip}, {"$set": {"text": text, "updated_at": now}}, upsert=True)
+        return jsonify({"text": text, "updated_at": now})
+    except PyMongoError:
+        return jsonify({"error": "Database error"}), 500
+
+
 @app.route("/api/inspektor/report", methods=["GET"])
 def api_inspektor_report():
     try:
@@ -450,16 +880,17 @@ def api_inspektor_chat():
 def api_threats():
     try:
         db = get_db()
-        query = {}
-        agent_id = request.args.get("agent_id")
-        if agent_id:
-            query["agents"] = _sanitize_str(agent_id, 64)
+        query = _threat_scope(request.args)
+        verdict = request.args.get("verdict")
+        if verdict in ("malicious", "suspicious", "benign"):
+            query["verdict"] = verdict
         try:
             limit = max(1, min(int(request.args.get("limit", MAX_RESULTS_THREATS)), MAX_RESULTS_THREATS))
             skip = max(0, int(request.args.get("skip", 0)))
         except (ValueError, TypeError):
             return jsonify({"error": "Invalid pagination parameters"}), 400
-        data = list(db["threats"].find(query, {"_id": 0}).skip(skip).limit(limit))
+        data = list(db["threats"].find(query, {"_id": 0})
+                    .sort([("protocol-score", -1), ("ip", 1)]).skip(skip).limit(limit))
         return jsonify(data)
     except PyMongoError:
         return jsonify({"error": "Database error"}), 500

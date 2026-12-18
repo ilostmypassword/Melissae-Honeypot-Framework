@@ -17,26 +17,10 @@ export async function fetchLogs(opts = {}) {
   return res.json()
 }
 
-const FETCH_ALL_PAGE_SIZE = 5000
-const FETCH_ALL_SAFETY_CAP = 200_000
-
-export async function fetchAllLogs(opts = {}) {
-  const base = typeof opts === 'string' ? { agent_id: opts } : (opts || {})
-  let skip = 0
-  let all = []
-  while (true) {
-    const page = await fetchLogs({ ...base, limit: FETCH_ALL_PAGE_SIZE, skip })
-    all = all.concat(page)
-    if (page.length < FETCH_ALL_PAGE_SIZE || all.length >= FETCH_ALL_SAFETY_CAP) break
-    skip += FETCH_ALL_PAGE_SIZE
-  }
-  return all
-}
-
 export async function fetchLogStats(filters = {}) {
   const params = new URLSearchParams()
   for (const [k, v] of Object.entries(filters)) {
-    if (v != null && v !== '') params.set(k, v)
+    if (v != null && v !== '' && !(k === 'range' && v === 'all')) params.set(k, v)
   }
   const qs = params.toString()
   const res = await fetch(`${API_BASE}/logs/stats${qs ? `?${qs}` : ''}`)
@@ -50,7 +34,7 @@ export async function fetchLogStats(filters = {}) {
 export async function fetchLogTimeline(filters = {}) {
   const params = new URLSearchParams()
   for (const [k, v] of Object.entries(filters)) {
-    if (v != null && v !== '') params.set(k, v)
+    if (v != null && v !== '' && !(k === 'range' && v === 'all')) params.set(k, v)
   }
   const qs = params.toString()
   const res = await fetch(`${API_BASE}/logs/timeline${qs ? `?${qs}` : ''}`)
@@ -60,11 +44,63 @@ export async function fetchLogTimeline(filters = {}) {
 }
 
 
-export async function fetchThreats(agentId) {
-  const params = agentId ? `?agent_id=${encodeURIComponent(agentId)}` : ''
-  const res = await fetch(`${API_BASE}/threats${params}`)
-  if (!res.ok) throw new Error(`API error ${res.status}`)
-  return res.json()
+function query(params = {}) {
+  const qs = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v != null && v !== '' && !(k === 'range' && v === 'all')) qs.set(k, v)
+  }
+  const str = qs.toString()
+  return str ? `?${str}` : ''
+}
+
+async function getJson(path, params) {
+  const res = await fetch(`${API_BASE}${path}${query(params)}`)
+  const data = await res.json().catch(() => null)
+  if (!res.ok) {
+    const err = new Error(data?.error || `API error ${res.status}`)
+    err.status = res.status
+    throw err
+  }
+  return data
+}
+
+export function fetchThreats({ agent_id, range, verdict } = {}) {
+  return getJson('/threats', { agent_id, range, verdict })
+}
+
+export function searchLogs({ q, agent_id, range, limit, skip, order } = {}) {
+  return getJson('/logs/search', { q, agent_id, range, limit, skip, order })
+}
+
+export function logsExportUrl({ q, agent_id, range } = {}) {
+  return `${API_BASE}/logs/export${query({ q, agent_id, range })}`
+}
+
+export function fetchTrends({ agent_id } = {}) {
+  return getJson('/logs/trends', { agent_id })
+}
+
+export function fetchInsights({ agent_id, range } = {}) {
+  return getJson('/insights', { agent_id, range })
+}
+
+export function fetchAttacker(ip) {
+  return getJson(`/attackers/${encodeURIComponent(ip)}`)
+}
+
+export function fetchNotes() {
+  return getJson('/notes')
+}
+
+export async function saveNote(ip, text) {
+  const res = await fetch(`${API_BASE}/attackers/${encodeURIComponent(ip)}/note`, {
+    method: 'POST',
+    headers: JSON_WRITE_HEADERS,
+    body: JSON.stringify({ text }),
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || `API error ${res.status}`)
+  return data
 }
 
 
@@ -110,56 +146,10 @@ export async function fetchAgents() {
 }
 
 
-export async function fetchKillchain(ip) {
-  const res = await fetch(`${API_BASE}/threats/${encodeURIComponent(ip)}/killchain`)
-  if (!res.ok) throw new Error(`API error ${res.status}`)
-  const payload = await res.json()
-  return Array.isArray(payload?.events) ? payload.events : Array.isArray(payload) ? payload : []
-}
-
-const geoCache = {}
-const geoDetailsCache = {}
-
-export async function fetchGeoIPDetails(ip) {
-  if (!ip) return null
-  if (ip in geoDetailsCache) return geoDetailsCache[ip]
-  try {
-    const res = await fetch(`${API_BASE}/geoip/${encodeURIComponent(ip)}`)
-    if (!res.ok) return null
-    const data = await res.json()
-    geoDetailsCache[ip] = data
-    return data
-  } catch {
-    return null
-  }
-}
-
-export async function fetchGeoIP(ips) {
-  const uncached = ips.filter(ip => !(ip in geoCache))
-  if (uncached.length > 0) {
-    try {
-      const res = await fetch(`${API_BASE}/geoip`, {
-        method: 'POST',
-        headers: JSON_WRITE_HEADERS,
-        body: JSON.stringify({ ips: uncached }),
-      })
-      if (res.ok) {
-        const data = await res.json()
-        Object.assign(geoCache, data)
-      }
-    } catch {
-    }
-  }
-  const result = {}
-  for (const ip of ips) result[ip] = geoCache[ip] || null
-  return result
-}
-
-
 export async function fetchAlerts(filters = {}) {
   const params = new URLSearchParams()
   for (const [k, v] of Object.entries(filters)) {
-    if (v != null && v !== '') params.set(k, v)
+    if (v != null && v !== '' && !(k === 'range' && v === 'all')) params.set(k, v)
   }
   const qs = params.toString()
   const res = await fetch(`${API_BASE}/alerts${qs ? `?${qs}` : ''}`)
@@ -171,7 +161,7 @@ export async function fetchAlerts(filters = {}) {
 export async function fetchAlertCounts(filters = {}) {
   const params = new URLSearchParams()
   for (const [k, v] of Object.entries(filters)) {
-    if (v != null && v !== '') params.set(k, v)
+    if (v != null && v !== '' && !(k === 'range' && v === 'all')) params.set(k, v)
   }
   const qs = params.toString()
   const res = await fetch(`${API_BASE}/alerts/count${qs ? `?${qs}` : ''}`)

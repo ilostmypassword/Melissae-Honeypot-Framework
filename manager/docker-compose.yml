@@ -12,8 +12,8 @@ services:
 
   melissae_api:
     build:
-      context: ./api
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: api/Dockerfile
     container_name: melissae_api
     restart: unless-stopped
     environment:

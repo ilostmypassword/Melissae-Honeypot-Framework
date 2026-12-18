@@ -9,7 +9,8 @@ RUN pip install --no-cache-dir flask flask-cors pymongo gunicorn pyyaml
 
 RUN adduser --disabled-password --gecos "" apiuser
 
-COPY api.py /app/api.py
+COPY api/api.py /app/api.py
+COPY scripts/mql.py /app/mql.py
 
 RUN chown -R apiuser:apiuser /app
 USER apiuser

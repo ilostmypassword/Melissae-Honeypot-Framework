@@ -3,6 +3,8 @@
 set -uo pipefail
 
 CHAIN="MELISSAE-EGRESS"
+STATUS_DIR="/run/melissae"
+STATUS_FILE="$STATUS_DIR/egress.status"
 IFACE="melissae-sh0"
 LOG_PREFIX="melissae-egress-drop: "
 
@@ -38,6 +40,13 @@ _remove() {
     "$ipt" -w -X "$CHAIN" 2>/dev/null || true
 }
 
+_write_status() {
+    mkdir -p "$STATUS_DIR" 2>/dev/null && chmod 755 "$STATUS_DIR" 2>/dev/null
+    printf '%s %s\n' "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATUS_FILE" 2>/dev/null \
+        && chmod 644 "$STATUS_FILE" 2>/dev/null
+    return 0
+}
+
 _status() {
     local ipt="$1" ok=0
     "$ipt" -w -C DOCKER-USER -i "$IFACE" -j "$CHAIN" 2>/dev/null || ok=1
@@ -60,13 +69,18 @@ case "${1:-}" in
                 echo "[melissae-firewall] $t: could not apply the rules" >&2
             fi
         done
+        _write_status "$([ $rc -eq 0 ] && echo active || echo inactive)"
         exit $rc
         ;;
     remove)
         for t in "${TOOLS[@]}"; do _remove "$t"; done
+        _write_status inactive
         ;;
     status)
         _status iptables
+        rc=$?
+        _write_status "$([ $rc -eq 0 ] && echo active || echo inactive)"
+        exit $rc
         ;;
     *)
         echo "Usage: $0 apply|remove|status" >&2

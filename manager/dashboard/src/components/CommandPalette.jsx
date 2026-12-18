@@ -1,16 +1,17 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { isIpAddress } from '../utils'
 
 const ENTRIES = [
-  { group: 'Go to', label: 'Dashboard', hint: 'Overview', to: '/', keywords: 'home overview' },
-  { group: 'Go to', label: 'Agents', hint: 'Honeypot nodes', to: '/agents', keywords: 'nodes sensors topology' },
-  { group: 'Go to', label: 'Alerts', hint: 'Detection rules', to: '/alerts', keywords: 'detection rules incidents' },
-  { group: 'Go to', label: 'Traffic', hint: 'Activity statistics', to: '/stats/activity', keywords: 'activity stats timeline' },
-  { group: 'Go to', label: 'Threats', hint: 'Attacker statistics', to: '/stats/attackers', keywords: 'attackers stats' },
-  { group: 'Go to', label: 'Inspektor', hint: 'AI assistant', to: '/inspektor', keywords: 'ai chat assistant bedrock' },
-  { group: 'Go to', label: 'Threat Intelligence', hint: 'Verdicts and kill chains', to: '/threats', keywords: 'verdict killchain stix' },
-  { group: 'Go to', label: 'Search', hint: 'Query logs', to: '/search', keywords: 'logs query find' },
-  { group: 'Go to', label: 'Geo Map', hint: 'Attack origins', to: '/map', keywords: 'world map geoip' },
+  { group: 'Go to', label: 'Overview', hint: 'KPIs and traffic', to: '/', keywords: 'home dashboard traffic activity stats timeline' },
+  { group: 'Go to', label: 'Alerts', hint: 'Triage queue', to: '/alerts', keywords: 'incidents triage queue' },
+  { group: 'Go to', label: 'Detection rules', hint: 'Alerts › Rules', to: '/alerts/rules', keywords: 'rules mql mitre detection' },
+  { group: 'Go to', label: 'Attackers', hint: 'Verdicts and profiles', to: '/attackers', keywords: 'threats threat intelligence verdict stix ip' },
+  { group: 'Go to', label: 'Attack map', hint: 'Attackers › Map', to: '/attackers/map', keywords: 'world map geoip countries' },
+  { group: 'Go to', label: 'Attacker insights', hint: 'Attackers › Insights', to: '/attackers/insights', keywords: 'credentials usernames http paths user agents top' },
+  { group: 'Go to', label: 'Search', hint: 'Query logs', to: '/search', keywords: 'logs query find mql export' },
+  { group: 'Go to', label: 'Inspektor', hint: 'AI assistant', to: '/inspektor', keywords: 'ai chat assistant bedrock report' },
+  { group: 'Go to', label: 'Sensors', hint: 'Fleet health', to: '/agents', keywords: 'agents nodes honeypots health firewall' },
   { group: 'Quick search', label: 'SSH activity', hint: 'protocol:ssh', to: '/search?q=protocol%3Assh', keywords: 'protocol:ssh' },
   { group: 'Quick search', label: 'HTTP activity', hint: 'protocol:http', to: '/search?q=protocol%3Ahttp', keywords: 'protocol:http web' },
   { group: 'Quick search', label: 'Successful logins', hint: 'action:successful', to: '/search?q=action%3Asuccessful', keywords: 'action:successful login auth' },
@@ -43,6 +44,14 @@ export default function CommandPalette({ open, onClose }) {
     const matches = ENTRIES.filter(e =>
       !q || `${e.label} ${e.hint} ${e.keywords}`.toLowerCase().includes(q)
     )
+    if (q && isIpAddress(query)) {
+      matches.unshift({
+        group: 'Attacker',
+        label: `Open profile of ${query.trim()}`,
+        hint: '',
+        to: `/attackers/${encodeURIComponent(query.trim())}`,
+      })
+    }
     if (q) {
       matches.push({
         group: 'Search',
@@ -112,7 +121,7 @@ export default function CommandPalette({ open, onClose }) {
             value={query}
             onChange={e => { setQuery(e.target.value); setActive(0) }}
             maxLength={200}
-            placeholder="Jump to a page or search logs…"
+            placeholder="Jump to a page, an attacker IP or search logs…"
             spellCheck={false}
             autoComplete="off"
             role="combobox"

@@ -94,67 +94,52 @@ export function sameUTCDate(a, b) {
   return a.toISOString().slice(0, 10) === b.toISOString().slice(0, 10)
 }
 
-// Filter logs by a named date range ('today', '7d', '30d', 'all')
-export function filterByDateRange(logs, dateRange) {
-  if (dateRange === 'all') return logs
-  const now = new Date()
-  let from
-  if (dateRange === 'today') {
-    from = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
-  } else {
-    const days = dateRange === '30d' ? 30 : 7
-    from = now.getTime() - days * 86400_000
-  }
-  return logs.filter(l => {
-    const ts = logTimestampToMs(l)
-    return Number.isFinite(ts) && ts >= from && ts <= now.getTime()
-  })
+export function countryFlag(cc) {
+  if (typeof cc !== 'string' || !/^[A-Za-z]{2}$/.test(cc)) return null
+  return String.fromCodePoint(...[...cc.toUpperCase()].map(c => 0x1F1E6 - 65 + c.charCodeAt(0)))
 }
 
-
-export function computeStats(logs) {
-  const protocols = { ssh: 0, ftp: 0, http: 0, modbus: 0, mqtt: 0, telnet: 0 }
-  const uniqueIPs = new Set()
-  let cveLogs = 0, successSSH = 0, successFTP = 0, successTelnet = 0, modbusWrites = 0
-
-  for (const l of logs) {
-    if (l.protocol && protocols[l.protocol] !== undefined) protocols[l.protocol]++
-    if (l.ip) uniqueIPs.add(l.ip)
-    if (l.cve) cveLogs++
-    const action = l.action?.toLowerCase() || ''
-    if (l.protocol === 'ssh' && (action.includes('accepted') || action.includes('successful'))) successSSH++
-    if (l.protocol === 'ftp' && action.includes('successful')) successFTP++
-    if (l.protocol === 'telnet' && action.includes('session opened')) successTelnet++
-    if (l.protocol === 'modbus' && action.includes('write')) modbusWrites++
-  }
-
-  return { totalLogs: logs.length, uniqueIPs: uniqueIPs.size, protocols, cveLogs, successSSH, successFTP, successTelnet, modbusWrites }
+export function timeAgo(value, now = Date.now()) {
+  const ms = timestampToMs(value)
+  if (!Number.isFinite(ms)) return '—'
+  const s = Math.max(0, Math.round((now - ms) / 1000))
+  if (s < 60) return `${s}s ago`
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`
+  return `${Math.floor(s / 86400)}d ago`
 }
 
-// Compute event trend (%) comparing last 24h vs previous 24h window
-export function computeTrend(allLogs, selectedAgent) {
-  const now = new Date()
-  const h24 = new Date(now - 86400_000)
-  const h48 = new Date(now - 172800_000)
+export function formatDuration(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return '—'
+  const s = Math.round(ms / 1000)
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`
+  const h = Math.floor(m / 60)
+  return `${h}h ${String(m % 60).padStart(2, '0')}m`
+}
 
-  const inRange = (l, from, to) => {
-    const ts = logTimestampToMs(l)
-    return Number.isFinite(ts) && ts >= from.getTime() && ts < to.getTime()
+export function isIpAddress(value) {
+  const v = String(value || '').trim()
+  if (/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(v)) return true
+  return /^[0-9a-f:]+$/i.test(v) && v.includes(':') && v.split(':').length >= 3 && v.length <= 45
+}
+
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    return false
   }
+}
 
-  const logs = selectedAgent ? allLogs.filter(l => l.agent_id === selectedAgent) : allLogs
-  const last24 = logs.filter(l => inRange(l, h24, now))
-  const prev24 = logs.filter(l => inRange(l, h48, h24))
+export function mqlTerm(field, value) {
+  const v = String(value ?? '').replace(/"/g, '').trim()
+  return /[\s():!]/.test(v) ? `${field}:"${v}"` : `${field}:${v}`
+}
 
-  const trend = (curr, prev) => {
-    if (prev === 0) return curr > 0 ? 100 : 0
-    return Math.round(((curr - prev) / prev) * 100)
-  }
-
-  return {
-    totalTrend: trend(last24.length, prev24.length),
-    ipTrend: trend(new Set(last24.map(l => l.ip)).size, new Set(prev24.map(l => l.ip)).size),
-    sshTrend: trend(last24.filter(l => l.protocol === 'ssh').length, prev24.filter(l => l.protocol === 'ssh').length),
-    httpTrend: trend(last24.filter(l => l.protocol === 'http').length, prev24.filter(l => l.protocol === 'http').length),
-  }
+export function mitreUrl(id) {
+  const [base, sub] = String(id).toUpperCase().split('.')
+  return `https://attack.mitre.org/techniques/${base}/${sub ? `${sub}/` : ''}`
 }
