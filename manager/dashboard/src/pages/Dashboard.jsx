@@ -4,6 +4,7 @@ import {
   fetchLogs, fetchLogStats, fetchLogTimeline, fetchAgents, fetchAlerts, fetchAlertCounts, fetchTrends,
 } from '../api'
 import StatCard from '../components/StatCard'
+import PageTabs from '../components/PageTabs'
 import { SeverityTag } from '../components/Tags'
 import IpLink from '../components/IpLink'
 import {
@@ -11,7 +12,6 @@ import {
 } from '../components/charts'
 import AgentTopology from '../components/AgentTopology'
 import { useScope } from '../context/ScopeContext'
-import { formatNumber } from '../utils'
 import { buildGroups } from './Alerts'
 
 const REFRESH_INTERVAL = 30_000
@@ -105,18 +105,7 @@ export default function Dashboard() {
   return (
     <div className="space-y-6 animate-fade-in">
 
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <h1 className="text-xl font-semibold text-text-primary tracking-tight">Overview</h1>
-        <div className="flex items-center gap-3">
-          <span className="text-[10px] text-text-muted font-mono tracking-wide">
-            {formatNumber(s.totalLogs)} events in scope
-          </span>
-          <span className="text-[10px] text-text-muted flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 bg-verdict-benign rounded-full animate-pulse-slow" />
-            {secondsAgo < 5 ? 'Just now' : `${secondsAgo}s ago`}
-          </span>
-        </div>
-      </div>
+      <PageTabs title="Overview" meta={secondsAgo < 5 ? 'Updated just now' : `Updated ${secondsAgo}s ago`} />
 
 
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
@@ -145,7 +134,7 @@ export default function Dashboard() {
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-verdict-malicious opacity-60" />
                   <span className="relative inline-flex rounded-full h-2 w-2 bg-verdict-malicious" />
                 </span>
-                <span className="text-xs font-bold uppercase tracking-widest text-text-secondary">New alerts</span>
+                <span className="text-xs font-medium text-text-secondary">New alerts</span>
               </div>
               <Link to="/alerts" className="text-[11px] font-semibold text-accent hover:text-accent-hover transition-colors">
                 Triage →

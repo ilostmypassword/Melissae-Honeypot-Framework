@@ -59,12 +59,40 @@
   }
 
   .section-title {
-    @apply text-[11px] uppercase tracking-[0.15em] text-text-muted font-semibold;
+    @apply text-[13px] font-medium text-text-secondary;
+  }
+
+  .th {
+    @apply px-3 py-2.5 text-left text-[11px] font-medium text-text-muted whitespace-nowrap;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-surface-tertiary
+      text-xs font-medium text-text-secondary transition-colors
+      hover:border-border-light hover:text-text-primary disabled:opacity-50 disabled:pointer-events-none;
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-text-primary
+      text-xs font-medium text-surface transition-colors
+      hover:bg-white disabled:opacity-50 disabled:pointer-events-none;
+  }
+
+  .btn-row {
+    @apply px-2 py-1 rounded-md text-[11px] font-medium text-text-muted transition-colors
+      hover:text-text-primary hover:bg-surface-hover disabled:opacity-50 disabled:pointer-events-none;
   }
 
   .glow-line {
     height: 1px;
     @apply bg-border;
+  }
+
+  .scrollbar-none {
+    scrollbar-width: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
   }
 
   .skeleton {
@@ -103,3 +131,16 @@
   }
 }
 
+
+@media (hover: hover) {
+  tr .row-actions {
+    opacity: 0;
+    transition: opacity 120ms ease-out;
+  }
+
+  tr:hover .row-actions,
+  tr.is-focused .row-actions,
+  .row-actions:focus-within {
+    opacity: 1;
+  }
+}

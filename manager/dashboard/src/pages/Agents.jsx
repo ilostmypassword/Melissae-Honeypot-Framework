@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { fetchAgents } from '../api'
 import { formatTimestampUTC, parseTimestampValue } from '../utils'
+import PageTabs from '../components/PageTabs'
 
 const REFRESH_INTERVAL = 15_000
 
@@ -94,23 +95,16 @@ export default function Agents() {
 
   return (
     <div className="space-y-6 animate-fade-in">
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <div>
-          <h1 className="text-xl font-semibold text-text-primary tracking-tight">Sensors</h1>
-          <p className="text-xs text-text-secondary mt-1">
-            {total} registered — {healthy} healthy
-            {modulesTotal > 0 && (
-              <span className="ml-3 text-text-muted">
-                Modules: <span className={modulesRunning === modulesTotal ? 'text-verdict-benign' : 'text-verdict-suspicious'}>{modulesRunning}/{modulesTotal}</span> running
-              </span>
-            )}
-          </p>
-        </div>
-        <span className="text-[10px] text-text-muted flex items-center gap-1.5">
-          <span className="w-1.5 h-1.5 bg-verdict-benign rounded-full animate-pulse-slow" />
-          {secondsAgo < 5 ? 'Just now' : `${secondsAgo}s ago`}
-        </span>
-      </div>
+      <PageTabs
+        title="Sensors"
+        meta={
+          <>
+            {total} registered · {healthy} healthy
+            {modulesTotal > 0 && <> · {modulesRunning}/{modulesTotal} modules running</>}
+            {' · '}{secondsAgo < 5 ? 'updated just now' : `updated ${secondsAgo}s ago`}
+          </>
+        }
+      />
 
 
       {agents.length === 0 ? (
@@ -154,16 +148,16 @@ function AgentCard({ agent }) {
     <div className={`glass-card-hover p-5 flex flex-col gap-4 ${isUnreachable ? 'opacity-60' : ''}`}>
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2.5">
-          <span className={`w-2 h-2 rounded-full shrink-0 ${dotColor} ${status === 'healthy' ? 'shadow-[0_0_6px_1px] shadow-verdict-benign/35' : ''}`} />
+          <span className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
           <span className="font-semibold text-sm text-text-primary truncate">{agent.agent_id}</span>
         </div>
-        <span className={`text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-full border ${
+        <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full border ${
           status === 'healthy'    ? 'border-verdict-benign/25 bg-verdict-benign/10 text-verdict-benign' :
           status === 'degraded'   ? 'border-verdict-suspicious/25 bg-verdict-suspicious/10 text-verdict-suspicious' :
           status === 'unreachable'? 'border-verdict-malicious/25 bg-verdict-malicious/10 text-verdict-malicious' :
           'border-gray-500/30 bg-gray-500/10 text-gray-400'
         }`}>
-          {status}
+          {status.charAt(0).toUpperCase() + status.slice(1)}
         </span>
       </div>
 
@@ -206,7 +200,7 @@ function AgentCard({ agent }) {
       {modules.length > 0 && (
         <div className="border-t border-white/5 pt-3 space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-semibold uppercase tracking-widest text-text-muted">Services</span>
+            <span className="text-[11px] font-medium text-text-muted">Services</span>
             {!isUnreachable && (
               <span className={`text-[10px] font-mono font-semibold ${
                 stopped.length === 0 ? 'text-verdict-benign' : 'text-verdict-suspicious'
@@ -260,7 +254,7 @@ function InfoCell({ label, value, highlight, danger, good }) {
         : 'text-text-secondary'
   return (
     <div className="flex flex-col gap-0.5 min-w-0">
-      <span className="text-[9px] uppercase tracking-wider text-text-muted font-medium">{label}</span>
+      <span className="text-[11px] text-text-muted font-medium">{label}</span>
       <span className={`font-mono text-[11px] truncate ${tone}`} title={String(value)}>{value}</span>
     </div>
   )

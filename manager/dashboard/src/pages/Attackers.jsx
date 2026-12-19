@@ -113,21 +113,22 @@ function ListView() {
         <StatCard value={counts.benign} label="Benign" onClick={() => setParam('verdict', 'benign')} />
       </div>
 
-      <div className="glass-card p-3 flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <input
           type="search"
           value={filter}
           onChange={e => setParam('filter', e.target.value)}
           placeholder="Filter by IP, country, ISP, rule, tag or note…"
-          className="flex-1 min-w-[220px] bg-surface-tertiary border border-border rounded-lg px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent/50"
+          className="flex-1 min-w-[220px] bg-surface-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-border-light"
         />
-        <div className="flex bg-surface-tertiary rounded-lg border border-border overflow-hidden">
+        <div className="flex bg-surface-secondary rounded-lg border border-border p-0.5">
           {['', ...VERDICTS].map(v => (
             <button
               key={v || 'all'}
               onClick={() => setParam('verdict', v)}
-              className={`px-2.5 py-1.5 text-xs font-medium capitalize transition-colors ${
-                verdict === v ? 'bg-accent/15 text-accent' : 'text-text-muted hover:text-text-secondary hover:bg-surface-hover/30'
+              aria-pressed={verdict === v}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium capitalize transition-colors ${
+                verdict === v ? 'bg-surface-hover text-text-primary' : 'text-text-muted hover:text-text-secondary'
               }`}
             >
               {v || 'All'}
@@ -137,7 +138,7 @@ function ListView() {
         <select
           value={sort}
           onChange={e => setParam('sort', e.target.value === 'score' ? '' : e.target.value)}
-          className="px-2.5 py-1.5 bg-surface-tertiary border border-border rounded-lg text-text-primary text-xs focus:border-accent outline-none"
+          className="px-2.5 py-1.5 bg-surface-secondary border border-border rounded-lg text-text-primary text-xs focus:border-border-light outline-none"
           aria-label="Sort"
         >
           <option value="score">Sort: score</option>
@@ -147,10 +148,10 @@ function ListView() {
         <button
           onClick={exportStix}
           disabled={rows.length === 0}
-          className="px-3 py-1.5 bg-surface-tertiary hover:bg-surface-hover text-text-secondary hover:text-text-primary border border-border rounded-lg text-[11px] font-semibold uppercase tracking-wide disabled:opacity-40"
+          className="btn"
           title="Export the attackers listed below as a STIX 2.1 bundle"
         >
-          STIX ({rows.length})
+          Export STIX <span className="text-text-muted tabular-nums">{rows.length}</span>
         </button>
       </div>
 
@@ -161,7 +162,7 @@ function ListView() {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-border bg-surface-tertiary/50 text-[10px] uppercase tracking-widest text-text-muted">
+                <tr className="border-b border-border bg-surface-tertiary/50 text-[11px] text-text-muted">
                   <th className="px-3 py-2.5 text-left">IP</th>
                   <th className="px-3 py-2.5 text-left">Verdict</th>
                   <th className="px-3 py-2.5 text-left">Score</th>
@@ -293,7 +294,7 @@ function MapView() {
           ) : (
             <table className="w-full text-sm">
               <thead>
-                <tr className="text-text-muted text-[10px] uppercase tracking-widest border-b border-border">
+                <tr className="text-text-muted text-[11px] border-b border-border">
                   <th className="text-left py-2 px-2">Country</th>
                   <th className="text-right py-2 px-2">IPs</th>
                   <th className="text-right py-2 px-2">Mal.</th>

@@ -78,7 +78,7 @@ export default function DataTable({
                 <th
                   key={col.key}
                   onClick={() => handleSort(col.key)}
-                  className={`px-4 py-3 text-left text-[10px] font-semibold uppercase tracking-[0.12em] text-text-muted ${
+                  className={`px-4 py-3 text-left text-[11px] font-medium text-text-muted ${
                     sortable ? 'cursor-pointer select-none hover:text-text-secondary transition-colors' : ''
                   }`}
                 >
@@ -118,7 +118,7 @@ export default function DataTable({
       {paginate && data.length > PAGE_SIZES[0] && (
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mt-3 text-sm text-text-secondary">
           <div className="flex items-center gap-2">
-            <span className="text-[10px] text-text-muted uppercase tracking-wider">Show</span>
+            <span className="text-[11px] text-text-muted">Show</span>
             <select
               value={pageSize}
               onChange={e => { setPageSize(Number(e.target.value)); setPage(0) }}

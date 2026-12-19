@@ -3,12 +3,12 @@ export const mdComponents = {
     <h1 className="text-base font-bold text-text-primary mt-2 mb-3">{children}</h1>
   ),
   h2: ({ children }) => (
-    <h2 className="text-sm font-bold uppercase tracking-widest text-text-secondary mt-1 mb-2">
+    <h2 className="text-sm font-medium text-text-secondary mt-1 mb-2">
       {children}
     </h2>
   ),
   h3: ({ children }) => (
-    <h3 className="text-xs font-bold uppercase tracking-wider text-accent mt-4 mb-2">
+    <h3 className="text-xs font-medium text-accent mt-4 mb-2">
       {children}
     </h3>
   ),
@@ -38,7 +38,7 @@ export const mdComponents = {
   ),
   thead: ({ children }) => <thead className="bg-surface-tertiary/60">{children}</thead>,
   th: ({ children }) => (
-    <th className="text-left font-semibold uppercase tracking-wide text-[10px] text-text-muted px-3 py-2">
+    <th className="text-left font-medium text-[11px] text-text-muted px-3 py-2">
       {children}
     </th>
   ),

@@ -161,6 +161,35 @@ function formatTime(iso) {
   return formatTimestampUTC(d.toISOString())
 }
 
+function shortTime(d) {
+  const date = d.toLocaleDateString('en-GB', { timeZone: 'UTC', month: 'short', day: '2-digit' })
+  const time = d.toLocaleTimeString('en-GB', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', hour12: false })
+  return `${date} ${time}`
+}
+
+function memberTime(iso) {
+  const d = _toDate(iso)
+  if (!d) return iso || '—'
+  return `${shortTime(d)}:${String(d.getUTCSeconds()).padStart(2, '0')}`
+}
+
+function TimeCell({ first, last }) {
+  const fDate = _toDate(first)
+  const lDate = _toDate(last ?? first)
+  if (!lDate) return <span className="text-text-muted">—</span>
+  const span = fDate && shortTime(fDate) !== shortTime(lDate)
+  return (
+    <div className="flex flex-col leading-tight" title={formatRange(first, last ?? first)}>
+      <span className="text-xs text-text-primary tabular-nums">{shortTime(lDate)}</span>
+      {span && (
+        <span className="text-[11px] text-text-muted tabular-nums mt-0.5">
+          since {sameUTCDate(fDate, lDate) ? _formatHMS(fDate).slice(0, 5) : shortTime(fDate)}
+        </span>
+      )}
+    </div>
+  )
+}
+
 function formatRange(first, last) {
   const fDate = _toDate(first)
   const lDate = _toDate(last)
@@ -505,32 +534,37 @@ export default function Alerts() {
       <PageTabs title="Alerts" tabs={ALERT_TABS}>
         <button
           onClick={() => setShowHelp(true)}
-          className="text-[11px] text-text-muted hover:text-text-primary transition-colors"
+          className="text-xs text-text-muted hover:text-text-primary transition-colors"
           title="Keyboard shortcuts"
         >
-          <kbd className="font-mono px-1.5 py-0.5 rounded bg-surface-tertiary border border-border">?</kbd> shortcuts
+          <kbd className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-surface-tertiary border border-border">?</kbd> Shortcuts
         </button>
       </PageTabs>
 
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-h-[32px]">
-        <div className="flex items-center gap-3 flex-wrap">
-          <span className="text-[11px] text-text-muted font-mono tracking-wide">
-            {stats.total} total · {stats.groups} groups · {stats.new} new
+        <div className="flex items-center gap-x-4 gap-y-2 flex-wrap text-xs text-text-muted">
+          <span>
+            <span className="text-text-primary font-medium tabular-nums">{formatNumber(stats.total)}</span> alerts in{' '}
+            <span className="text-text-primary font-medium tabular-nums">{formatNumber(stats.groups)}</span> groups
           </span>
+          <span className="tabular-nums">{formatNumber(stats.new)} new</span>
+          <span className="tabular-nums">{formatNumber(stats.acknowledged)} acknowledged</span>
+          {stats.critical > 0 && <span className="tabular-nums text-verdict-malicious">{formatNumber(stats.critical)} critical</span>}
           {lastVisit != null && (
             <button
               onClick={() => setOnlySinceVisit(v => !v)}
               aria-pressed={onlySinceVisit}
-              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+              className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
                 onlySinceVisit
                   ? 'bg-accent/15 border-accent/40 text-accent-hover'
                   : freshCount > 0
-                    ? 'border-verdict-malicious/30 text-verdict-malicious hover:bg-verdict-malicious/10'
+                    ? 'border-border text-text-primary hover:border-border-light'
                     : 'border-border text-text-muted hover:text-text-secondary'
               }`}
               title={`Last visit: ${formatTimestampUTC(new Date(lastVisit).toISOString())}`}
             >
-              {freshCount} new since last visit ({timeAgo(new Date(lastVisit).toISOString())})
+              {freshCount > 0 && <span className="inline-block w-1.5 h-1.5 rounded-full bg-verdict-malicious mr-1.5 align-middle" aria-hidden="true" />}
+              {freshCount} since your last visit · {timeAgo(new Date(lastVisit).toISOString())}
             </button>
           )}
         </div>
@@ -540,14 +574,14 @@ export default function Alerts() {
             <button
               disabled={busy}
               onClick={() => bulkSet([...selected], 'acknowledged')}
-              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-verdict-suspicious/15 text-verdict-suspicious hover:bg-verdict-suspicious/25 transition-colors disabled:opacity-50"
+              className="btn"
             >
               Acknowledge
             </button>
             <button
               disabled={busy}
               onClick={() => bulkSet([...selected], 'resolved')}
-              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-verdict-benign/15 text-verdict-benign hover:bg-verdict-benign/25 transition-colors disabled:opacity-50"
+              className="btn"
             >
               Resolve
             </button>
@@ -569,26 +603,18 @@ export default function Alerts() {
       )}
 
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        <Stat label="Total" value={stats.total} />
-        <Stat label="Groups" value={stats.groups} />
-        <Stat label="New" value={stats.new} accent="malicious" />
-        <Stat label="Acknowledged" value={stats.acknowledged} accent="suspicious" />
-        <Stat label="Resolved" value={stats.resolved} accent="benign" />
-        <Stat label="Critical" value={stats.critical} accent="malicious" />
-      </div>
 
 
-      <div className="glass-card p-4 flex flex-col lg:flex-row lg:items-center gap-3 flex-wrap">
+      <div className="flex flex-col lg:flex-row lg:items-center gap-x-5 gap-y-3 flex-wrap">
         <FilterPills label="View"     options={VIEW_MODES}        value={viewMode}       onChange={setViewMode} />
         <FilterPills label="Status"   options={STATUS_FILTERS}    value={statusFilter}   onChange={setStatusFilter} />
         <FilterPills label="Severity" options={SEVERITY_FILTERS}  value={severityFilter} onChange={setSeverityFilter} />
-        <div className="flex items-center gap-1.5">
-          <span className="text-[10px] uppercase tracking-widest text-text-muted">Rule</span>
+        <div className="flex items-center gap-1.5 min-w-0 max-w-full">
+          <span className="text-xs text-text-muted">Rule</span>
           <select
             value={ruleFilter}
             onChange={e => setRuleFilter(e.target.value)}
-            className="px-2.5 py-1.5 bg-surface-tertiary border border-border rounded-lg text-text-primary text-xs focus:border-accent outline-none transition-colors"
+            className="min-w-0 flex-1 lg:flex-none max-w-full px-2.5 py-1.5 bg-surface-secondary border border-border rounded-lg text-text-primary text-xs focus:border-border-light outline-none transition-colors"
           >
             <option value="">All rules</option>
             {ruleOptions.map(([id, name]) => (
@@ -613,7 +639,7 @@ export default function Alerts() {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-border bg-surface-tertiary/50">
+                <tr className="border-b border-border">
                   <th className="px-3 py-2.5 text-left w-8">
                     <input
                       type="checkbox"
@@ -623,22 +649,22 @@ export default function Alerts() {
                     />
                   </th>
                   {viewMode === 'grouped' && <th className="px-2 py-2.5 w-6" />}
-                  <th className="px-3 py-2.5 text-left text-[10px] uppercase tracking-widest text-text-muted">
-                    {viewMode === 'grouped' ? 'Last seen' : 'When'}
+                  <th className="th">
+                    {viewMode === 'grouped' ? 'Last seen (UTC)' : 'Time (UTC)'}
                   </th>
-                  <th className="px-3 py-2.5 text-left text-[10px] uppercase tracking-widest text-text-muted">Severity</th>
-                  <th className="px-3 py-2.5 text-left text-[10px] uppercase tracking-widest text-text-muted">Rule</th>
-                  <th className="px-3 py-2.5 text-left text-[10px] uppercase tracking-widest text-text-muted">Source IP</th>
+                  <th className="th">Severity</th>
+                  <th className="th">Rule</th>
+                  <th className="th">Source IP</th>
                   {viewMode === 'grouped' ? (
-                    <th className="px-3 py-2.5 text-left text-[10px] uppercase tracking-widest text-text-muted">Count</th>
+                    <th className="th">Count</th>
                   ) : (
                     <>
-                      <th className="px-3 py-2.5 text-left text-[10px] uppercase tracking-widest text-text-muted">Protocol</th>
-                      <th className="px-3 py-2.5 text-left text-[10px] uppercase tracking-widest text-text-muted">Action</th>
+                      <th className="th">Protocol</th>
+                      <th className="th">Action</th>
                     </>
                   )}
-                  <th className="px-3 py-2.5 text-left text-[10px] uppercase tracking-widest text-text-muted">Status</th>
-                  <th className="px-3 py-2.5 text-right text-[10px] uppercase tracking-widest text-text-muted">Manage</th>
+                  <th className="th">Status</th>
+                  <th className="th text-right"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -720,24 +746,25 @@ function ShortcutHelp({ onClose }) {
 }
 
 function rowClass(focused, fresh) {
-  return `border-b border-border/40 transition-colors ${
-    focused ? 'bg-accent/10 outline outline-1 -outline-offset-1 outline-accent/40' : 'hover:bg-surface-hover/20'
-  } ${fresh ? 'shadow-[inset_3px_0_0] shadow-verdict-malicious/70' : ''}`
+  return `group/row border-b border-border/40 transition-colors ${
+    focused ? 'is-focused bg-surface-hover/60' : 'hover:bg-surface-hover/30'
+  } ${fresh ? 'shadow-[inset_2px_0_0] shadow-verdict-malicious/80' : ''}`
 }
 
 function FilterPills({ label, options, value, onChange }) {
   return (
-    <div className="flex items-center gap-1.5">
-      <span className="text-[10px] uppercase tracking-widest text-text-muted">{label}</span>
-      <div className="flex bg-surface-tertiary rounded-lg border border-border overflow-hidden">
+    <div className="flex items-center gap-1.5 min-w-0 max-w-full">
+      <span className="text-xs text-text-muted">{label}</span>
+      <div className="flex bg-surface-secondary rounded-lg border border-border p-0.5 min-w-0 overflow-x-auto scrollbar-none">
         {options.map(o => (
           <button
             key={o.value || 'all'}
             onClick={() => onChange(o.value)}
-            className={`px-2.5 py-1.5 text-xs font-medium transition-all ${
+            aria-pressed={value === o.value}
+            className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
               value === o.value
-                ? 'bg-accent/15 text-accent'
-                : 'text-text-muted hover:text-text-secondary hover:bg-surface-hover/30'
+                ? 'bg-surface-hover text-text-primary'
+                : 'text-text-muted hover:text-text-secondary'
             }`}
           >
             {o.label}
@@ -779,14 +806,14 @@ function GroupRows({
             </svg>
           </button>
         </td>
-        <td className="px-3 py-2.5 text-xs text-text-secondary whitespace-nowrap font-mono">
-          {formatRange(group.first_seen, group.last_seen)}
+        <td className="px-3 py-2.5 whitespace-nowrap">
+          <TimeCell first={group.first_seen} last={group.last_seen} />
         </td>
         <td className="px-3 py-2.5"><SeverityTag severity={group.severity} /></td>
         <td className="px-3 py-2.5">
           <div className="flex flex-col gap-0.5">
-            <span className="text-xs font-semibold text-text-primary">{group.rule_name}</span>
-            <span className="text-[10px] text-text-muted font-mono">+{group.score} · {group.rule_id}</span>
+            <span className="text-[13px] text-text-primary">{group.rule_name}</span>
+            <span className="text-[11px] text-text-muted tabular-nums">+{group.score} · {group.rule_id}</span>
           </div>
         </td>
         <td className="px-3 py-2.5">
@@ -794,54 +821,52 @@ function GroupRows({
         </td>
         <td className="px-3 py-2.5">
           <span className="inline-flex items-center gap-1.5">
-            <span className="px-2 py-0.5 rounded-md bg-surface-tertiary text-text-primary text-xs font-semibold font-mono border border-border">
-              {group.ids.length}
-            </span>
+            <span className="text-xs text-text-primary tabular-nums">{formatNumber(group.ids.length)}</span>
             {activeCount > 0 && activeCount !== group.ids.length && (
-              <span className="text-[10px] text-text-muted font-mono">{activeCount} active</span>
+              <span className="text-[11px] text-text-muted tabular-nums">· {activeCount} active</span>
             )}
           </span>
         </td>
         <td className="px-3 py-2.5"><AlertStatusTag status={status} /></td>
         <td className="px-3 py-2.5 text-right">
-          <div className="flex justify-end gap-1.5">
+          <div className="row-actions flex justify-end gap-0.5">
             {group.ip && (
               <button
                 onClick={() => onNavigateGroupLogs(group)}
-                className="px-2 py-1 text-[10px] font-semibold rounded bg-accent/15 text-accent hover:bg-accent/25 transition-colors"
+                className="btn-row"
                 title="Show logs for this group"
               >
-                LOGS
+                Logs
               </button>
             )}
             {(group.status_counts.new || 0) > 0 && (
               <button
                 disabled={busy}
                 onClick={onAck}
-                className="px-2 py-1 text-[10px] font-semibold rounded bg-verdict-suspicious/15 text-verdict-suspicious hover:bg-verdict-suspicious/25 disabled:opacity-50 transition-colors"
+                className="btn-row"
                 title="Acknowledge all new alerts in group"
               >
-                ACK
+                Ack
               </button>
             )}
             {activeCount > 0 && (
               <button
                 disabled={busy}
                 onClick={onResolve}
-                className="px-2 py-1 text-[10px] font-semibold rounded bg-verdict-benign/15 text-verdict-benign hover:bg-verdict-benign/25 disabled:opacity-50 transition-colors"
+                className="btn-row"
                 title="Resolve all active alerts in group"
               >
-                RESOLVE
+                Resolve
               </button>
             )}
             {activeCount === 0 && (
               <button
                 disabled={busy}
                 onClick={onReopen}
-                className="px-2 py-1 text-[10px] font-semibold rounded bg-surface-tertiary text-text-secondary hover:bg-surface-hover disabled:opacity-50 transition-colors"
+                className="btn-row"
                 title="Re-open all alerts in group"
               >
-                REOPEN
+                Reopen
               </button>
             )}
           </div>
@@ -857,8 +882,8 @@ function GroupRows({
               className="accent-accent"
             />
           </td>
-          <td colSpan={2} className="px-3 py-2 text-[11px] text-text-secondary font-mono whitespace-nowrap">
-            └ {formatTime(m.created_at)}
+          <td colSpan={2} className="px-3 py-2 text-xs text-text-secondary tabular-nums whitespace-nowrap" title={formatTime(m.created_at)}>
+            <span className="text-text-muted mr-1.5">└</span>{memberTime(m.created_at)}
           </td>
           <td className="px-3 py-2">
             {m.protocol ? <ProtocolTag protocol={m.protocol} /> : <span className="text-[11px] text-text-muted">—</span>}
@@ -871,34 +896,34 @@ function GroupRows({
           </td>
           <td className="px-3 py-2"><AlertStatusTag status={m.status} /></td>
           <td className="px-3 py-2 text-right">
-            <div className="flex justify-end gap-1.5">
+            <div className="row-actions flex justify-end gap-0.5">
               {m.ip && (
                 <button
                   onClick={() => onNavigateAlertLogs(m)}
-                  className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-accent/15 text-accent hover:bg-accent/25 transition-colors"
+                  className="btn-row"
                   title="Show the log that triggered this alert"
-                >LOG</button>
+                >Log</button>
               )}
               {m.status === 'new' && (
                 <button
                   disabled={busy}
                   onClick={() => onMemberStatus(m._id, 'acknowledged')}
-                  className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-verdict-suspicious/15 text-verdict-suspicious hover:bg-verdict-suspicious/25 disabled:opacity-50 transition-colors"
-                >ACK</button>
+                  className="btn-row"
+                >Ack</button>
               )}
               {m.status !== 'resolved' && (
                 <button
                   disabled={busy}
                   onClick={() => onMemberStatus(m._id, 'resolved')}
-                  className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-verdict-benign/15 text-verdict-benign hover:bg-verdict-benign/25 disabled:opacity-50 transition-colors"
-                >RESOLVE</button>
+                  className="btn-row"
+                >Resolve</button>
               )}
               {m.status !== 'new' && (
                 <button
                   disabled={busy}
                   onClick={() => onMemberStatus(m._id, 'new')}
-                  className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-surface-tertiary text-text-secondary hover:bg-surface-hover disabled:opacity-50 transition-colors"
-                >REOPEN</button>
+                  className="btn-row"
+                >Reopen</button>
               )}
             </div>
           </td>
@@ -919,14 +944,14 @@ function FlatRow({ idx, focused, fresh, note, onFocus, alert: a, selected, busy,
           className="accent-accent"
         />
       </td>
-      <td className="px-3 py-2.5 text-xs text-text-secondary whitespace-nowrap font-mono">
-        {formatTime(a.created_at)}
+      <td className="px-3 py-2.5 whitespace-nowrap">
+        <TimeCell first={a.created_at} />
       </td>
       <td className="px-3 py-2.5"><SeverityTag severity={a.severity} /></td>
       <td className="px-3 py-2.5">
         <div className="flex flex-col gap-0.5">
-          <span className="text-xs font-semibold text-text-primary">{a.rule_name || a.rule_id}</span>
-          <span className="text-[10px] text-text-muted font-mono">+{a.score} · {a.rule_id}</span>
+          <span className="text-[13px] text-text-primary">{a.rule_name || a.rule_id}</span>
+          <span className="text-[11px] text-text-muted tabular-nums">+{a.score} · {a.rule_id}</span>
         </div>
       </td>
       <td className="px-3 py-2.5">
@@ -940,51 +965,37 @@ function FlatRow({ idx, focused, fresh, note, onFocus, alert: a, selected, busy,
       </td>
       <td className="px-3 py-2.5"><AlertStatusTag status={a.status} /></td>
       <td className="px-3 py-2.5 text-right">
-        <div className="flex justify-end gap-1.5">
+        <div className="row-actions flex justify-end gap-0.5">
           {a.ip && (
             <button
               onClick={() => onNavigateLogs(a)}
-              className="px-2 py-1 text-[10px] font-semibold rounded bg-accent/15 text-accent hover:bg-accent/25 transition-colors"
+              className="btn-row"
               title="Show the log that triggered this alert"
-            >LOG</button>
+            >Log</button>
           )}
           {a.status !== 'acknowledged' && a.status !== 'resolved' && (
             <button
               disabled={busy}
               onClick={() => onStatus(a._id, 'acknowledged')}
-              className="px-2 py-1 text-[10px] font-semibold rounded bg-verdict-suspicious/15 text-verdict-suspicious hover:bg-verdict-suspicious/25 disabled:opacity-50 transition-colors"
-            >ACK</button>
+              className="btn-row"
+            >Ack</button>
           )}
           {a.status !== 'resolved' && (
             <button
               disabled={busy}
               onClick={() => onStatus(a._id, 'resolved')}
-              className="px-2 py-1 text-[10px] font-semibold rounded bg-verdict-benign/15 text-verdict-benign hover:bg-verdict-benign/25 disabled:opacity-50 transition-colors"
-            >RESOLVE</button>
+              className="btn-row"
+            >Resolve</button>
           )}
           {a.status !== 'new' && (
             <button
               disabled={busy}
               onClick={() => onStatus(a._id, 'new')}
-              className="px-2 py-1 text-[10px] font-semibold rounded bg-surface-tertiary text-text-secondary hover:bg-surface-hover disabled:opacity-50 transition-colors"
-            >REOPEN</button>
+              className="btn-row"
+            >Reopen</button>
           )}
         </div>
       </td>
     </tr>
-  )
-}
-
-function Stat({ label, value, accent }) {
-  const accentClass = {
-    malicious: 'text-verdict-malicious',
-    suspicious: 'text-verdict-suspicious',
-    benign: 'text-verdict-benign',
-  }[accent] || 'text-text-primary'
-  return (
-    <div className="glass-card px-4 py-3">
-      <div className="text-[10px] uppercase tracking-widest text-text-muted">{label}</div>
-      <div className={`text-2xl font-semibold font-mono mt-1 ${accentClass}`}>{value}</div>
-    </div>
   )
 }

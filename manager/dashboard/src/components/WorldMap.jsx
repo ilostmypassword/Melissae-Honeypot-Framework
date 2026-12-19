@@ -9,13 +9,35 @@ import {
 
 const GEO_URL = '/countries-110m.json'
 
-const verdictColor = v => {
-  switch (v?.toLowerCase()) {
-    case 'malicious': return '#ef4444'
-    case 'suspicious': return '#f59e0b'
-    case 'benign': return '#22c55e'
-    default: return '#7c3aed'
+const VERDICT_COLORS = {
+  malicious: '#c07d7d',
+  suspicious: '#c4a36a',
+  benign: '#7aa889',
+}
+const VERDICT_RANK = { malicious: 3, suspicious: 2, benign: 1 }
+
+const verdictColor = v => VERDICT_COLORS[v?.toLowerCase()] || '#7f8ea3'
+
+// One marker per location: colored by the worst verdict seen there, sized by attacker count.
+function groupByLocation(threats) {
+  const byKey = new Map()
+  for (const t of threats) {
+    if (t.geo?.lat == null || t.geo?.lon == null) continue
+    const key = `${t.geo.lat.toFixed(2)},${t.geo.lon.toFixed(2)}`
+    let m = byKey.get(key)
+    if (!m) {
+      m = { key, coordinates: [t.geo.lon, t.geo.lat], country: t.geo.country, city: t.geo.city, ips: [], counts: {} }
+      byKey.set(key, m)
+    }
+    const verdict = t.verdict?.toLowerCase() || 'unknown'
+    m.ips.push({ ip: t.ip, verdict, score: t['protocol-score'] ?? 0 })
+    m.counts[verdict] = (m.counts[verdict] || 0) + 1
   }
+  return [...byKey.values()].map(m => {
+    m.ips.sort((a, b) => (VERDICT_RANK[b.verdict] || 0) - (VERDICT_RANK[a.verdict] || 0) || b.score - a.score)
+    m.verdict = m.ips[0].verdict
+    return m
+  }).sort((a, b) => (VERDICT_RANK[a.verdict] || 0) - (VERDICT_RANK[b.verdict] || 0) || a.ips.length - b.ips.length)
 }
 
 const CountryShapes = memo(function CountryShapes() {
@@ -45,16 +67,7 @@ const CountryShapes = memo(function CountryShapes() {
 export default function WorldMap({ threats, onIPClick }) {
   const [tooltip, setTooltip] = useState(null)
 
-  const markers = threats
-    .filter(t => t.geo?.lat != null && t.geo?.lon != null)
-    .map(t => ({
-      ip: t.ip,
-      verdict: t.verdict,
-      score: t['protocol-score'],
-      coordinates: [t.geo.lon, t.geo.lat],
-      country: t.geo.country,
-      city: t.geo.city,
-    }))
+  const markers = groupByLocation(threats)
 
   if (markers.length === 0) {
     return (
@@ -77,31 +90,18 @@ export default function WorldMap({ threats, onIPClick }) {
       >
         <ZoomableGroup>
           <CountryShapes />
-          {markers.map((m, i) => {
-            const r = Math.max(3, Math.min(12, 3 + (m.score || 0) / 12))
+          {markers.map(m => {
+            const r = Math.min(14, 4 + Math.sqrt(m.ips.length) * 2.2)
             return (
               <Marker
-                key={`${m.ip}-${i}`}
+                key={m.key}
                 coordinates={m.coordinates}
                 onMouseEnter={() => setTooltip(m)}
                 onMouseLeave={() => setTooltip(null)}
-                onClick={() => onIPClick?.(m.ip)}
+                onClick={() => onIPClick?.(m.ips[0].ip)}
                 style={{ cursor: 'pointer' }}
               >
-
-                <circle
-                  r={r + 4}
-                  fill={verdictColor(m.verdict)}
-                  opacity={0.12}
-                />
-
-                <circle
-                  r={r}
-                  fill={verdictColor(m.verdict)}
-                  stroke="#0a0e14"
-                  strokeWidth={1.2}
-                  opacity={0.85}
-                />
+                <circle r={r} fill={verdictColor(m.verdict)} fillOpacity={0.75} stroke={verdictColor(m.verdict)} strokeOpacity={0.9} strokeWidth={1} />
               </Marker>
             )
           })}
@@ -110,31 +110,34 @@ export default function WorldMap({ threats, onIPClick }) {
 
 
       {tooltip && (
-        <div className="absolute top-3 right-3 bg-surface-tertiary border border-border rounded-lg p-3 shadow-xl pointer-events-none z-10 min-w-[190px]">
-          <p className="font-mono text-text-primary font-semibold text-sm">
-            {tooltip.ip}
-          </p>
-          <p className="text-text-secondary text-xs mt-1">
+        <div className="absolute top-3 right-3 bg-surface-tertiary border border-border rounded-lg p-3 shadow-xl pointer-events-none z-10 min-w-[200px]">
+          <p className="text-text-primary text-sm font-medium">
             {[tooltip.city, tooltip.country].filter(Boolean).join(', ') || 'Unknown location'}
           </p>
-          <div className="flex items-center gap-2 mt-2">
-            <span
-              className="w-2.5 h-2.5 rounded-full inline-block flex-shrink-0"
-              style={{ backgroundColor: verdictColor(tooltip.verdict) }}
-            />
-            <span className="text-text-secondary text-xs capitalize">
-              {tooltip.verdict || 'unknown'} — {tooltip.score ?? '?'}/100
-            </span>
-          </div>
+          <p className="text-text-muted text-xs mt-0.5">
+            {tooltip.ips.length} attacker{tooltip.ips.length > 1 ? 's' : ''}
+            {['malicious', 'suspicious', 'benign'].filter(v => tooltip.counts[v]).map(v => ` · ${tooltip.counts[v]} ${v}`).join('')}
+          </p>
+          <ul className="mt-2 space-y-1">
+            {tooltip.ips.slice(0, 4).map(x => (
+              <li key={x.ip} className="flex items-center gap-2 text-xs">
+                <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: verdictColor(x.verdict) }} />
+                <span className="font-mono text-text-secondary">{x.ip}</span>
+                <span className="ml-auto text-text-muted tabular-nums">{x.score}</span>
+              </li>
+            ))}
+            {tooltip.ips.length > 4 && <li className="text-[11px] text-text-muted">+{tooltip.ips.length - 4} more</li>}
+          </ul>
         </div>
       )}
 
 
       <div className="absolute bottom-3 left-3 flex gap-4 text-xs text-text-muted">
+        <span className="text-text-muted/70">Worst verdict per location</span>
         {[
-          { label: 'Benign', color: '#22c55e' },
-          { label: 'Suspicious', color: '#f59e0b' },
-          { label: 'Malicious', color: '#ef4444' },
+          { label: 'Malicious', color: VERDICT_COLORS.malicious },
+          { label: 'Suspicious', color: VERDICT_COLORS.suspicious },
+          { label: 'Benign', color: VERDICT_COLORS.benign },
         ].map(({ label, color }) => (
           <span key={label} className="flex items-center gap-1.5">
             <span
