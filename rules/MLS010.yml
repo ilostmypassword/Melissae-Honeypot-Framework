@@ -8,7 +8,7 @@ severity: critical
 enabled: true
 schedule: "*/1 * * * *"
 lookback: 1m
-mql: 'protocol:ssh AND action:successful'
+mql: 'protocol:ssh AND action:successful AND NOT kind:command'
 group_by: ip
 threshold: 1
 score: 70

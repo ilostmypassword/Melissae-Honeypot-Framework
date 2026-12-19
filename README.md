@@ -40,7 +40,7 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 - **Rule-based scoring** : 18 YAML detection rules rate each IP from 0 to 100 (benign · suspicious · malicious).
 - **Inspektor AI** : Optional threat analyst on AWS Bedrock + LangChain; chat with your hive, export PDF briefings. Enabled at install or later with the `inspektor` manager command.
 - **Investigation dashboard** : Attacker profiles with shell session replay and extracted IOCs, keyboard-driven alert triage, server-side search with logical operators, GeoIP map, fleet health, STIX 2.1 export and a `Ctrl/⌘+K` command palette.
-- **8 honeypot modules** : Web (Nginx/Apache), SSH, FTP, Telnet, Modbus/ICS, MQTT, plus CVE decoys: CVE-2026-24061 (Telnet auth bypass) and CVE-2021-41773 / CVE-2021-42013 (Apache path traversal to CGI command execution, from vulhub).
+- **8 honeypot modules** : Web (Nginx/Apache), SSH, FTP, Telnet, Modbus/ICS, MQTT, plus CVE decoys: CVE-2026-24061 (Telnet auth bypass) and CVE-2021-41773 / CVE-2021-42013 (Apache path traversal to CGI command execution).
 
 <br>
 
@@ -114,6 +114,23 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 
 ---
 
+## Modules
+
+| Module | Port | What attackers get | Detection highlights |
+|---|---|---|---|
+| `http` | 80 | Nginx reverse proxy in front of two Apache sites | Scanners, path probing |
+| `ssh` | 22 | OpenSSH, isolated shell | Brute force, logins, commands, post-compromise |
+| `ftp` | 21 | vsftpd | Brute force, anonymous access, uploads |
+| `telnet` | 23 | Telnet login, isolated shell | Brute force, logins, commands, post-compromise |
+| `modbus` | 502 | Modbus/TCP PLC | Register and coil writes |
+| `mqtt` | 1883 | MQTT broker | Subscriptions, publishes |
+| `cve-2026-24061` | 23 | Telnet `-f root` authentication bypass, root shell | Exploitation, root commands |
+| `cve-2021-41773` | 8080 | Apache 2.4.49 path traversal and CGI command execution (CVE-2021-41773 / CVE-2021-42013, from [vulhub](https://github.com/vulhub/vulhub/tree/master/httpd/CVE-2021-41773)) | Traversal attempts (MLS016), file disclosure (MLS017), command execution (MLS018) |
+
+`telnet` and `cve-2026-24061` both listen on port 23: enable one or the other. Modules that hand out a shell (`ssh`, `telnet`, both CVE decoys) run on an isolated network without outbound access.
+
+---
+
 ## Quick Start
 
 ### 1. Manager
@@ -157,6 +174,21 @@ https://<manager-ip>
 ```
 
 📚 Need more? See the [**full installation guide**](https://melissae-documentation.readthedocs.io/en/latest/getting-started.html).
+
+### Upgrading to 2.8
+
+2.8 is a clean break. Plan a fresh install rather than an in-place update:
+
+- **Agents are now sensors.** The `agent/` folder is now `sensor/`, `melissae-agent.sh` is now `melissae-sensor.sh`, and the API and database use `sensor_id`. Install every sensor again from `sensor/` and enroll it with a new token. Events stored by 2.7 are not linked to a sensor.
+- **Rebuild the module images** (`stop`, `build`, then `start` on each sensor) to get the hardened SSH and Telnet modules, as well as the new `cve-2021-41773` module.
+- **The dashboard API is rate limited** by nginx and answers `429` when the limit is exceeded. The dashboard retries on its own; scripts that poll the API should do the same.
+
+### Log integrity
+
+Shell modules write their logs out of the session user's reach: the authentication log and `/dev/log` cannot be written by the attacker, and the IP comes from the connection itself, never from reverse DNS. The sensor only accepts a shell command from an IP that logged in to the same module within the last 24 hours.
+
+> [!WARNING]
+> `cve-2026-24061` hands out a real root shell inside its container, so nothing inside the container is safe from the attacker. Its events show what the attacker did, but they are not tamper-proof: an attacker can still replay commands under an IP that has logged in.
 
 ---
 

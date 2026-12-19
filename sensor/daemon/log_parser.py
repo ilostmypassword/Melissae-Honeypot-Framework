@@ -4,7 +4,7 @@ import hashlib
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 _IPV4 = r'\d{1,3}(?:\.\d{1,3}){3}'
@@ -119,6 +119,8 @@ TELNET_RHOST_RE = re.compile(
 )
 
 MAX_STATE_MAP_ENTRIES = 5000
+SHELL_LOGIN_WINDOW = timedelta(hours=24)
+SHELL_LOGIN_SLACK = timedelta(minutes=5)
 
 
 def remember(mapping: Dict[str, str], key: str, value: str,
@@ -127,6 +129,27 @@ def remember(mapping: Dict[str, str], key: str, value: str,
     mapping[key] = value
     while len(mapping) > max_entries:
         mapping.pop(next(iter(mapping)))
+
+def note_shell_login(logins: Optional[Dict[str, str]], module: str, ip: str, dt: datetime) -> None:
+    if logins is None or not ip:
+        return
+    when = dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    remember(logins, f"{module}|{ip}", when.astimezone(timezone.utc).isoformat())
+
+
+def shell_login_trusted(logins: Optional[Dict[str, str]], module: str, ip: str, dt: datetime) -> bool:
+    if logins is None:
+        return True
+    seen = logins.get(f"{module}|{ip}")
+    if not seen:
+        return False
+    try:
+        login_at = datetime.fromisoformat(seen)
+    except ValueError:
+        return False
+    when = dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    return login_at - SHELL_LOGIN_SLACK <= when <= login_at + SHELL_LOGIN_WINDOW
+
 
 def compute_uid(log: Dict) -> str:
     key_fields = ['protocol', 'timestamp', 'date', 'hour', 'ip', 'port', 'action', 'path', 'user', 'user-agent',
@@ -230,7 +253,8 @@ def read_new_lines(source: str, file_states: Dict) -> List[str]:
         print(f"[log_parser] Unable to read {source}: {e}")
         return []
 
-def parse_ssh_auth(logs_dir: str, file_states: Dict) -> List[Dict]:
+def parse_ssh_auth(logs_dir: str, file_states: Dict,
+                   logins: Optional[Dict[str, str]] = None) -> List[Dict]:
     logs = []
     source = os.path.join(logs_dir, PATTERNS['ssh_auth']['source'])
     for line in read_new_lines(source, file_states):
@@ -257,6 +281,7 @@ def parse_ssh_auth(logs_dir: str, file_states: Dict) -> List[Dict]:
         action = match.group('action')
         if action.startswith('Accepted'):
             action_desc = 'Login successful'
+            note_shell_login(logins, 'ssh', match.group('ip'), dt)
         else:
             action_desc = 'Login failed'
 
@@ -275,13 +300,16 @@ def _parse_syslog_ts(raw: str) -> Optional[datetime]:
     except ValueError:
         return None
 
-def parse_ssh_commands(logs_dir: str, file_states: Dict) -> List[Dict]:
+def parse_ssh_commands(logs_dir: str, file_states: Dict,
+                       logins: Optional[Dict[str, str]] = None) -> List[Dict]:
     logs = []
     source = os.path.join(logs_dir, PATTERNS['ssh_commands']['source'])
     for line in read_new_lines(source, file_states):
         match = PATTERNS['ssh_commands']['pattern'].match(line.strip())
         if match:
             dt = datetime.strptime(match.group('date'), "%Y-%m-%d %H:%M:%S")
+            if not shell_login_trusted(logins, 'ssh', match.group('ip'), dt):
+                continue
             raw_command = match.group('command').strip()
             cleaned_command = re.sub(r'^\d+\s+', '', raw_command)
             logs.append(create_entry('ssh', dt, match.group('ip'), cleaned_command, kind='command'))
@@ -470,7 +498,9 @@ def parse_mqtt(logs_dir: str, file_states: Dict, client_ip_map: Dict[str, str]) 
 
 def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
                         patterns_key: str = 'telnet',
-                        cve: Optional[str] = None) -> List[Dict]:
+                        cve: Optional[str] = None,
+                        logins: Optional[Dict[str, str]] = None,
+                        module: str = 'telnet') -> List[Dict]:
     logs = []
     p = PATTERNS[patterns_key]['patterns']
     last_ip = None
@@ -491,6 +521,7 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
             if m:
                 dt = parse_iso8601_ts(m.group('datetime'))
                 ip = m.group('ip') if 'ip' in m.groupdict() else pid_to_ip.get(pid, last_ip)
+                note_shell_login(logins, module, ip, dt)
                 logs.append(create_entry('telnet', dt, ip, 'Root login successful', user='root', cve=cve))
                 continue
 
@@ -498,6 +529,7 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
             m = p['logged_in'].match(line)
             if m:
                 dt = parse_iso8601_ts(m.group('datetime'))
+                note_shell_login(logins, module, m.group('ip'), dt)
                 logs.append(create_entry('telnet', dt, m.group('ip'), 'Login successful',
                                          user=m.group('user'), cve=cve))
                 continue
@@ -516,35 +548,44 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
 
     return logs
 
-def parse_telnet(logs_dir: str, file_states: Dict, pid_to_ip: Dict[str, str]) -> List[Dict]:
+def parse_telnet(logs_dir: str, file_states: Dict, pid_to_ip: Dict[str, str],
+                 logins: Optional[Dict[str, str]] = None) -> List[Dict]:
     source = os.path.join(logs_dir, PATTERNS['telnet']['source'])
     lines = list(read_new_lines(source, file_states))
-    return _parse_telnet_lines(lines, pid_to_ip, 'telnet')
+    return _parse_telnet_lines(lines, pid_to_ip, 'telnet', logins=logins, module='telnet')
 
-def parse_telnet_commands(logs_dir: str, file_states: Dict) -> List[Dict]:
+def parse_telnet_commands(logs_dir: str, file_states: Dict,
+                          logins: Optional[Dict[str, str]] = None) -> List[Dict]:
     logs = []
     source = os.path.join(logs_dir, PATTERNS['telnet_commands']['source'])
     for line in read_new_lines(source, file_states):
         match = PATTERNS['telnet_commands']['pattern'].match(line.strip())
         if match:
             dt = datetime.strptime(match.group('date'), "%Y-%m-%d %H:%M:%S")
+            if not shell_login_trusted(logins, 'telnet', match.group('ip'), dt):
+                continue
             cleaned = re.sub(r'^\d+\s+', '', match.group('command').strip())
             logs.append(create_entry('telnet', dt, match.group('ip'), cleaned, user=match.group('user'),
                                      kind='command'))
     return logs
 
-def parse_telnet_cve(logs_dir: str, file_states: Dict, pid_to_ip: Dict[str, str]) -> List[Dict]:
+def parse_telnet_cve(logs_dir: str, file_states: Dict, pid_to_ip: Dict[str, str],
+                     logins: Optional[Dict[str, str]] = None) -> List[Dict]:
     source = os.path.join(logs_dir, PATTERNS['telnet_cve_2026_24061']['source'])
     lines = list(read_new_lines(source, file_states))
-    return _parse_telnet_lines(lines, pid_to_ip, 'telnet_cve_2026_24061', cve='CVE-2026-24061')
+    return _parse_telnet_lines(lines, pid_to_ip, 'telnet_cve_2026_24061', cve='CVE-2026-24061',
+                               logins=logins, module='cve-2026-24061')
 
-def parse_telnet_cve_commands(logs_dir: str, file_states: Dict) -> List[Dict]:
+def parse_telnet_cve_commands(logs_dir: str, file_states: Dict,
+                              logins: Optional[Dict[str, str]] = None) -> List[Dict]:
     logs = []
     source = os.path.join(logs_dir, PATTERNS['telnet_cve_2026_24061_commands']['source'])
     for line in read_new_lines(source, file_states):
         match = PATTERNS['telnet_cve_2026_24061_commands']['pattern'].match(line.strip())
         if match:
             dt = datetime.strptime(match.group('date'), "%Y-%m-%d %H:%M:%S")
+            if not shell_login_trusted(logins, 'cve-2026-24061', match.group('ip'), dt):
+                continue
             cleaned = re.sub(r'^\d+\s+', '', match.group('command').strip())
             logs.append(create_entry('telnet', dt, match.group('ip'), cleaned, user=match.group('user'),
                                      kind='command'))
@@ -626,29 +667,25 @@ MODULE_PARSERS = {
     'cve-2021-41773':  [parse_http_cve_2021_41773],
 }
 
-_NEEDS_PID_MAP = {parse_telnet, parse_telnet_cve}
-_NEEDS_CLIENT_MAP = {parse_mqtt}
-_NEEDS_FTP_PID_MAP = {parse_ftp}
-
 def parse_all_modules(logs_dir: str, enabled_modules: Dict[str, str],
                       state: Dict) -> List[Dict]:
     file_states = state.setdefault('files', {})
     pid_to_ip = state.setdefault('telnet_pid_to_ip', {})
     mqtt_client_ip_map = state.setdefault('mqtt_client_ip_map', {})
     ftp_pid_to_ip = state.setdefault('ftp_pid_to_ip', {})
+    logins = state.setdefault('shell_logins', {})
+    extra_args = {
+        parse_ssh_auth: (logins,),
+        parse_ssh_commands: (logins,),
+        parse_telnet: (pid_to_ip, logins),
+        parse_telnet_commands: (logins,),
+        parse_telnet_cve: (pid_to_ip, logins),
+        parse_telnet_cve_commands: (logins,),
+        parse_mqtt: (mqtt_client_ip_map,),
+        parse_ftp: (ftp_pid_to_ip,),
+    }
     all_logs: List[Dict] = []
-
     for module_name in enabled_modules:
-        parsers = MODULE_PARSERS.get(module_name, [])
-        for parser_fn in parsers:
-            if parser_fn in _NEEDS_PID_MAP:
-                all_logs.extend(parser_fn(logs_dir, file_states, pid_to_ip))
-            elif parser_fn in _NEEDS_CLIENT_MAP:
-                all_logs.extend(parser_fn(logs_dir, file_states, mqtt_client_ip_map))
-            elif parser_fn in _NEEDS_FTP_PID_MAP:
-                all_logs.extend(parser_fn(logs_dir, file_states, ftp_pid_to_ip))
-            else:
-                all_logs.extend(parser_fn(logs_dir, file_states))
-
+        for parser_fn in MODULE_PARSERS.get(module_name, []):
+            all_logs.extend(parser_fn(logs_dir, file_states, *extra_args.get(parser_fn, ())))
     return all_logs
-

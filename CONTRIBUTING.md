@@ -64,17 +64,19 @@ The Vite dev server proxies `/api` to `http://localhost:5000`, so the API must b
 
 ### A honeypot module
 
-1. Create `modules/<name>/` with its `Dockerfile` (and config if needed); write logs under `logs/`.
-2. Add the service to `sensor/docker-compose.yml` (container name `melissae_<name>`).
+1. Create `modules/<name>/` with its `Dockerfile` (and config if needed). The container writes its logs to a bind-mounted folder under `/host-logs/`.
+2. Add the service to `sensor/docker-compose.yml` (container name `melissae_<name>`, dashes replaced by underscores) with `cap_drop`, `no-new-privileges` and resource limits. Modules that hand out a shell go on the `melissae_shells` network, which has no outbound access.
 3. Register it in `MODULE_REGISTRY` in `sensor/melissae-sensor.sh` (`name|service|port|description`).
-4. Make sure its logs are collected and parsed by the manager, and show up in the dashboard search.
+4. Add a parser in `sensor/daemon/log_parser.py` and list it in `MODULE_PARSERS`. Build each event with `create_entry()`: set `kind="command"` on executed commands and `cve=` on CVE decoys. Check that the events show up in the dashboard search.
+
+Keep the logs out of the attacker's reach: the session user must not be able to write or delete the authentication log, and `/dev/log` must stay closed to it (see `modules/telnet/startup.sh`). The parser accepts a shell command only from an IP that logged in to the same module less than 24 hours before, so forged lines in `commands.log` cannot blame an arbitrary address. Also disable reverse DNS in the daemon (`UseDNS no`, `hosts: files`): the login lines must carry the client IP, not a hostname the attacker controls.
 
 ### A detection rule
 
 Add `rules/MLSxxx.yml` using the next free id. Follow the existing rules:
 
 ```yaml
-id: MLS015
+id: MLS019
 name: Short human-readable name
 description: >
   What the rule detects and why it matters.
@@ -90,7 +92,7 @@ tags: [bruteforce, ssh]
 mitre: [T1110]
 ```
 
-Check that the MQL query returns the expected events in the dashboard search before submitting.
+Check that the MQL query returns the expected events in the dashboard search before submitting. Besides the event fields (`ip`, `protocol`, `action`, `user`, `path`, `cve`…), MQL accepts `status` (HTTP status code) and `kind` (`command` for shell commands), e.g. `protocol:telnet AND kind:command`.
 
 ### An Inspektor skill
 
