@@ -181,7 +181,7 @@ function Header({ data, threat, score, onSearch }) {
           <div className={`text-4xl font-bold font-mono ${Number.isFinite(score) ? scoreTone : 'text-text-muted'}`}>
             {Number.isFinite(score) ? score : '—'}
           </div>
-          <div className="text-[9px] uppercase tracking-widest text-text-muted mt-1">Threat score</div>
+          <div className="text-[11px] text-text-muted mt-1">Threat score</div>
         </div>
         <div className="min-w-0">
           <div className="flex items-center gap-3 flex-wrap">
@@ -209,18 +209,21 @@ function Header({ data, threat, score, onSearch }) {
           </div>
         </div>
       </div>
-      <div className="flex flex-wrap gap-2 lg:justify-end lg:max-w-[340px]">
-        {inspektorReady && (
-          <ActionButton onClick={askInspektor} disabled={inspektorBusy} primary>Ask Inspektor</ActionButton>
-        )}
-        <ActionButton onClick={onSearch}>All logs</ActionButton>
-        <ActionButton onClick={exportStix}>STIX</ActionButton>
+      <div className="flex flex-col gap-2.5 lg:items-end">
+        <div className="flex flex-wrap gap-2 lg:justify-end">
+          {inspektorReady && (
+            <ActionButton onClick={askInspektor} disabled={inspektorBusy} primary>Ask Inspektor</ActionButton>
+          )}
+          <ActionButton onClick={onSearch}>All logs</ActionButton>
+          <ActionButton onClick={exportStix}>Export STIX</ActionButton>
+        </div>
         {isPublic && (
-          <>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-muted">
+            <span>Look up on</span>
             <ExternalLink href={`https://www.abuseipdb.com/check/${encodeURIComponent(data.ip)}`}>AbuseIPDB</ExternalLink>
             <ExternalLink href={`https://www.shodan.io/host/${encodeURIComponent(data.ip)}`}>Shodan</ExternalLink>
             <ExternalLink href={`https://www.virustotal.com/gui/ip-address/${encodeURIComponent(data.ip)}`}>VirusTotal</ExternalLink>
-          </>
+          </div>
         )}
       </div>
     </div>
@@ -233,11 +236,7 @@ function ActionButton({ children, onClick, disabled, primary }) {
     <button
       onClick={onClick}
       disabled={disabled}
-      className={`px-3 py-1.5 rounded-lg text-[11px] font-semibold uppercase tracking-wide border transition-colors disabled:opacity-40 ${
-        primary
-          ? 'bg-accent/15 border-accent/30 text-accent-hover hover:bg-accent/25'
-          : 'bg-surface-tertiary border-border text-text-secondary hover:text-text-primary hover:bg-surface-hover'
-      }`}
+      className={primary ? 'btn-primary' : 'btn'}
     >
       {children}
     </button>
@@ -250,7 +249,7 @@ function ExternalLink({ href, children }) {
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="px-3 py-1.5 rounded-lg text-[11px] font-semibold border border-border text-text-muted hover:text-text-primary transition-colors"
+      className="text-text-secondary hover:text-text-primary underline-offset-2 hover:underline transition-colors"
       title="Opens a third-party site: the IP is sent to it"
     >
       {children} ↗
@@ -443,7 +442,7 @@ function SessionCard({ session, defaultOpen }) {
         <span className="flex-1" />
         <button
           onClick={playing ? stop : replay}
-          className="px-2.5 py-1 rounded-md text-[10px] font-semibold uppercase tracking-wide bg-accent/15 text-accent-hover hover:bg-accent/25"
+          className="btn py-1"
         >
           {playing ? '■ Stop' : '▶ Replay'}
         </button>
@@ -475,7 +474,7 @@ function SessionCard({ session, defaultOpen }) {
 
 function CmdTag({ tag }) {
   return (
-    <span className={`px-1.5 py-px rounded text-[9px] font-bold uppercase tracking-wider ${TAG_STYLES[tag] || 'bg-surface-tertiary text-text-muted'}`}>
+    <span className={`px-1.5 py-px rounded text-[11px] font-medium ${TAG_STYLES[tag] || 'bg-surface-tertiary text-text-muted'}`}>
       {tag}
     </span>
   )
@@ -608,8 +607,8 @@ function AlertsPanel({ alerts, busy, onTriage }) {
       subtitle={alerts.length === 0 ? 'No alert for this address' : `${activeIds.length} active · ${newIds.length} new`}
       actions={activeIds.length > 0 && (
         <div className="flex gap-1.5">
-          {newIds.length > 0 && <TriageButton tone="ack" disabled={busy} onClick={() => onTriage(newIds, 'acknowledged')}>Ack all</TriageButton>}
-          <TriageButton tone="resolve" disabled={busy} onClick={() => onTriage(activeIds, 'resolved')}>Resolve all</TriageButton>
+          {newIds.length > 0 && <TriageButton disabled={busy} onClick={() => onTriage(newIds, 'acknowledged')}>Ack all</TriageButton>}
+          <TriageButton disabled={busy} onClick={() => onTriage(activeIds, 'resolved')}>Resolve all</TriageButton>
         </div>
       )}
     >
@@ -620,14 +619,14 @@ function AlertsPanel({ alerts, busy, onTriage }) {
             <div key={a.rule_id} className="space-y-1.5">
               <div className="flex items-start gap-2">
                 <SeverityTag severity={a.severity} />
-                <div className="text-xs font-semibold text-text-primary min-w-0 flex-1" title={a.rule_id}>{a.rule_name}</div>
+                <div className="text-[13px] text-text-primary min-w-0 flex-1" title={a.rule_id}>{a.rule_name}</div>
               </div>
               <div className="flex items-center gap-2 pl-0.5">
                 <AlertStatusTag status={status} />
-                <span className="text-[10px] text-text-muted font-mono flex-1 min-w-0 truncate">×{a.count} · last {timeAgo(a.last_seen)}</span>
-                {a.new_ids.length > 0 && <TriageButton tone="ack" disabled={busy} onClick={() => onTriage(a.new_ids, 'acknowledged')}>Ack</TriageButton>}
+                <span className="text-[11px] text-text-muted tabular-nums flex-1 min-w-0 truncate">×{a.count} · last {timeAgo(a.last_seen)}</span>
+                {a.new_ids.length > 0 && <TriageButton disabled={busy} onClick={() => onTriage(a.new_ids, 'acknowledged')}>Ack</TriageButton>}
                 {a.active_ids.length > 0
-                  ? <TriageButton tone="resolve" disabled={busy} onClick={() => onTriage(a.active_ids, 'resolved')}>Resolve</TriageButton>
+                  ? <TriageButton disabled={busy} onClick={() => onTriage(a.active_ids, 'resolved')}>Resolve</TriageButton>
                   : <TriageButton disabled={busy} onClick={() => onTriage(a.resolved_ids, 'new')}>Reopen</TriageButton>}
               </div>
             </div>
@@ -638,14 +637,9 @@ function AlertsPanel({ alerts, busy, onTriage }) {
   )
 }
 
-function TriageButton({ tone, children, ...props }) {
-  const cls = tone === 'ack'
-    ? 'bg-verdict-suspicious/15 text-verdict-suspicious hover:bg-verdict-suspicious/25'
-    : tone === 'resolve'
-      ? 'bg-verdict-benign/15 text-verdict-benign hover:bg-verdict-benign/25'
-      : 'bg-surface-tertiary text-text-secondary hover:bg-surface-hover'
+function TriageButton({ children, ...props }) {
   return (
-    <button {...props} className={`px-2 py-1 text-[10px] font-semibold uppercase rounded shrink-0 disabled:opacity-50 transition-colors ${cls}`}>
+    <button {...props} className="btn-row shrink-0">
       {children}
     </button>
   )
@@ -675,7 +669,7 @@ function IocPanel({ iocs }) {
       <div className="space-y-3">
         {groups.map(([label, list]) => (
           <div key={label}>
-            <div className="text-[10px] uppercase tracking-widest text-text-muted mb-1">{label}</div>
+            <div className="text-[11px] text-text-muted mb-1">{label}</div>
             <div className="space-y-1">
               {list.map(i => (
                 <div key={i.value} className="flex items-center gap-2">
@@ -710,8 +704,8 @@ function CredentialsPanel({ credentials }) {
             <span className="flex-1 min-w-0 font-mono text-text-primary truncate">{c.user}</span>
             <span className="font-mono text-text-muted">×{c.attempts}</span>
             {c.success
-              ? <span className="text-[10px] font-bold text-verdict-suspicious uppercase">accepted</span>
-              : <span className="text-[10px] text-text-muted uppercase">failed</span>}
+              ? <span className="text-[11px] font-medium text-verdict-suspicious">accepted</span>
+              : <span className="text-[11px] text-text-muted">failed</span>}
           </div>
         ))}
       </div>
@@ -728,7 +722,7 @@ function OtherActivity({ data }) {
   if (data.http.paths.length) {
     blocks.push(
       <div key="paths">
-        <div className="text-[10px] uppercase tracking-widest text-text-muted mb-1">HTTP paths</div>
+        <div className="text-[11px] text-text-muted mb-1">HTTP paths</div>
         <RankedList items={data.http.paths} accent="#8fa88f" onSelect={r => go(mqlTerm('path', r.value))} />
       </div>,
     )
@@ -736,7 +730,7 @@ function OtherActivity({ data }) {
   if (data.http.user_agents.length) {
     blocks.push(
       <div key="ua">
-        <div className="text-[10px] uppercase tracking-widest text-text-muted mb-1">User agents</div>
+        <div className="text-[11px] text-text-muted mb-1">User agents</div>
         <RankedList items={data.http.user_agents} accent="#8fa88f" onSelect={r => go(mqlTerm('user-agent', r.value))} />
       </div>,
     )
@@ -744,7 +738,7 @@ function OtherActivity({ data }) {
   if (data.ftp_files.length) {
     blocks.push(
       <div key="ftp">
-        <div className="text-[10px] uppercase tracking-widest text-text-muted mb-1">FTP file operations</div>
+        <div className="text-[11px] text-text-muted mb-1">FTP file operations</div>
         <RankedList items={data.ftp_files} accent="#b18aa0" />
       </div>,
     )
@@ -752,7 +746,7 @@ function OtherActivity({ data }) {
   if (data.mqtt.length) {
     blocks.push(
       <div key="mqtt">
-        <div className="text-[10px] uppercase tracking-widest text-text-muted mb-1">MQTT</div>
+        <div className="text-[11px] text-text-muted mb-1">MQTT</div>
         <RankedList items={data.mqtt} accent="#b59a75" />
       </div>,
     )

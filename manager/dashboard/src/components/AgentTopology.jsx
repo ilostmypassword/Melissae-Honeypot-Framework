@@ -10,32 +10,32 @@ const PROTOCOL_COLOR = {
   telnet: '#ad8582',
 }
 
-const CANVAS_W = 1800
-const CANVAS_H = 480
+const CANVAS_W = 1200
+const CANVAS_H = 300
 
 const NODE_DIMS = {
-  manager: { w: 240, h: 56, rx: 12, font: 14 },
-  agent:   { w: 200, h: 44, rx: 10, font: 12 },
-  module:  { w: 130, h: 32, rx: 7,  font: 11 },
+  manager: { w: 180, h: 40, rx: 9, font: 14 },
+  agent:   { w: 190, h: 36, rx: 8, font: 13 },
+  module:  { w: 92,  h: 28, rx: 6, font: 12 },
 }
 
 const SPACING = {
-  agentGapX:        90,
-  moduleGapX:       18,
-  moduleGapY:       12,
-  moduleColsMax:    3,
-  rowVSpace:        140,
-  managerY:         80,
-  firstAgentY:      260,
-  agentToModuleY:   100,
+  agentGapX:        36,
+  moduleGapX:       8,
+  moduleGapY:       8,
+  moduleColsMax:    2,
+  rowVSpace:        60,
+  managerY:         44,
+  firstAgentY:      140,
+  agentToModuleY:   58,
 }
 
-const LS_POSITIONS = 'melissae:topology:positions:v5'
+const LS_POSITIONS = 'melissae:topology:positions:v6'
 
 const ZOOM_MIN = 0.3
 const ZOOM_MAX = 2.5
 const ZOOM_STEP = 1.2
-const FIT_PADDING = 60
+const FIT_PADDING = 24
 
 
 function moduleProtocol(name) {
@@ -530,17 +530,10 @@ export default function AgentTopology({ agents = [], logs = [], onModuleClick })
   return (
     <div className="glass-card p-5 h-full flex flex-col">
       <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-        <h3 className="section-title flex items-center gap-2">
-          <span className="relative flex h-2 w-2">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-verdict-malicious opacity-60" />
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-verdict-malicious" />
-          </span>
-          Live Attack Map
-        </h3>
+        <h3 className="section-title">Live sensor activity</h3>
         <div className="flex items-center gap-2">
-          <span className="text-[10px] font-mono text-text-muted mr-1">
-            {visibleAgents.length} agent{visibleAgents.length !== 1 ? 's' : ''} · {Math.round(view.s * 100)}%
-            {autoFit && <span className="ml-1 text-accent">· auto</span>}
+          <span className="text-xs text-text-muted mr-1 tabular-nums" title={`Zoom ${Math.round(view.s * 100)}%${autoFit ? ' (auto-fit)' : ''}`}>
+            {visibleAgents.length} sensor{visibleAgents.length !== 1 ? 's' : ''}
           </span>
           <ToolbarBtn label="−" title="Zoom out" onClick={() => zoomBy(1 / ZOOM_STEP)} />
           <ToolbarBtn label="+" title="Zoom in" onClick={() => zoomBy(ZOOM_STEP)} />
@@ -554,7 +547,7 @@ export default function AgentTopology({ agents = [], logs = [], onModuleClick })
           No active agents to display
         </div>
       ) : (
-        <div ref={wrapperRef} className="relative rounded-lg overflow-hidden border border-border bg-surface-tertiary/40 flex-1 min-h-[240px]">
+        <div ref={wrapperRef} title="Drag to pan or move nodes · scroll to zoom · click a protocol to search" className="relative rounded-lg overflow-hidden border border-border bg-surface-tertiary/40 flex-1 min-h-[240px]">
           <svg
             ref={svgRef}
             viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`}
@@ -624,9 +617,6 @@ export default function AgentTopology({ agents = [], logs = [], onModuleClick })
             </g>
           </svg>
 
-          <div className="absolute bottom-2 right-2 text-[10px] font-mono text-text-muted pointer-events-none">
-            drag · wheel zoom · click protocol
-          </div>
         </div>
       )}
     </div>
@@ -639,7 +629,7 @@ function ToolbarBtn({ label, title, onClick }) {
       type="button"
       onClick={onClick}
       title={title}
-      className="px-2 py-1 text-[10px] font-mono font-semibold uppercase tracking-wider bg-surface-tertiary hover:bg-surface-hover border border-border rounded transition-colors text-text-secondary hover:text-text-primary"
+      className="min-w-[26px] px-2 py-1 text-[11px] font-medium rounded-md text-text-muted hover:text-text-primary hover:bg-surface-hover transition-colors"
     >
       {label}
     </button>
@@ -666,12 +656,11 @@ function ManagerNode({ pos, dims, hovered, dragging, onPointerDown, onMouseEnter
         x={w / 2} y={h / 2 + 4}
         textAnchor="middle"
         fontSize={font}
-        fontWeight="800"
-        letterSpacing="3"
-        fill="#9ca3b8"
+        fontWeight="600"
+        fill="#b4bdca"
         style={{ pointerEvents: 'none' }}
       >
-        MANAGER
+        Manager
       </text>
     </g>
   )
@@ -757,8 +746,8 @@ function ProtocolNode({ proto, pos, dims, unreachable, hovered, dragging, flashi
         x={w / 2} y={h / 2 + 4}
         textAnchor="middle"
         fontSize={font}
-        fontWeight="700"
-        letterSpacing="2"
+        fontWeight="600"
+        letterSpacing="0.5"
         fill={flashing ? '#1a0a0a' : (isRunning ? color : '#9ca3af')}
         style={{ pointerEvents: 'none', textDecoration: isRunning ? 'none' : 'line-through' }}
       >

@@ -12,11 +12,6 @@ const SEVERITIES = ['critical', 'high', 'medium', 'low']
 const COLS = 'md:grid-cols-[72px_1fr_96px_56px_20px] xl:grid-cols-[80px_1fr_100px_64px_100px_180px_20px]'
 
 
-function scoreTone(score) {
-  if (score >= 70) return 'text-verdict-malicious'
-  if (score >= 40) return 'text-verdict-suspicious'
-  return 'text-verdict-benign'
-}
 
 // Read-only catalog of the YAML detection rules loaded by the rule engine
 export default function Rules() {
@@ -89,39 +84,38 @@ export default function Rules() {
       <PageTabs title="Alerts" tabs={ALERT_TABS} />
       <div className="flex items-end justify-between flex-wrap gap-3">
         <div>
-          <p className="text-xs text-text-secondary">
-            {rules.length} rules — <span className="text-verdict-benign">{enabledCount} enabled</span>
+          <p className="text-xs text-text-muted">
+            {rules.length} rules · {enabledCount} enabled
             {rules.length - enabledCount > 0 && (
               <span className="text-text-muted">, {rules.length - enabledCount} disabled</span>
             )}
           </p>
         </div>
-        <p className="text-[10px] text-text-muted">
-          Read-only — rules are defined in <code className="text-accent">rules/*.yml</code>
+        <p className="text-xs text-text-muted">
+          Read-only · defined in <code className="font-mono text-text-secondary">rules/*.yml</code>
         </p>
       </div>
 
       {/* Filters */}
-      <div className="glass-card p-3 flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <input
           type="text"
           value={query}
           onChange={e => setQuery(e.target.value)}
           placeholder="Filter by id, name, MQL, tag or MITRE technique…"
-          className="flex-1 min-w-[220px] bg-surface-tertiary border border-border rounded-lg px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent/50"
+          className="flex-1 min-w-[220px] bg-surface-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-border-light"
         />
-        <div className="flex items-center gap-1">
+        <div className="flex bg-surface-secondary rounded-lg border border-border p-0.5">
           {['', ...SEVERITIES].map(s => (
             <button
               key={s || 'all'}
               onClick={() => setSeverity(s)}
-              className={`px-2.5 py-1.5 rounded-md text-[10px] font-semibold uppercase tracking-widest transition-colors ${
-                severity === s
-                  ? 'bg-accent/15 text-accent-hover'
-                  : 'text-text-muted hover:text-text-primary hover:bg-surface-hover/50'
+              aria-pressed={severity === s}
+              className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                severity === s ? 'bg-surface-hover text-text-primary' : 'text-text-muted hover:text-text-secondary'
               }`}
             >
-              {s || 'All'}
+              {s ? s.charAt(0).toUpperCase() + s.slice(1) : 'All'}
             </button>
           ))}
         </div>
@@ -148,8 +142,8 @@ export default function Rules() {
         <div className="glass-card p-8 text-center text-sm text-text-muted">No rule matches these filters</div>
       ) : (
         <div className="glass-card overflow-hidden">
-          <div className={`hidden md:grid ${COLS} gap-4 px-4 py-2.5 border-b border-border text-[10px] font-semibold uppercase tracking-widest text-text-muted`}>
-            <span>Id</span>
+          <div className={`hidden md:grid ${COLS} gap-4 px-4 py-2.5 border-b border-border text-[11px] font-medium text-text-muted`}>
+            <span>ID</span>
             <span>Rule</span>
             <span>Severity</span>
             <span className="text-right">Score</span>
@@ -186,13 +180,13 @@ function RuleRow({ rule, open, onToggle }) {
         <span className="min-w-0 order-first md:order-none col-span-2 md:col-span-1 flex items-center gap-2">
           <span className="text-sm text-text-primary truncate">{rule.name || rule.id}</span>
           {disabled && (
-            <span className="shrink-0 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-widest bg-gray-500/15 text-gray-400">
+            <span className="shrink-0 px-1.5 py-0.5 rounded text-[11px] font-medium bg-gray-500/15 text-gray-400">
               Disabled
             </span>
           )}
         </span>
         <span className="hidden md:block"><SeverityTag severity={rule.severity} /></span>
-        <span className={`hidden md:block text-right font-mono text-sm font-semibold ${scoreTone(rule.score)}`}>
+        <span className={`hidden md:block text-right text-sm tabular-nums text-text-primary`}>
           +{rule.score}
         </span>
         <span className="hidden xl:block font-mono text-[11px] text-text-secondary">
@@ -216,7 +210,7 @@ function RuleRow({ rule, open, onToggle }) {
           )}
 
           <div>
-            <p className="text-[9px] uppercase tracking-wider text-text-muted font-medium mb-1.5">MQL query</p>
+            <p className="text-[11px] text-text-muted font-medium mb-1.5">MQL query</p>
             <pre className="bg-surface-tertiary border border-border rounded-lg px-3 py-2.5 text-xs font-mono text-text-primary whitespace-pre-wrap break-all">
               {String(rule.mql || '').trim()}
             </pre>
@@ -224,7 +218,7 @@ function RuleRow({ rule, open, onToggle }) {
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-4 gap-y-3 text-xs">
             <Info label="Severity" value={<SeverityTag severity={rule.severity} />} />
-            <Info label="Score" value={<span className={`font-mono ${scoreTone(rule.score)}`}>+{rule.score}</span>} />
+            <Info label="Score" value={<span className="tabular-nums">+{rule.score}</span>} />
             <Info label="Threshold" value={`≥ ${rule.threshold} per ${rule.group_by}`} />
             <Info label="Schedule" value={rule.schedule || '—'} />
             <Info label="Lookback" value={rule.lookback || '—'} />
@@ -280,7 +274,7 @@ function RuleRow({ rule, open, onToggle }) {
 function Info({ label, value }) {
   return (
     <div className="flex flex-col gap-1 min-w-0">
-      <span className="text-[9px] uppercase tracking-wider text-text-muted font-medium">{label}</span>
+      <span className="text-[11px] text-text-muted font-medium">{label}</span>
       <span className="font-mono text-[11px] text-text-secondary truncate">{value}</span>
     </div>
   )

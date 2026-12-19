@@ -2,10 +2,9 @@ import { useState, useEffect, useMemo } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { fetchAgents, fetchAlertCounts } from '../api'
 import { useInspektor } from '../context/InspektorContext'
-import { isScopedPath } from '../context/ScopeContext'
+import { FleetContext } from '../context/FleetContext'
 import CommandPalette from './CommandPalette'
 import HealthBanner, { fleetIssues } from './HealthBanner'
-import ScopeBar from './ScopeBar'
 
 const ALERT_BADGE_REFRESH = 20_000
 const FLEET_REFRESH = 30_000
@@ -96,7 +95,6 @@ export default function Layout({ children }) {
   }, [])
 
   const issues = useMemo(() => fleetIssues(agents, now), [agents, now])
-  const scoped = isScopedPath(location.pathname)
 
   const badgeValue = key => {
     if (key === 'alerts') return alertBadge
@@ -106,6 +104,7 @@ export default function Layout({ children }) {
   }
 
   return (
+    <FleetContext.Provider value={agents}>
     <div className="min-h-screen flex">
 
       {sidebarOpen && (
@@ -127,8 +126,8 @@ export default function Layout({ children }) {
               <span className="text-base font-semibold text-text-primary tracking-tight block truncate">
                 Melissae
               </span>
-              <span className="text-[9px] uppercase tracking-[0.2em] text-text-muted font-medium">
-                Honeypot Framework
+              <span className="text-[11px] text-text-muted">
+                Honeypot framework
               </span>
             </div>
           </div>
@@ -172,28 +171,25 @@ export default function Layout({ children }) {
                     : location.pathname.startsWith(item.to)
                   const badgeCount = item.badge ? badgeValue(item.badge) : 0
                   const badgeTone = item.badge === 'inspektor'
-                    ? 'bg-accent text-white'
+                    ? 'bg-accent/20 text-accent-hover'
                     : item.badge === 'sensors' && !issues.some(i => i.level === 'critical')
-                      ? 'bg-verdict-suspicious text-white'
-                      : 'bg-verdict-malicious text-white'
+                      ? 'bg-verdict-suspicious/15 text-verdict-suspicious'
+                      : 'bg-verdict-malicious/15 text-verdict-malicious'
                   return (
                     <NavLink
                       key={item.to}
                       to={item.to}
                       viewTransition
-                      className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13px] font-medium transition-all duration-200 group relative overflow-hidden ${
+                      className={`flex items-center gap-3 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors group ${
                         isActive
-                          ? 'bg-accent/10 text-accent-hover'
+                          ? 'bg-surface-hover text-text-primary'
                           : 'text-text-secondary hover:text-text-primary hover:bg-surface-hover/50'
                       }`}
                     >
-                      {isActive && (
-                        <div className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-r-full bg-accent" />
-                      )}
                       <item.icon active={isActive} />
                       <span className="truncate flex-1">{item.label}</span>
                       {badgeCount > 0 && (
-                        <span className={`shrink-0 ml-auto inline-flex items-center justify-center min-w-[18px] h-[18px] px-1.5 rounded-full text-[10px] font-bold leading-none ${badgeTone}`}>
+                        <span className={`shrink-0 ml-auto inline-flex items-center justify-center min-w-[18px] h-[18px] px-1.5 rounded-full text-[11px] font-medium tabular-nums leading-none ${badgeTone}`}>
                           {badgeCount > 99 ? '99+' : badgeCount}
                         </span>
                       )}
@@ -207,8 +203,8 @@ export default function Layout({ children }) {
 
 
         <div className="px-5 py-4 border-t border-border">
-          <p className="text-[9px] text-text-muted uppercase tracking-[0.2em]">
-            v2.8
+          <p className="text-[11px] text-text-muted tabular-nums">
+            Melissae v2.8
           </p>
         </div>
       </nav>
@@ -230,26 +226,20 @@ export default function Layout({ children }) {
 
         <HealthBanner issues={issues} />
 
-        {scoped && (
-          <div className="lg:sticky lg:top-0 z-20 flex items-center justify-end gap-3 px-4 sm:px-6 py-2 bg-surface/85 backdrop-blur border-b border-border/60">
-            <span className="text-[10px] uppercase tracking-widest text-text-muted hidden sm:inline">Scope</span>
-            <ScopeBar agents={agents} />
-          </div>
-        )}
-
-        <main className="flex-1 px-4 py-4 sm:px-6 sm:py-6 min-w-0">
+        <main className="flex-1 px-4 py-5 sm:px-8 sm:py-6 min-w-0 w-full max-w-[1680px] mx-auto">
           {children}
         </main>
       </div>
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
     </div>
+    </FleetContext.Provider>
   )
 }
 
 function DashboardIcon({ active }) {
   return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 transition-colors ${active ? 'text-accent' : 'text-text-muted group-hover:text-text-secondary'}`}>
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 transition-colors ${active ? 'text-text-primary' : 'text-text-muted group-hover:text-text-secondary'}`}>
       <rect x="3" y="3" width="7" height="9" rx="1.5" />
       <rect x="14" y="3" width="7" height="5" rx="1.5" />
       <rect x="14" y="12" width="7" height="9" rx="1.5" />
@@ -260,7 +250,7 @@ function DashboardIcon({ active }) {
 
 function AgentIcon({ active }) {
   return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 transition-colors ${active ? 'text-accent' : 'text-text-muted group-hover:text-text-secondary'}`}>
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 transition-colors ${active ? 'text-text-primary' : 'text-text-muted group-hover:text-text-secondary'}`}>
       <rect x="2" y="6" width="20" height="12" rx="2" />
       <line x1="6" y1="10" x2="6" y2="14" />
       <line x1="10" y1="10" x2="10" y2="14" />
@@ -272,7 +262,7 @@ function AgentIcon({ active }) {
 
 function SearchIcon({ active }) {
   return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 transition-colors ${active ? 'text-accent' : 'text-text-muted group-hover:text-text-secondary'}`}>
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 transition-colors ${active ? 'text-text-primary' : 'text-text-muted group-hover:text-text-secondary'}`}>
       <circle cx="11" cy="11" r="7" />
       <line x1="16.5" y1="16.5" x2="21" y2="21" />
     </svg>
@@ -283,7 +273,7 @@ function SearchIcon({ active }) {
 
 function InspektorIcon({ active }) {
   return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 transition-colors ${active ? 'text-accent' : 'text-text-muted group-hover:text-text-secondary'}`}>
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 transition-colors ${active ? 'text-text-primary' : 'text-text-muted group-hover:text-text-secondary'}`}>
       <circle cx="11" cy="11" r="7" />
       <line x1="21" y1="21" x2="16.65" y2="16.65" />
       <path d="M8.5 11.5l2 2 3-3.5" />
@@ -294,7 +284,7 @@ function InspektorIcon({ active }) {
 
 function AttackerIcon({ active }) {
   return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 transition-colors ${active ? 'text-accent' : 'text-text-muted group-hover:text-text-secondary'}`}>
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 transition-colors ${active ? 'text-text-primary' : 'text-text-muted group-hover:text-text-secondary'}`}>
       <circle cx="12" cy="12" r="10" />
       <circle cx="12" cy="12" r="4" />
       <line x1="12" y1="2" x2="12" y2="6" />
@@ -308,7 +298,7 @@ function AttackerIcon({ active }) {
 
 function AlertIcon({ active }) {
   return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 transition-colors ${active ? 'text-accent' : 'text-text-muted group-hover:text-text-secondary'}`}>
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 transition-colors ${active ? 'text-text-primary' : 'text-text-muted group-hover:text-text-secondary'}`}>
       <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
       <path d="M13.73 21a2 2 0 0 1-3.46 0" />
     </svg>

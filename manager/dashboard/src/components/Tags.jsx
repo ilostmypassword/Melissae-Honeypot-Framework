@@ -1,19 +1,21 @@
 const protocolStyles = {
-  ssh:    'bg-protocol-ssh/15 text-protocol-ssh',
-  ftp:    'bg-protocol-ftp/15 text-protocol-ftp',
-  http:   'bg-protocol-http/15 text-protocol-http',
-  modbus: 'bg-protocol-modbus/15 text-protocol-modbus',
-  mqtt:   'bg-protocol-mqtt/15 text-protocol-mqtt',
-  telnet: 'bg-protocol-telnet/15 text-protocol-telnet',
+  ssh:    'bg-protocol-ssh/10 text-protocol-ssh',
+  ftp:    'bg-protocol-ftp/10 text-protocol-ftp',
+  http:   'bg-protocol-http/10 text-protocol-http',
+  modbus: 'bg-protocol-modbus/10 text-protocol-modbus',
+  mqtt:   'bg-protocol-mqtt/10 text-protocol-mqtt',
+  telnet: 'bg-protocol-telnet/10 text-protocol-telnet',
 }
+
+const capitalize = s => (s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : s)
 
 
 export function ProtocolTag({ protocol }) {
   const key = protocol?.toLowerCase() || 'unknown'
   return (
     <span
-      className={`inline-block px-2.5 py-1 rounded-md text-xs font-semibold uppercase tracking-wide ${
-        protocolStyles[key] || 'bg-border text-text-secondary'
+      className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-medium ${
+        protocolStyles[key] || 'bg-surface-tertiary text-text-secondary'
       }`}
     >
       {protocol?.toUpperCase() || 'N/A'}
@@ -22,9 +24,9 @@ export function ProtocolTag({ protocol }) {
 }
 
 const verdictStyles = {
-  benign:     'bg-verdict-benign/15 text-verdict-benign',
-  suspicious: 'bg-verdict-suspicious/15 text-verdict-suspicious',
-  malicious:  'bg-verdict-malicious/15 text-verdict-malicious',
+  benign:     'bg-verdict-benign/10 text-verdict-benign',
+  suspicious: 'bg-verdict-suspicious/10 text-verdict-suspicious',
+  malicious:  'bg-verdict-malicious/10 text-verdict-malicious',
 }
 
 
@@ -32,53 +34,59 @@ export function VerdictTag({ verdict }) {
   const key = verdict?.toLowerCase() || 'unknown'
   return (
     <span
-      className={`inline-block px-3 py-1 rounded-md text-xs font-bold uppercase tracking-wide ${
-        verdictStyles[key] || 'bg-border text-text-secondary'
+      className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-medium ${
+        verdictStyles[key] || 'bg-surface-tertiary text-text-secondary'
       }`}
     >
-      {(verdict || 'unknown').toUpperCase()}
+      {capitalize(verdict || 'unknown')}
     </span>
   )
 }
 
-const severityStyles = {
-  low:      'bg-protocol-mqtt/15 text-protocol-mqtt',
-  medium:   'bg-verdict-suspicious/15 text-verdict-suspicious',
-  high:     'bg-protocol-ftp/15 text-protocol-ftp',
-  critical: 'bg-verdict-malicious/15 text-verdict-malicious',
+const severityDots = {
+  low:      'bg-text-muted',
+  medium:   'bg-verdict-suspicious',
+  high:     'bg-protocol-ftp',
+  critical: 'bg-verdict-malicious',
+}
+
+const severityText = {
+  low:      'text-text-secondary',
+  medium:   'text-verdict-suspicious',
+  high:     'text-protocol-ftp',
+  critical: 'text-verdict-malicious',
 }
 
 
 export function SeverityTag({ severity }) {
   const key = severity?.toLowerCase() || 'medium'
   return (
-    <span
-      className={`inline-block px-2.5 py-1 rounded-md text-[10px] font-bold uppercase tracking-widest ${
-        severityStyles[key] || 'bg-border text-text-secondary'
-      }`}
-    >
-      {(severity || 'unknown').toUpperCase()}
+    <span className={`inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap ${severityText[key] || 'text-text-secondary'}`}>
+      <span className={`w-1.5 h-1.5 rounded-full ${severityDots[key] || 'bg-text-muted'}`} aria-hidden="true" />
+      {capitalize(severity || 'unknown')}
     </span>
   )
 }
 
 const alertStatusStyles = {
-  new:          'bg-verdict-malicious/15 text-verdict-malicious',
-  acknowledged: 'bg-verdict-suspicious/15 text-verdict-suspicious',
-  resolved:     'bg-verdict-benign/15 text-verdict-benign',
+  new:          'text-text-primary',
+  acknowledged: 'text-text-secondary',
+  resolved:     'text-text-muted',
+}
+
+const alertStatusDots = {
+  new:          'bg-verdict-malicious',
+  acknowledged: 'bg-verdict-suspicious',
+  resolved:     'bg-verdict-benign',
 }
 
 
 export function AlertStatusTag({ status }) {
   const key = status?.toLowerCase() || 'new'
   return (
-    <span
-      className={`inline-block px-2.5 py-1 rounded-md text-[10px] font-semibold uppercase tracking-widest ${
-        alertStatusStyles[key] || 'bg-border text-text-secondary'
-      }`}
-    >
-      {(status || 'new').toUpperCase()}
+    <span className={`inline-flex items-center gap-1.5 text-xs whitespace-nowrap ${alertStatusStyles[key] || 'text-text-secondary'}`}>
+      <span className={`w-1.5 h-1.5 rounded-full ${alertStatusDots[key] || 'bg-text-muted'}`} aria-hidden="true" />
+      {capitalize(status || 'new')}
     </span>
   )
 }
-

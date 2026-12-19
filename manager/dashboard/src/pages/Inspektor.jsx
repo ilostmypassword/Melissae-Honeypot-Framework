@@ -83,7 +83,7 @@ export default function Inspektor() {
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-semibold text-text-primary tracking-tight">Inspektor</h1>
-              <span className="text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-accent/15 text-accent">
+              <span className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-accent/15 text-accent">
                 AI Analyst
               </span>
             </div>
@@ -218,7 +218,7 @@ function InspektorSetupGuide({ onRetry }) {
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-semibold text-text-primary tracking-tight">Inspektor</h1>
-              <span className="text-[9px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-surface-tertiary text-text-muted">
+              <span className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-surface-tertiary text-text-muted">
                 Not configured
               </span>
             </div>
@@ -327,7 +327,7 @@ function Message({ msg, onExport }) {
       <div className="min-w-0 flex-1">
         {msg.kind === 'report' && (
           <div className="flex items-center justify-between gap-2 mb-2">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">
+            <span className="text-[11px] font-medium text-text-muted">
               Threat briefing
               {msg.meta?.threats_analyzed != null ? ` · ${msg.meta.threats_analyzed} threats` : ''}
             </span>
@@ -376,7 +376,7 @@ function TracePanel({ trace }) {
     <div className="mb-2 border border-border/50 rounded-lg bg-surface-tertiary/30 overflow-hidden">
       <button
         onClick={() => setOpen(o => !o)}
-        className="w-full flex items-center justify-between gap-2 px-3 py-2 text-[11px] font-semibold uppercase tracking-wider text-text-muted hover:text-text-primary transition-colors"
+        className="w-full flex items-center justify-between gap-2 px-3 py-2 text-[11px] font-medium text-text-muted hover:text-text-primary transition-colors"
       >
         <span className="flex items-center gap-2">
           <BrainIcon />
@@ -427,7 +427,7 @@ function TracePanel({ trace }) {
 function TraceBlock({ label, body, mono }) {
   return (
     <div>
-      <div className="text-[9px] font-semibold uppercase tracking-wider text-text-muted mb-0.5">
+      <div className="text-[11px] font-medium text-text-muted mb-0.5">
         {label}
       </div>
       <pre

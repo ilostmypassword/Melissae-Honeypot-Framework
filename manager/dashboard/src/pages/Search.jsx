@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, Fragment } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { fetchLogs, logsExportUrl, searchLogs } from '../api'
 import { ProtocolTag } from '../components/Tags'
+import PageTabs from '../components/PageTabs'
 import IpLink from '../components/IpLink'
 import { useScope } from '../context/ScopeContext'
 import { formatLogTimestampUTC, formatNumber } from '../utils'
@@ -83,14 +84,13 @@ export default function Search() {
 
   return (
     <div className="space-y-5 animate-fade-in">
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <h1 className="text-xl font-semibold text-text-primary tracking-tight">Search</h1>
-        <button onClick={() => setShowHelp(v => !v)} className="text-[11px] text-text-muted hover:text-text-primary">
+      <PageTabs title="Search">
+        <button onClick={() => setShowHelp(v => !v)} className="text-xs text-text-muted hover:text-text-primary transition-colors">
           {showHelp ? 'Hide syntax' : 'Query syntax'}
         </button>
-      </div>
+      </PageTabs>
 
-      <form onSubmit={submit} className="glass-card p-4 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+      <form onSubmit={submit} className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
         <input
           type="text"
           value={draft}
@@ -99,19 +99,19 @@ export default function Search() {
           autoFocus
           spellCheck={false}
           placeholder="protocol:ssh AND action:failed — empty to list every event in scope"
-          className="flex-1 min-w-0 px-4 py-2.5 bg-surface-tertiary border border-border rounded-lg text-text-primary placeholder-text-muted text-sm font-mono focus:border-accent focus:ring-1 focus:ring-accent/30 outline-none"
+          className="flex-1 min-w-0 px-4 py-2.5 bg-surface-secondary border border-border rounded-lg text-text-primary placeholder-text-muted text-sm font-mono focus:border-border-light outline-none"
         />
         <div className="flex gap-2">
-          <button type="submit" className="flex-1 sm:flex-none px-5 py-2.5 bg-accent hover:bg-accent-hover text-white rounded-lg font-medium text-sm transition-colors">
+          <button type="submit" className="btn-primary flex-1 sm:flex-none px-5 py-2.5 text-sm">
             Search
           </button>
           {!logId && total > 0 && (
             <a
               href={logsExportUrl({ q, ...scopeParams })}
-              className="flex-1 sm:flex-none px-4 py-2.5 bg-surface-tertiary hover:bg-surface-hover text-text-primary border border-border rounded-lg font-medium text-sm whitespace-nowrap text-center"
+              className="btn flex-1 sm:flex-none px-4 py-2.5 text-sm whitespace-nowrap"
               title="Download every matching event as JSON (up to 200,000)"
             >
-              Export {formatNumber(Math.min(total, 200_000))}
+              Export JSON <span className="text-text-muted tabular-nums">{formatNumber(Math.min(total, 200_000))}</span>
             </a>
           )}
         </div>
@@ -174,7 +174,7 @@ export default function Search() {
           <div className={`overflow-x-auto ${loading ? 'opacity-60' : ''}`}>
             <table className="w-full text-xs">
               <thead>
-                <tr className="border-b border-border text-[10px] uppercase tracking-widest text-text-muted">
+                <tr className="border-b border-border text-[11px] text-text-muted">
                   <th className="px-3 py-2 text-left">Time (UTC)</th>
                   <th className="px-3 py-2 text-left">Sensor</th>
                   <th className="px-3 py-2 text-left">Protocol</th>
