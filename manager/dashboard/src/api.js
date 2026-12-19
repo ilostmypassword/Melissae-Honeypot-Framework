@@ -1,5 +1,25 @@
 const API_BASE = '/api'
 
+const RETRY_STATUS = new Set([429, 502, 503, 504])
+const RETRY_DELAYS = [400, 1200]
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+async function apiGet(url) {
+  for (let attempt = 0; ; attempt++) {
+    let res
+    try {
+      res = await fetch(url)
+    } catch (err) {
+      if (attempt >= RETRY_DELAYS.length) throw err
+      await sleep(RETRY_DELAYS[attempt])
+      continue
+    }
+    if (!RETRY_STATUS.has(res.status) || attempt >= RETRY_DELAYS.length) return res
+    const after = Number(res.headers.get('Retry-After'))
+    await sleep(after > 0 ? Math.min(after * 1000, 3000) : RETRY_DELAYS[attempt])
+  }
+}
+
 const WRITE_HEADERS = { 'X-Melissae-Request': '1' }
 const JSON_WRITE_HEADERS = { ...WRITE_HEADERS, 'Content-Type': 'application/json' }
 
@@ -12,7 +32,7 @@ export async function fetchLogs(opts = {}) {
   if (options.limit) params.set('limit', options.limit)
   if (options.skip) params.set('skip', options.skip)
   const qs = params.toString()
-  const res = await fetch(`${API_BASE}/logs${qs ? `?${qs}` : ''}`)
+  const res = await apiGet(`${API_BASE}/logs${qs ? `?${qs}` : ''}`)
   if (!res.ok) throw new Error(`API error ${res.status}`)
   return res.json()
 }
@@ -23,7 +43,7 @@ export async function fetchLogStats(filters = {}) {
     if (v != null && v !== '' && !(k === 'range' && v === 'all')) params.set(k, v)
   }
   const qs = params.toString()
-  const res = await fetch(`${API_BASE}/logs/stats${qs ? `?${qs}` : ''}`)
+  const res = await apiGet(`${API_BASE}/logs/stats${qs ? `?${qs}` : ''}`)
   if (!res.ok) throw new Error(`API error ${res.status}`)
   return res.json()
 }
@@ -37,7 +57,7 @@ export async function fetchLogTimeline(filters = {}) {
     if (v != null && v !== '' && !(k === 'range' && v === 'all')) params.set(k, v)
   }
   const qs = params.toString()
-  const res = await fetch(`${API_BASE}/logs/timeline${qs ? `?${qs}` : ''}`)
+  const res = await apiGet(`${API_BASE}/logs/timeline${qs ? `?${qs}` : ''}`)
   if (!res.ok) throw new Error(`API error ${res.status}`)
   const data = await res.json()
   return Array.isArray(data?.buckets) ? data.buckets : []
@@ -54,7 +74,7 @@ function query(params = {}) {
 }
 
 async function getJson(path, params) {
-  const res = await fetch(`${API_BASE}${path}${query(params)}`)
+  const res = await apiGet(`${API_BASE}${path}${query(params)}`)
   const data = await res.json().catch(() => null)
   if (!res.ok) {
     const err = new Error(data?.error || `API error ${res.status}`)
@@ -105,13 +125,13 @@ export async function saveNote(ip, text) {
 
 
 export async function fetchInspektorReport() {
-  const res = await fetch(`${API_BASE}/inspektor/report`)
+  const res = await apiGet(`${API_BASE}/inspektor/report`)
   if (!res.ok) throw new Error(`API error ${res.status}`)
   return res.json()
 }
 
 export async function fetchInspektorStatus() {
-  const res = await fetch(`${API_BASE}/inspektor/status`)
+  const res = await apiGet(`${API_BASE}/inspektor/status`)
   if (!res.ok) return { enabled: false, ready: false, configured: false }
   return res.json()
 }
@@ -140,7 +160,7 @@ export async function sendInspektorChat(message, history = []) {
 
 
 export async function fetchSensors() {
-  const res = await fetch(`${API_BASE}/sensors`)
+  const res = await apiGet(`${API_BASE}/sensors`)
   if (!res.ok) throw new Error(`API error ${res.status}`)
   return res.json()
 }
@@ -152,7 +172,7 @@ export async function fetchAlerts(filters = {}) {
     if (v != null && v !== '' && !(k === 'range' && v === 'all')) params.set(k, v)
   }
   const qs = params.toString()
-  const res = await fetch(`${API_BASE}/alerts${qs ? `?${qs}` : ''}`)
+  const res = await apiGet(`${API_BASE}/alerts${qs ? `?${qs}` : ''}`)
   if (!res.ok) throw new Error(`API error ${res.status}`)
   return res.json()
 }
@@ -164,9 +184,13 @@ export async function fetchAlertCounts(filters = {}) {
     if (v != null && v !== '' && !(k === 'range' && v === 'all')) params.set(k, v)
   }
   const qs = params.toString()
-  const res = await fetch(`${API_BASE}/alerts/count${qs ? `?${qs}` : ''}`)
+  const res = await apiGet(`${API_BASE}/alerts/count${qs ? `?${qs}` : ''}`)
   if (!res.ok) throw new Error(`API error ${res.status}`)
   return res.json()
+}
+
+export function fetchAlertGroups({ status, sensor_id, range, limit } = {}) {
+  return getJson('/alerts/groups', { status, sensor_id, range, limit })
 }
 
 // Update a single alert's status (new / acknowledged / resolved)
@@ -200,7 +224,7 @@ export async function updateAlertsBulk(ids, status) {
 
 
 export async function fetchRules() {
-  const res = await fetch(`${API_BASE}/rules`)
+  const res = await apiGet(`${API_BASE}/rules`)
   if (!res.ok) throw new Error(`API error ${res.status}`)
   return res.json()
 }

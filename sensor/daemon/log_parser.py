@@ -74,11 +74,11 @@ PATTERNS = {
             'pam_failure': re.compile(
                 r'^(?P<datetime>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+\+\d{2}:\d{2})\s+\S+\s+login\[\d+\]:\s+pam_unix\(login:auth\):\s+authentication failure.*?rhost=(?P<ip>\d+\.\d+\.\d+\.\d+)(?:\s+user=(?P<user>\S+))?'
             ),
-            'pam_success': re.compile(
-                r'^(?P<datetime>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+\+\d{2}:\d{2})\s+\S+\s+login\[\d+\]:\s+pam_unix\(login:auth\):.*?rhost=(?P<ip>\d+\.\d+\.\d+\.\d+)(?:\s+user=(?P<user>\S+))?'
+            'logged_in': re.compile(
+                r'^(?P<datetime>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+\+\d{2}:\d{2})\s+\S+\s+login\[\d+\]:\s+\'(?P<user>[^\']+)\' logged in\s+on\s+\'[^\']*\'\s+from\s+\'(?P<ip>\d+\.\d+\.\d+\.\d+)\''
             ),
-            'session_open': re.compile(
-                r'^(?P<datetime>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+\+\d{2}:\d{2})\s+\S+\s+login\[\d+\]:\s+pam_unix\(login:session\):\s+session opened for user\s+(?P<user>\S+)'
+            'root_login': re.compile(
+                r'^(?P<datetime>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+\+\d{2}:\d{2})\s+\S+\s+login\[\d+\]:\s+ROOT LOGIN.*?from\s+\'(?P<ip>\d+\.\d+\.\d+\.\d+)\''
             ),
         }
     },
@@ -99,6 +99,13 @@ PATTERNS = {
                 r'^(?P<datetime>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+\+\d{2}:\d{2})\s+\S+\s+login\[\d+\]:\s+pam_unix\(login:auth\):\s+authentication failure.*?rhost=(?P<ip>\d+\.\d+\.\d+\.\d+)(?:\s+user=(?P<user>\S+))?'
             ),
         }
+    },
+    'http_cve_2021_41773': {
+        'source': 'cve/CVE-2021-41773/access.log',
+        'pattern': re.compile(
+            r'^(?P<ts>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+[+-]\d{4}) (?P<ip>\S+) (?P<status>\d{3}) \S+'
+            r' "(?P<request>(?:[^"\\]|\\.)*)" "(?P<ua>(?:[^"\\]|\\.)*)" "(?P<body>(?:[^"\\]|\\.)*)"$'
+        )
     },
     'telnet_cve_2026_24061_commands': {
         'source': 'cve/CVE-2026-24061/commands.log',
@@ -122,7 +129,8 @@ def remember(mapping: Dict[str, str], key: str, value: str,
         mapping.pop(next(iter(mapping)))
 
 def compute_uid(log: Dict) -> str:
-    key_fields = ['protocol', 'timestamp', 'date', 'hour', 'ip', 'port', 'action', 'path', 'user', 'user-agent']
+    key_fields = ['protocol', 'timestamp', 'date', 'hour', 'ip', 'port', 'action', 'path', 'user', 'user-agent',
+                  'status', 'kind']
     payload = {k: log.get(k) for k in key_fields if k in log}
     serialized = json.dumps(payload, sort_keys=True, ensure_ascii=True)
     return hashlib.sha256(serialized.encode('utf-8')).hexdigest()
@@ -130,7 +138,8 @@ def compute_uid(log: Dict) -> str:
 def create_entry(protocol: str, dt: datetime, ip: str, action: str,
                  path: str = None, user_agent: str = None,
                  user: Optional[str] = None, cve: Optional[str] = None,
-                 port: Optional[int] = None, kind: Optional[str] = None) -> Dict:
+                 port: Optional[int] = None, kind: Optional[str] = None,
+                 status: Optional[int] = None) -> Dict:
     if dt.tzinfo is not None:
         dt = dt.astimezone(timezone.utc)
     else:
@@ -156,6 +165,8 @@ def create_entry(protocol: str, dt: datetime, ip: str, action: str,
         entry["port"] = port
     if kind:
         entry["kind"] = kind
+    if status is not None:
+        entry["status"] = status
     entry["hash"] = compute_uid(entry)
     return entry
 
@@ -372,7 +383,8 @@ def parse_http(logs_dir: str, file_states: Dict) -> List[Dict]:
             ip = match.group(1)
             dt = datetime.strptime(match.group(2), "%d/%b/%Y:%H:%M:%S %z")
             logs.append(create_entry('http', dt, ip, match.group(3),
-                                     path=match.group(4), user_agent=match.group(6)))
+                                     path=match.group(4), user_agent=match.group(6),
+                                     status=int(match.group(5))))
     return logs
 
 def parse_modbus(logs_dir: str, file_states: Dict) -> List[Dict]:
@@ -482,15 +494,12 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
                 logs.append(create_entry('telnet', dt, ip, 'Root login successful', user='root', cve=cve))
                 continue
 
-        if 'session_open' in p:
-            m = p['session_open'].match(line)
+        if 'logged_in' in p:
+            m = p['logged_in'].match(line)
             if m:
                 dt = parse_iso8601_ts(m.group('datetime'))
-                user = m.group('user').split('(')[0]
-                ip = pid_to_ip.get(pid, last_ip)
-                if not ip:
-                    continue
-                logs.append(create_entry('telnet', dt, ip, 'Login successful', user=user))
+                logs.append(create_entry('telnet', dt, m.group('ip'), 'Login successful',
+                                         user=m.group('user'), cve=cve))
                 continue
 
         m = p['failed_login'].match(line)
@@ -541,6 +550,71 @@ def parse_telnet_cve_commands(logs_dir: str, file_states: Dict) -> List[Dict]:
                                      kind='command'))
     return logs
 
+_APACHE_ESCAPES = {'"': '"', '\\': '\\', 'n': '\n', 'r': '\r', 't': '\t', 'b': '\b', 'v': '\v'}
+_APACHE_ESCAPE_RE = re.compile(r'\\(x[0-9a-fA-F]{2}|.)')
+_REQUEST_LINE_RE = re.compile(r'^(?P<method>[A-Z]{3,10}) (?P<target>\S+)(?: HTTP/\d(?:\.\d)?)?$')
+_TRAVERSAL_42013_RE = re.compile(r'%%32%65|%%32%45|%252e', re.I)
+_TRAVERSAL_41773_RE = re.compile(r'(?:\.|%2e)%2e|%2e\.', re.I)
+_CGI_HEADER_RE = re.compile(r'^\s*(?:echo(?:\s+-[en]+)?(?:\s+["\']?Content-?Type:[^;\n]*)?\s*[;\n]\s*)+', re.I)
+
+
+def _apache_unescape(value: str) -> str:
+    def repl(m):
+        tok = m.group(1)
+        if tok[0] == 'x' and len(tok) == 3:
+            return chr(int(tok[1:], 16))
+        return _APACHE_ESCAPES.get(tok, '\\' + tok)
+    return _APACHE_ESCAPE_RE.sub(repl, value)
+
+
+def traversal_cve(target: str) -> Optional[str]:
+    path = target.split('?', 1)[0]
+    if _TRAVERSAL_42013_RE.search(path):
+        return 'CVE-2021-42013'
+    if _TRAVERSAL_41773_RE.search(path):
+        return 'CVE-2021-41773'
+    return None
+
+
+def injected_command(body: str) -> str:
+    body = _CGI_HEADER_RE.sub('', body)
+    lines = [ln.strip() for ln in body.replace('\r', '\n').split('\n')]
+    return ' ; '.join(ln for ln in lines if ln)[:4096]
+
+
+def parse_http_cve_2021_41773(logs_dir: str, file_states: Dict) -> List[Dict]:
+    logs = []
+    spec = PATTERNS['http_cve_2021_41773']
+    source = os.path.join(logs_dir, spec['source'])
+    for line in read_new_lines(source, file_states):
+        match = spec['pattern'].match(line.rstrip('\r\n'))
+        if not match:
+            continue
+        try:
+            dt = datetime.strptime(match.group('ts'), '%Y-%m-%dT%H:%M:%S.%f%z')
+        except ValueError:
+            continue
+        ip = match.group('ip')
+        status = int(match.group('status'))
+        request = _apache_unescape(match.group('request'))
+        user_agent = _apache_unescape(match.group('ua'))
+        user_agent = None if user_agent == '-' else user_agent
+        body = match.group('body')
+        body = '' if body == '-' else _apache_unescape(body)
+
+        req = _REQUEST_LINE_RE.match(request)
+        method, target = (req.group('method'), req.group('target')) if req else ('INVALID', request or '-')
+        cve = traversal_cve(target)
+        logs.append(create_entry('http', dt, ip, method, path=target, user_agent=user_agent,
+                                 cve=cve, status=status))
+        if cve and body:
+            command = injected_command(body)
+            if command:
+                logs.append(create_entry('http', dt, ip, command, user='daemon', cve=cve,
+                                         kind='command', status=status))
+    return logs
+
+
 MODULE_PARSERS = {
     'ssh':             [parse_ssh_auth, parse_ssh_commands],
     'ftp':             [parse_ftp],
@@ -549,6 +623,7 @@ MODULE_PARSERS = {
     'mqtt':            [parse_mqtt],
     'telnet':          [parse_telnet, parse_telnet_commands],
     'cve-2026-24061':  [parse_telnet_cve, parse_telnet_cve_commands],
+    'cve-2021-41773':  [parse_http_cve_2021_41773],
 }
 
 _NEEDS_PID_MAP = {parse_telnet, parse_telnet_cve}

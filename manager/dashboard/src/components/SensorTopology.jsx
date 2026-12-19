@@ -40,6 +40,7 @@ const FIT_PADDING = 24
 
 function moduleProtocol(name) {
   const n = String(name || '').toLowerCase()
+  if (n.includes('2021_41773') || n.includes('2021-41773')) return 'http'
   if (n.includes('cve'))    return 'telnet'
   if (n.includes('ssh'))    return 'ssh'
   if (n.includes('telnet')) return 'telnet'
@@ -191,7 +192,14 @@ function computeLayout(graph) {
 }
 
 // Compute the {tx, ty, s} that fits all current nodes inside the canvas.
-function computeFitView(positions, dimsLookup) {
+function visibleCanvas(el) {
+  const r = el?.getBoundingClientRect?.()
+  if (!r || r.width <= 0 || r.height <= 0) return { w: CANVAS_W, h: CANVAS_H }
+  const k = Math.max(r.width / CANVAS_W, r.height / CANVAS_H)
+  return { w: Math.min(CANVAS_W, r.width / k), h: Math.min(CANVAS_H, r.height / k) }
+}
+
+function computeFitView(positions, dimsLookup, visible = { w: CANVAS_W, h: CANVAS_H }) {
   const ids = Object.keys(positions)
   if (ids.length === 0) return null
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
@@ -207,7 +215,7 @@ function computeFitView(positions, dimsLookup) {
   const bboxW = (maxX - minX) + FIT_PADDING * 2
   const bboxH = (maxY - minY) + FIT_PADDING * 2
   if (!Number.isFinite(bboxW) || !Number.isFinite(bboxH) || bboxW <= 0 || bboxH <= 0) return null
-  const s = clamp(Math.min(CANVAS_W / bboxW, CANVAS_H / bboxH), ZOOM_MIN, ZOOM_MAX)
+  const s = clamp(Math.min(visible.w / bboxW, visible.h / bboxH), ZOOM_MIN, ZOOM_MAX)
   const cx = (minX + maxX) / 2
   const cy = (minY + maxY) / 2
   return {
@@ -272,7 +280,7 @@ export default function SensorTopology({ sensors = [], logs = [], onModuleClick 
 
   useEffect(() => {
     if (!autoFit) return
-    const next = computeFitView(positions, dimsLookup)
+    const next = computeFitView(positions, dimsLookup, visibleCanvas(svgRef.current))
     if (next) setView(next)
   }, [autoFit, positions, dimsLookup])
 
@@ -282,7 +290,7 @@ export default function SensorTopology({ sensors = [], logs = [], onModuleClick 
     if (!el) return
     const ro = new ResizeObserver(() => {
       if (autoFit) {
-        const next = computeFitView(positions, dimsLookup)
+        const next = computeFitView(positions, dimsLookup, visibleCanvas(svgRef.current))
         if (next) setView(next)
       }
     })

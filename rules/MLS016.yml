@@ -1,0 +1,17 @@
+id: MLS016
+name: Apache path traversal attempt (CVE-2021-41773 / CVE-2021-42013)
+description: >
+  Request carrying the encoded dot-segments that bypass path normalization
+  in Apache HTTP Server 2.4.49 (".%2e", CVE-2021-41773) or 2.4.50
+  ("%%32%65", CVE-2021-42013). Mass-scanned by botnets looking for file
+  disclosure and CGI command execution.
+severity: high
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: '(cve:CVE-2021-41773 OR cve:CVE-2021-42013) AND NOT kind:command'
+group_by: ip
+threshold: 1
+score: 50
+tags: [exploitation, cve, http, path-traversal]
+mitre: [T1190]

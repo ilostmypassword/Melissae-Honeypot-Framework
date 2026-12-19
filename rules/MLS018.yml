@@ -1,0 +1,16 @@
+id: MLS018
+name: Command execution through Apache CGI traversal
+description: >
+  Shell commands posted to /bin/sh through the CGI path traversal of
+  CVE-2021-41773 / CVE-2021-42013. The honeypot executed them in its
+  sandbox: this is hands-on remote code execution, usually a botnet dropper.
+severity: critical
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: 'protocol:http AND kind:command'
+group_by: ip
+threshold: 1
+score: 85
+tags: [exploitation, cve, http, execution, post-compromise]
+mitre: [T1190, T1059]

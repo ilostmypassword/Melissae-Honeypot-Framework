@@ -1,0 +1,18 @@
+id: MLS017
+name: Apache path traversal file disclosure
+description: >
+  A CVE-2021-41773 / CVE-2021-42013 traversal outside cgi-bin was answered
+  with HTTP 200: the attacker read a file outside the document root
+  (typically /etc/passwd).
+severity: high
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  (cve:CVE-2021-41773 OR cve:CVE-2021-42013)
+  AND NOT kind:command AND NOT path:/cgi-bin/ AND status:200
+group_by: ip
+threshold: 1
+score: 30
+tags: [exploitation, cve, http, path-traversal, collection]
+mitre: [T1190, T1083, T1005]

@@ -154,6 +154,37 @@ services:
     sysctls:
       - net.ipv4.ip_unprivileged_port_start=0
 
+  melissae_cve_2021_41773:
+    build:
+      context: ../modules/cve/CVE-2021-41773
+      dockerfile: Dockerfile
+    container_name: melissae_cve_2021_41773
+    restart: unless-stopped
+    hostname: www
+    ports:
+      - "8080:80"
+    volumes:
+      - ./logs/cve/CVE-2021-41773:/host-logs/http
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - SETUID
+      - SETGID
+      - CHOWN
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+      - /usr/local/apache2/logs:rw,noexec,nosuid,size=8m
+    pids_limit: 96
+    mem_limit: 128m
+    cpus: 0.5
+    networks:
+      - melissae_shells
+
 networks:
   melissae_shells:
     driver: bridge

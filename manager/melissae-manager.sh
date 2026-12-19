@@ -828,6 +828,7 @@ cmd_modules() {
     printf "   %-18s ${CYAN}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "mqtt"             ":1883" "iot"        "MQTT Broker — IoT message queue honeypot"
     printf "   %-18s ${CYAN}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "telnet"           ":23"   "network"    "Telnet Honeypot — login session trapping"
     printf "   %-18s ${RED}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "cve-2026-24061"   ":23"   "cve"        "CVE-2026-24061 — Telnet auth bypass (port 23 conflict)"
+    printf "   %-18s ${RED}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "cve-2021-41773"   ":8080" "cve"        "CVE-2021-41773/42013 — Apache path traversal + CGI RCE"
     echo
     echo -e "${DIM}   Sensors manage modules via 'list', 'enable', 'disable' commands.${RESET}"
     echo -e "${DIM}   Use 'sensor-exec <sensor> start/stop <module>' for remote control.${RESET}"

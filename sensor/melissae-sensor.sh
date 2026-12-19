@@ -214,6 +214,7 @@ MODULE_REGISTRY=(
     "mqtt|melissae_mqtt|1883|MQTT Broker Honeypot"
     "telnet|melissae_telnet|23|Telnet Honeypot"
     "cve-2026-24061|melissae_cve_2026_24061|23|CVE-2026-24061 Telnet Auth Bypass"
+    "cve-2021-41773|melissae_cve_2021_41773|8080|CVE-2021-41773/42013 Apache Path Traversal + RCE"
 )
 
 _mod_field() {
@@ -485,6 +486,9 @@ modules:
   cve-2026-24061:
     enabled: false
     log_path: "cve/CVE-2026-24061/auth.log"
+  cve-2021-41773:
+    enabled: false
+    log_path: "cve/CVE-2021-41773/access.log"
 CFGEOF
     success "Config written: $CONFIG_FILE"
 
@@ -762,7 +766,7 @@ cmd_start() {
             return 1
         fi
 
-        mkdir -p "$LOGS_DIR"/{ssh,ftp,web,modbus,mqtt,telnet,cve/CVE-2026-24061}
+        mkdir -p "$LOGS_DIR"/{ssh,ftp,web,modbus,mqtt,telnet,cve/CVE-2026-24061,cve/CVE-2021-41773}
 
         local services=()
         for entry in "${MODULE_REGISTRY[@]}"; do
@@ -987,7 +991,7 @@ cmd_test_connection() {
 cmd_logs() {
     if [ $# -eq 0 ]; then
         warn "Usage: logs <module> [count]"
-        echo -e "${DIM}  Modules: ssh, ftp, http, modbus, mqtt, telnet${RESET}"
+        echo -e "${DIM}  Modules: ssh, ftp, http, modbus, mqtt, telnet, cve-2026-24061, cve-2021-41773${RESET}"
         return 1
     fi
     local module="$1"
@@ -1006,6 +1010,7 @@ cmd_logs() {
         mqtt)             log_file="mqtt/mosquitto.log" ;;
         telnet)           log_file="telnet/auth.log" ;;
         cve-2026-24061)   log_file="cve/CVE-2026-24061/auth.log" ;;
+        cve-2021-41773)   log_file="cve/CVE-2021-41773/access.log" ;;
         *)                error "Unknown module: $module"; echo -e "${DIM}  Use 'list' to see available modules${RESET}"; return 1 ;;
     esac
 

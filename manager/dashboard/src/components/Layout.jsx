@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { fetchSensors, fetchAlertCounts } from '../api'
+import { every } from '../utils'
 import { useInspektor } from '../context/InspektorContext'
 import { FleetContext } from '../context/FleetContext'
 import CommandPalette from './CommandPalette'
@@ -74,8 +75,8 @@ export default function Layout({ children }) {
       }
     }
     tick()
-    const t = setInterval(tick, ALERT_BADGE_REFRESH)
-    return () => { cancelled = true; clearInterval(t) }
+    const stop = every(tick, ALERT_BADGE_REFRESH)
+    return () => { cancelled = true; stop() }
   }, [])
 
   useEffect(() => {
@@ -90,8 +91,8 @@ export default function Layout({ children }) {
       if (!cancelled) setNow(Date.now())
     }
     tick()
-    const t = setInterval(tick, FLEET_REFRESH)
-    return () => { cancelled = true; clearInterval(t) }
+    const stop = every(tick, FLEET_REFRESH)
+    return () => { cancelled = true; stop() }
   }, [])
 
   const issues = useMemo(() => fleetIssues(sensors, now), [sensors, now])

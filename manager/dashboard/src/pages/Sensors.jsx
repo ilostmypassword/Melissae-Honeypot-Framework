@@ -1,6 +1,6 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect } from 'react'
 import { fetchSensors } from '../api'
-import { formatTimestampUTC, parseTimestampValue } from '../utils'
+import { every, formatTimestampUTC, parseTimestampValue } from '../utils'
 import PageTabs from '../components/PageTabs'
 
 const REFRESH_INTERVAL = 15_000
@@ -34,7 +34,6 @@ export default function Sensors() {
   const [error, setError] = useState(null)
   const [lastRefresh, setLastRefresh] = useState(null)
   const [secondsAgo, setSecondsAgo] = useState(0)
-  const timer = useRef(null)
 
   const load = async (showLoader = false) => {
     if (showLoader) setLoading(true)
@@ -52,8 +51,7 @@ export default function Sensors() {
 
   useEffect(() => {
     load(true)
-    timer.current = setInterval(() => load(false), REFRESH_INTERVAL)
-    return () => clearInterval(timer.current)
+    return every(() => load(false), REFRESH_INTERVAL)
   }, [])
 
   useEffect(() => {
