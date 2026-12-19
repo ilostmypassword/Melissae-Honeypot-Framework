@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import { useState, useEffect, useMemo, useCallback } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   fetchLogs, fetchLogStats, fetchLogTimeline, fetchAlertGroups, fetchAlertCounts, fetchTrends,
@@ -33,8 +33,6 @@ export default function Dashboard() {
   const [lastRefresh, setLastRefresh] = useState(null)
   const [secondsAgo, setSecondsAgo] = useState(0)
   const navigate = useNavigate()
-  const alertsListRef = useRef(null)
-  const [maxVisibleAlerts, setMaxVisibleAlerts] = useState(3)
 
   const loadData = useCallback(async (showLoading = false) => {
     if (showLoading) setLoading(true)
@@ -44,7 +42,7 @@ export default function Dashboard() {
         fetchLogTimeline(params).catch(() => []),
         fetchTrends(params).catch(() => null),
         fetchLogs({ sensor_id: params.sensor_id, limit: 200 }).catch(() => []),
-        fetchAlertGroups({ ...params, status: 'new', limit: 20 }).catch(() => null),
+        fetchAlertGroups({ ...params, status: 'new', limit: 50 }).catch(() => null),
         fetchAlertCounts({ ...params, status: 'new,acknowledged' }).catch(() => null),
       ])
       setStats(statsData)
@@ -75,20 +73,7 @@ export default function Dashboard() {
   }, [lastRefresh])
 
   const recentAlertGroups = newAlertGroups.groups
-  const hiddenAlertGroups = Math.max(0, newAlertGroups.total - Math.min(maxVisibleAlerts, recentAlertGroups.length))
-
-  useEffect(() => {
-    const el = alertsListRef.current
-    if (!el) return
-    const wide = window.matchMedia('(min-width: 1024px)')
-    const compute = () => setMaxVisibleAlerts(wide.matches
-      ? Math.min(7, Math.max(1, Math.floor(el.clientHeight / 36)))
-      : 7)
-    compute()
-    const ro = new ResizeObserver(compute)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [recentAlertGroups.length])
+  const hiddenAlertGroups = Math.max(0, newAlertGroups.total - recentAlertGroups.length)
 
   const sensorIds = useMemo(() => [...new Set(sensors.map(a => a.sensor_id).filter(Boolean))].sort(), [sensors])
 
@@ -129,7 +114,7 @@ export default function Dashboard() {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:items-stretch lg:h-[340px]">
         <div className="relative lg:min-h-0">
-          <div className="glass-card p-4 flex flex-col lg:absolute lg:inset-0 overflow-hidden">
+          <div className="glass-card p-4 flex flex-col h-[360px] lg:h-auto lg:absolute lg:inset-0 overflow-hidden">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-2">
                 <span className="relative flex h-2 w-2">
@@ -144,8 +129,8 @@ export default function Dashboard() {
             </div>
             {recentAlertGroups.length > 0 ? (
               <>
-                <div ref={alertsListRef} className="flex flex-col divide-y divide-border/40 flex-1 overflow-hidden">
-                  {recentAlertGroups.slice(0, maxVisibleAlerts).map(g => (
+                <div className="panel-scroll flex-1 min-h-0 -mr-3 pr-1 divide-y divide-border/40">
+                  {recentAlertGroups.map(g => (
                     <div key={`${g.rule_id}|${g.ip}`} className="flex items-center gap-2 py-2 min-w-0">
                       <SeverityTag severity={g.severity} />
                       <Link
@@ -165,7 +150,7 @@ export default function Dashboard() {
                 </div>
                 {hiddenAlertGroups > 0 && (
                   <Link to="/alerts?status=new" className="pt-2 border-t border-border/40 text-[11px] text-text-muted hover:text-accent-hover">
-                    +{hiddenAlertGroups} more new alert group{hiddenAlertGroups > 1 ? 's' : ''}
+                    +{hiddenAlertGroups} older new alert group{hiddenAlertGroups > 1 ? 's' : ''} in the queue
                   </Link>
                 )}
               </>

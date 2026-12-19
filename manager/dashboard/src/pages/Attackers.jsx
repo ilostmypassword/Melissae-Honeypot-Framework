@@ -289,53 +289,55 @@ function MapView() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="glass-card p-5">
           <h3 className="section-title mb-4">Top countries</h3>
-          {countries.length === 0 ? (
-            <div className="text-sm text-text-muted italic text-center py-4">No data</div>
-          ) : (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-text-muted text-[11px] border-b border-border">
-                  <th className="text-left py-2 px-2">Country</th>
-                  <th className="text-right py-2 px-2">IPs</th>
-                  <th className="text-right py-2 px-2">Mal.</th>
-                  <th className="text-right py-2 px-2">Susp.</th>
-                </tr>
-              </thead>
-              <tbody>
-                {countries.map(c => (
-                  <tr
-                    key={c.country}
-                    onClick={() => navigate(`/attackers?filter=${encodeURIComponent(c.country)}`)}
-                    className="border-b border-border/40 hover:bg-surface-hover/30 cursor-pointer"
-                  >
-                    <td className="py-2 px-2 text-text-primary">
-                      {countryFlag(c.code) && <span className="mr-1.5">{countryFlag(c.code)}</span>}{c.country}
-                    </td>
-                    <td className="py-2 px-2 text-right font-mono text-text-secondary">{c.count}</td>
-                    <td className="py-2 px-2 text-right font-mono text-verdict-malicious">{c.malicious || '–'}</td>
-                    <td className="py-2 px-2 text-right font-mono text-verdict-suspicious">{c.suspicious || '–'}</td>
+          <div className="panel-scroll h-[320px] -mr-3 pr-1">
+            {countries.length === 0 ? (
+              <div className="text-sm text-text-muted italic text-center py-4">No data</div>
+            ) : (
+              <table className="w-full text-sm">
+                <thead className="sticky top-0 bg-surface-secondary">
+                  <tr className="text-text-muted text-[11px] border-b border-border">
+                    <th className="text-left py-2 px-2">Country</th>
+                    <th className="text-right py-2 px-2">IPs</th>
+                    <th className="text-right py-2 px-2">Mal.</th>
+                    <th className="text-right py-2 px-2">Susp.</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
+                </thead>
+                <tbody>
+                  {countries.map(c => (
+                    <tr
+                      key={c.country}
+                      onClick={() => navigate(`/attackers?filter=${encodeURIComponent(c.country)}`)}
+                      className="border-b border-border/40 hover:bg-surface-hover/30 cursor-pointer"
+                    >
+                      <td className="py-2 px-2 text-text-primary">
+                        {countryFlag(c.code) && <span className="mr-1.5">{countryFlag(c.code)}</span>}{c.country}
+                      </td>
+                      <td className="py-2 px-2 text-right font-mono text-text-secondary">{c.count}</td>
+                      <td className="py-2 px-2 text-right font-mono text-verdict-malicious">{c.malicious || '–'}</td>
+                      <td className="py-2 px-2 text-right font-mono text-verdict-suspicious">{c.suspicious || '–'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
         </div>
         <div className="glass-card p-5">
           <h3 className="section-title mb-1">Private network sources</h3>
           <p className="text-[11px] text-text-muted mb-3">Internal or unresolvable addresses cannot be placed on the map.</p>
-          {local.length === 0 ? (
-            <div className="text-sm text-text-muted italic text-center py-4">None</div>
-          ) : (
-            <div className="max-h-[320px] overflow-y-auto divide-y divide-border/40">
-              {local.slice(0, 200).map(t => (
+          <div className="panel-scroll h-[320px] -mr-3 pr-1 divide-y divide-border/40">
+            {local.length === 0 ? (
+              <div className="text-sm text-text-muted italic text-center py-4">None</div>
+            ) : (
+              local.slice(0, 200).map(t => (
                 <div key={t.ip} className="flex items-center gap-3 py-2">
                   <span className="flex-1 min-w-0"><IpLink ip={t.ip} note={notes[t.ip]?.text} /></span>
                   <VerdictTag verdict={t.verdict} />
                   <span className="text-xs font-mono text-text-secondary w-10 text-right">{t['protocol-score'] ?? '—'}</span>
                 </div>
-              ))}
-            </div>
-          )}
+              ))
+            )}
+          </div>
         </div>
       </div>
     </>
@@ -445,7 +447,7 @@ function Panel({ title, children }) {
   return (
     <div className="glass-card p-5">
       <h3 className="section-title mb-3">{title}</h3>
-      {children}
+      <div className="panel-scroll h-[320px] -mr-3 pr-1">{children}</div>
     </div>
   )
 }
