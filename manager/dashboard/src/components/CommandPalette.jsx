@@ -11,7 +11,7 @@ const ENTRIES = [
   { group: 'Go to', label: 'Attacker insights', hint: 'Attackers › Insights', to: '/attackers/insights', keywords: 'credentials usernames http paths user agents top' },
   { group: 'Go to', label: 'Search', hint: 'Query logs', to: '/search', keywords: 'logs query find mql export' },
   { group: 'Go to', label: 'Inspektor', hint: 'AI assistant', to: '/inspektor', keywords: 'ai chat assistant bedrock report' },
-  { group: 'Go to', label: 'Sensors', hint: 'Fleet health', to: '/agents', keywords: 'agents nodes honeypots health firewall' },
+  { group: 'Go to', label: 'Sensors', hint: 'Fleet health', to: '/sensors', keywords: 'sensors nodes honeypots health firewall' },
   { group: 'Quick search', label: 'SSH activity', hint: 'protocol:ssh', to: '/search?q=protocol%3Assh', keywords: 'protocol:ssh' },
   { group: 'Quick search', label: 'HTTP activity', hint: 'protocol:http', to: '/search?q=protocol%3Ahttp', keywords: 'protocol:http web' },
   { group: 'Quick search', label: 'Successful logins', hint: 'action:successful', to: '/search?q=action%3Asuccessful', keywords: 'action:successful login auth' },

@@ -1,13 +1,13 @@
 import { RANGES, useScope } from '../context/ScopeContext'
 
-export default function ScopeBar({ agents }) {
-  const { agent, range, setScope } = useScope()
-  const ids = [...new Set([...(agents || []).map(a => a.agent_id).filter(Boolean), agent].filter(Boolean))].sort()
+export default function ScopeBar({ sensors }) {
+  const { sensor, range, setScope } = useScope()
+  const ids = [...new Set([...(sensors || []).map(a => a.sensor_id).filter(Boolean), sensor].filter(Boolean))].sort()
   return (
     <div className="flex items-center gap-2 flex-wrap" aria-label="Scope">
       <select
-        value={agent}
-        onChange={e => setScope({ agent: e.target.value })}
+        value={sensor}
+        onChange={e => setScope({ sensor: e.target.value })}
         className="px-2.5 py-1.5 bg-surface-secondary border border-border rounded-lg text-text-primary text-xs focus:border-border-light outline-none transition-colors"
         aria-label="Sensor"
       >

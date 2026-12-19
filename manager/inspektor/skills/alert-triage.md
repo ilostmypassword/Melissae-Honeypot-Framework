@@ -7,7 +7,7 @@ last hour", "explain MLS009 hits").
 ## Procedure
 
 1. Call `get_recent_alerts` (raise `limit` for a broad window) for the latest
-   firings: rule id/name, severity, score, IP, agent, MITRE, time.
+   firings: rule id/name, severity, score, IP, sensor, MITRE, time.
 2. Group by **rule** and **severity**; surface the IPs behind the most severe or
    most repeated alerts.
 3. For the noteworthy IPs only, drill in one batch: `get_threat` for cumulative

@@ -328,7 +328,7 @@ _manager_pin() {
     printf 'sha256//%s\n' "$b64"
 }
 
-_is_reserved_agent_name() {
+_is_reserved_sensor_name() {
     local name
     name=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
     case "$name" in
@@ -463,17 +463,17 @@ cmd_help() {
     echo -e "  ${CYAN}build${RESET}                        Rebuild manager containers"
     echo -e "  ${CYAN}update${RESET}                       Stop, git pull, rebuild, prompt to restart"
     echo
-    echo -e "${BOLD}${WHITE}AGENT MANAGEMENT${RESET}"
-    echo -e "  ${CYAN}enroll${RESET} <agent-name> <host>   Generate enrollment token for new agent"
-    echo -e "  ${CYAN}agents${RESET}                       List registered agents with health"
-    echo -e "  ${CYAN}agent-exec${RESET} <name> <action> [mod]  Remote: start/stop/restart/status on agent"
-    echo -e "  ${CYAN}revoke${RESET} <agent-name>          Revoke agent certificate and unregister"
-    echo -e "  ${CYAN}agent-logs${RESET} <agent> [count]   Show logs from a specific agent"
+    echo -e "${BOLD}${WHITE}SENSOR MANAGEMENT${RESET}"
+    echo -e "  ${CYAN}enroll${RESET} <sensor-name> <host>  Generate enrollment token for new sensor"
+    echo -e "  ${CYAN}sensors${RESET}                      List registered sensors with health"
+    echo -e "  ${CYAN}sensor-exec${RESET} <name> <action> [mod]  Remote: start/stop/restart/status on sensor"
+    echo -e "  ${CYAN}revoke${RESET} <sensor-name>         Revoke sensor certificate and unregister"
+    echo -e "  ${CYAN}sensor-logs${RESET} <sensor> [count]  Show logs from a specific sensor"
     echo -e "  ${CYAN}modules${RESET}                      List available honeypot module types"
     echo
     echo -e "${BOLD}${WHITE}CERTIFICATES${RESET}"
     echo -e "  ${CYAN}certs list${RESET}                   List all issued certificates"
-    echo -e "  ${CYAN}certs renew${RESET} <agent-name>     Renew agent certificate"
+    echo -e "  ${CYAN}certs renew${RESET} <sensor-name>    Renew sensor certificate"
     echo
     echo -e "${BOLD}${WHITE}MONITORING${RESET}"
     echo -e "  ${CYAN}stats${RESET}                        Show attack statistics"
@@ -625,28 +625,28 @@ cmd_update() {
 
 cmd_enroll() {
     if [ $# -lt 2 ]; then
-        warn "Usage: enroll <agent-name> <agent-host>"
+        warn "Usage: enroll <sensor-name> <sensor-host>"
         return 1
     fi
-    local agent_name="$1"
-    local agent_host="$2"
+    local sensor_name="$1"
+    local sensor_host="$2"
 
-    if ! _validate_name "$agent_name"; then
-        error "Invalid agent name. Use only alphanumeric, hyphens, and underscores."
+    if ! _validate_name "$sensor_name"; then
+        error "Invalid sensor name. Use only alphanumeric, hyphens, and underscores."
         return 1
     fi
-    if _is_reserved_agent_name "$agent_name"; then
-        error "Agent name '$agent_name' is reserved (it would collide with the manager certificate)."
+    if _is_reserved_sensor_name "$sensor_name"; then
+        error "Sensor name '$sensor_name' is reserved (it would collide with the manager certificate)."
         return 1
     fi
 
-    agent_host="${agent_host#https://}"
-    agent_host="${agent_host#http://}"
-    agent_host="${agent_host%%/*}"
-    agent_host="${agent_host%%:*}"
+    sensor_host="${sensor_host#https://}"
+    sensor_host="${sensor_host#http://}"
+    sensor_host="${sensor_host%%/*}"
+    sensor_host="${sensor_host%%:*}"
 
-    if [[ ! "$agent_host" =~ ^[A-Za-z0-9._-]+$ ]]; then
-        error "Invalid agent host. Allowed characters: letters, digits, '.', '-', '_'."
+    if [[ ! "$sensor_host" =~ ^[A-Za-z0-9._-]+$ ]]; then
+        error "Invalid sensor host. Allowed characters: letters, digits, '.', '-', '_'."
         return 1
     fi
 
@@ -664,9 +664,9 @@ cmd_enroll() {
 
     _ensure_crl || return 1
 
-    info "Enrolling agent '$agent_name' ($agent_host)..."
+    info "Enrolling sensor '$sensor_name' ($sensor_host)..."
 
-    _gen_cert "$agent_name" "dual" "$agent_host" "localhost" "127.0.0.1" || return 1
+    _gen_cert "$sensor_name" "dual" "$sensor_host" "localhost" "127.0.0.1" || return 1
 
     local token
     token=$(openssl rand -hex 32)
@@ -675,27 +675,27 @@ cmd_enroll() {
         return 1
     fi
 
-    if ! _py_mongo - "$token" "$agent_name" "$agent_host" "$manager_cn" <<'PY' 2>/dev/null
+    if ! _py_mongo - "$token" "$sensor_name" "$sensor_host" "$manager_cn" <<'PY' 2>/dev/null
 import sys
 from datetime import datetime, timezone, timedelta
 from pymongo import MongoClient
 
-token, agent_name, agent_host, manager_cn = sys.argv[1:5]
+token, sensor_name, sensor_host, manager_cn = sys.argv[1:5]
 now = datetime.now(timezone.utc)
 db = MongoClient(__import__('os').environ['MELISSAE_MONGO_URI'], serverSelectionTimeoutMS=3000)['melissae']
 db['enrollment_tokens'].insert_one({
     'token': token,
-    'agent_id': agent_name,
+    'sensor_id': sensor_name,
     'manager_cn': manager_cn,
-    'cert_dir': '/certs/' + agent_name,
+    'cert_dir': '/certs/' + sensor_name,
     'expires_at': (now + timedelta(minutes=10)).isoformat(),
     'created_at': now.isoformat(),
 })
-db['agents'].update_one(
-    {'agent_id': agent_name},
+db['sensors'].update_one(
+    {'sensor_id': sensor_name},
     {'$set': {
-        'agent_id': agent_name,
-        'host': agent_host,
+        'sensor_id': sensor_name,
+        'host': sensor_host,
         'health_port': 8444,
         'status': 'pending',
         'registered_at': now.isoformat(),
@@ -723,33 +723,33 @@ PY
     echo
     success "Enrollment token generated (expires in 10 minutes)"
     echo
-    echo -e "${BOLD}${WHITE}   Run this on the agent:${RESET}"
+    echo -e "${BOLD}${WHITE}   Run this on the sensor:${RESET}"
     echo
-    echo -e "   ${CYAN}./melissae-agent.sh install https://${manager_endpoint}:8443 $token $manager_pin${RESET}"
+    echo -e "   ${CYAN}./melissae-sensor.sh install https://${manager_endpoint}:8443 $token $manager_pin${RESET}"
     echo
     if [ "$manager_endpoint" = "<manager-ip>" ]; then
         echo -e "${DIM}   Replace <manager-ip> with this server's IP or hostname.${RESET}"
     fi
-    echo -e "${DIM}   Agent name: $agent_name${RESET}"
-    echo -e "${DIM}   The last argument pins this manager's TLS key: the agent refuses to${RESET}"
+    echo -e "${DIM}   Sensor name: $sensor_name${RESET}"
+    echo -e "${DIM}   The last argument pins this manager's TLS key: the sensor refuses to${RESET}"
     echo -e "${DIM}   enroll with any other server (protection against interception).${RESET}"
     echo
 }
 
-cmd_agents() {
+cmd_sensors() {
     echo
-    echo -e "${BOLD}${WHITE}   REGISTERED AGENTS${RESET}"
+    echo -e "${BOLD}${WHITE}   REGISTERED SENSORS${RESET}"
     echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
 
     _py_mongo -c "
 from pymongo import MongoClient
 client = MongoClient(__import__('os').environ['MELISSAE_MONGO_URI'], serverSelectionTimeoutMS=2000)
 db = client['melissae']
-agents = db['agents'].find()
+sensors = db['sensors'].find()
 found = False
-for a in agents:
+for a in sensors:
     found = True
-    aid = a.get('agent_id', '?')
+    aid = a.get('sensor_id', '?')
     host = a.get('host', '?')
     status = a.get('status', 'unknown')
     last_push = a.get('last_push', 'never')
@@ -759,7 +759,7 @@ if not found:
     print('EMPTY')
 " 2>/dev/null | while IFS='|' read -r aid host status last_push last_check; do
         if [ "$aid" = "EMPTY" ]; then
-            info "   No agents registered. Use 'enroll' to add one."
+            info "   No sensors registered. Use 'enroll' to add one."
             return
         fi
         local color="$GRAY"
@@ -777,42 +777,42 @@ if not found:
 
 cmd_revoke() {
     if [ $# -eq 0 ]; then
-        warn "Usage: revoke <agent-name>"
+        warn "Usage: revoke <sensor-name>"
         return 1
     fi
-    local agent_name="$1"
+    local sensor_name="$1"
 
-    warn "This will revoke the certificate and unregister agent '$agent_name'."
+    warn "This will revoke the certificate and unregister sensor '$sensor_name'."
     read -p "Are you sure? (yes/no): " confirm
     if [ "$confirm" != "yes" ]; then
         info "Cancelled"
         return 0
     fi
 
-    if ! _validate_name "$agent_name"; then
-        error "Invalid agent name."
+    if ! _validate_name "$sensor_name"; then
+        error "Invalid sensor name."
         return 1
     fi
 
-    if [ -f "$CERTS_DIR/$agent_name/$agent_name.crt" ]; then
-        _revoke_cert "$agent_name" || { error "Revocation failed: agent left registered"; return 1; }
+    if [ -f "$CERTS_DIR/$sensor_name/$sensor_name.crt" ]; then
+        _revoke_cert "$sensor_name" || { error "Revocation failed: sensor left registered"; return 1; }
     else
-        warn "No certificate on file for '$agent_name' (already revoked?)"
+        warn "No certificate on file for '$sensor_name' (already revoked?)"
     fi
 
     if ! _py_mongo -c "
 from pymongo import MongoClient
 client = MongoClient(__import__('os').environ['MELISSAE_MONGO_URI'], serverSelectionTimeoutMS=3000)
 db = client['melissae']
-db['agents'].delete_one({'agent_id': '$agent_name'})
-db['enrollment_tokens'].delete_many({'agent_id': '$agent_name'})
+db['sensors'].delete_one({'sensor_id': '$sensor_name'})
+db['enrollment_tokens'].delete_many({'sensor_id': '$sensor_name'})
 print('OK')
 " 2>/dev/null | grep -q OK; then
-        error "Certificate revoked but the agent could not be unregistered (is MongoDB running?)"
+        error "Certificate revoked but the sensor could not be unregistered (is MongoDB running?)"
         return 1
     fi
 
-    success "Agent '$agent_name' revoked and unregistered"
+    success "Sensor '$sensor_name' revoked and unregistered"
 }
 
 cmd_modules() {
@@ -829,25 +829,25 @@ cmd_modules() {
     printf "   %-18s ${CYAN}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "telnet"           ":23"   "network"    "Telnet Honeypot — login session trapping"
     printf "   %-18s ${RED}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "cve-2026-24061"   ":23"   "cve"        "CVE-2026-24061 — Telnet auth bypass (port 23 conflict)"
     echo
-    echo -e "${DIM}   Agents manage modules via 'list', 'enable', 'disable' commands.${RESET}"
-    echo -e "${DIM}   Use 'agent-exec <agent> start/stop <module>' for remote control.${RESET}"
+    echo -e "${DIM}   Sensors manage modules via 'list', 'enable', 'disable' commands.${RESET}"
+    echo -e "${DIM}   Use 'sensor-exec <sensor> start/stop <module>' for remote control.${RESET}"
     echo
 }
 
-# Send a remote command to an agent via mTLS
-cmd_agent_exec() {
+# Send a remote command to a sensor via mTLS
+cmd_sensor_exec() {
     if [ $# -lt 2 ]; then
-        warn "Usage: agent-exec <agent-name> <action> [module]"
+        warn "Usage: sensor-exec <sensor-name> <action> [module]"
         echo -e "${DIM}  Actions: start, stop, restart, status${RESET}"
         echo -e "${DIM}  Module:  ssh, ftp, proxy, modbus, mqtt, telnet, all (default: all)${RESET}"
         return 1
     fi
-    local agent_name="$1"
+    local sensor_name="$1"
     local action="$2"
     local module="${3:-all}"
 
-    if ! _validate_name "$agent_name"; then
-        error "Invalid agent name."
+    if ! _validate_name "$sensor_name"; then
+        error "Invalid sensor name."
         return 1
     fi
     if ! _validate_name "$module"; then
@@ -860,25 +860,25 @@ cmd_agent_exec() {
         *) error "Invalid action '$action'. Allowed: start, stop, restart, status"; return 1 ;;
     esac
 
-    local agent_info
-    agent_info=$(_py_mongo -c "
+    local sensor_info
+    sensor_info=$(_py_mongo -c "
 from pymongo import MongoClient
 client = MongoClient(__import__('os').environ['MELISSAE_MONGO_URI'], serverSelectionTimeoutMS=2000)
-a = client['melissae']['agents'].find_one({'agent_id': '$agent_name'})
+a = client['melissae']['sensors'].find_one({'sensor_id': '$sensor_name'})
 if a:
     print(f\"{a.get('host','')},{a.get('health_port',8444)}\")
 else:
     print('NOT_FOUND')
 " 2>/dev/null)
 
-    if [ -z "$agent_info" ] || [ "$agent_info" = "NOT_FOUND" ]; then
-        error "Agent '$agent_name' not found"
+    if [ -z "$sensor_info" ] || [ "$sensor_info" = "NOT_FOUND" ]; then
+        error "Sensor '$sensor_name' not found"
         return 1
     fi
 
-    local agent_host agent_port
-    agent_host=$(echo "$agent_info" | cut -d, -f1)
-    agent_port=$(echo "$agent_info" | cut -d, -f2)
+    local sensor_host sensor_port
+    sensor_host=$(echo "$sensor_info" | cut -d, -f1)
+    sensor_port=$(echo "$sensor_info" | cut -d, -f2)
 
     local cert_file="$CERTS_DIR/manager/manager.crt"
     local key_file="$CERTS_DIR/manager/manager.key"
@@ -889,14 +889,14 @@ else:
         return 1
     fi
 
-    info "Sending '$action' to agent '$agent_name' (module: $module)..."
+    info "Sending '$action' to sensor '$sensor_name' (module: $module)..."
 
     local response http_code body
     response=$(curl -s --max-time 30 \
         --cert "$cert_file" \
         --key "$key_file" \
         --cacert "$ca_file" \
-        -X POST "https://${agent_host}:${agent_port}/command" \
+        -X POST "https://${sensor_host}:${sensor_port}/command" \
         -H "Content-Type: application/json" \
         -d "{\"action\":\"$action\",\"module\":\"$module\"}" \
         -w "\n%{http_code}" 2>/dev/null)
@@ -905,19 +905,19 @@ else:
     body=$(echo "$response" | sed '$d')
 
     if [ "$http_code" = "000" ]; then
-        error "Agent '$agent_name' unreachable (${agent_host}:${agent_port})"
+        error "Sensor '$sensor_name' unreachable (${sensor_host}:${sensor_port})"
         return 1
     fi
 
     if [ "$http_code" != "200" ]; then
-        error "Agent returned HTTP $http_code"
+        error "Sensor returned HTTP $http_code"
         echo -e "${DIM}$body${RESET}"
         return 1
     fi
 
     if [ "$action" = "status" ]; then
         echo
-        echo -e "${BOLD}${WHITE}   AGENT '$agent_name' SERVICES${RESET}"
+        echo -e "${BOLD}${WHITE}   SENSOR '$sensor_name' SERVICES${RESET}"
         echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
         echo "$body" | python3 -c "
 import json, sys
@@ -934,24 +934,24 @@ for svc in data.get('services', []):
         local ok
         ok=$(echo "$body" | python3 -c "import json,sys; print(json.load(sys.stdin).get('success','?'))" 2>/dev/null)
         if [ "$ok" = "True" ]; then
-            success "Action '$action' completed on '$agent_name' (module: $module)"
+            success "Action '$action' completed on '$sensor_name' (module: $module)"
         else
-            warn "Action '$action' on '$agent_name' may have failed"
+            warn "Action '$action' on '$sensor_name' may have failed"
             echo -e "${DIM}$body${RESET}"
         fi
     fi
 }
 
-cmd_agent_logs() {
+cmd_sensor_logs() {
     if [ $# -eq 0 ]; then
-        warn "Usage: agent-logs <agent-name> [count]"
+        warn "Usage: sensor-logs <sensor-name> [count]"
         return 1
     fi
-    local agent_name="$1"
+    local sensor_name="$1"
     local count="${2:-20}"
 
-    if ! _validate_name "$agent_name"; then
-        error "Invalid agent name."
+    if ! _validate_name "$sensor_name"; then
+        error "Invalid sensor name."
         return 1
     fi
     if ! _validate_int "$count"; then
@@ -960,7 +960,7 @@ cmd_agent_logs() {
     fi
 
     echo
-    echo -e "${BOLD}${WHITE}   LOGS FROM AGENT: $agent_name${RESET} ${DIM}(last $count)${RESET}"
+    echo -e "${BOLD}${WHITE}   LOGS FROM SENSOR: $sensor_name${RESET} ${DIM}(last $count)${RESET}"
     echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
 
     _py_mongo -c "
@@ -968,7 +968,7 @@ import re
 from pymongo import MongoClient
 client = MongoClient(__import__('os').environ['MELISSAE_MONGO_URI'], serverSelectionTimeoutMS=2000)
 db = client['melissae']
-events = db['logs'].find({'agent_id': '$agent_name'}).sort('timestamp', -1).limit($count)
+events = db['logs'].find({'sensor_id': '$sensor_name'}).sort('timestamp', -1).limit($count)
 for e in events:
     ts = e.get('timestamp', '')
     proto = re.sub(r'[\x00-\x1f\x7f|]', '', str(e.get('protocol', '?')))[:6]
@@ -1015,32 +1015,32 @@ cmd_certs() {
             echo
             ;;
         renew)
-            local agent_name="${2:-}"
-            if [ -z "$agent_name" ]; then
-                warn "Usage: certs renew <agent-name>"
+            local sensor_name="${2:-}"
+            if [ -z "$sensor_name" ]; then
+                warn "Usage: certs renew <sensor-name>"
                 return 1
             fi
-            if ! _validate_name "$agent_name"; then
-                error "Invalid agent name."
+            if ! _validate_name "$sensor_name"; then
+                error "Invalid sensor name."
                 return 1
             fi
             local host
             host=$(_py_mongo -c "
 from pymongo import MongoClient
 client = MongoClient(__import__('os').environ['MELISSAE_MONGO_URI'])
-a = client['melissae']['agents'].find_one({'agent_id': '$agent_name'})
+a = client['melissae']['sensors'].find_one({'sensor_id': '$sensor_name'})
 print(a.get('host', '') if a else '')
 " 2>/dev/null)
             if [ -z "$host" ] || [[ ! "$host" =~ ^[A-Za-z0-9._-]+$ ]]; then
-                error "Agent '$agent_name' not found or has an invalid host"
+                error "Sensor '$sensor_name' not found or has an invalid host"
                 return 1
             fi
-            if [ -f "$CERTS_DIR/$agent_name/$agent_name.crt" ]; then
+            if [ -f "$CERTS_DIR/$sensor_name/$sensor_name.crt" ]; then
                 info "Revoking old certificate..."
-                _revoke_cert "$agent_name" || return 1
+                _revoke_cert "$sensor_name" || return 1
             fi
-            cmd_enroll "$agent_name" "$host" || return 1
-            info "Run the command above on the agent to install its new certificate."
+            cmd_enroll "$sensor_name" "$host" || return 1
+            info "Run the command above on the sensor to install its new certificate."
             ;;
         *)
             warn "Usage: certs <list|renew>"
@@ -1069,11 +1069,11 @@ try:
     unique_ips = len(db.logs.distinct('ip'))
     ip_pipeline = [{'\$group': {'_id': '\$ip', 'count': {'\$sum': 1}}}, {'\$sort': {'count': -1}}, {'\$limit': 5}]
     top_ips = list(db.logs.aggregate(ip_pipeline))
-    agents = db.agents.count_documents({})
+    sensors = db.sensors.count_documents({})
     print(f'TOTAL:{total}')
     print(f'TODAY:{today_count}')
     print(f'UNIQUE_IPS:{unique_ips}')
-    print(f'AGENTS:{agents}')
+    print(f'SENSORS:{sensors}')
     for p in by_proto:
         print(f'PROTO:{p[\"_id\"]}:{p[\"count\"]}')
     for ip in top_ips:
@@ -1088,16 +1088,16 @@ except Exception as e:
         return 1
     fi
 
-    local total today unique_ips agents_count
+    local total today unique_ips sensors_count
     total=$(echo "$mongo_stats" | grep "^TOTAL:" | cut -d: -f2)
     today=$(echo "$mongo_stats" | grep "^TODAY:" | cut -d: -f2)
     unique_ips=$(echo "$mongo_stats" | grep "^UNIQUE_IPS:" | cut -d: -f2)
-    agents_count=$(echo "$mongo_stats" | grep "^AGENTS:" | cut -d: -f2)
+    sensors_count=$(echo "$mongo_stats" | grep "^SENSORS:" | cut -d: -f2)
 
     echo -e "   ${WHITE}Total Events:${RESET}    $total"
     echo -e "   ${WHITE}Today (UTC):${RESET}     $today"
     echo -e "   ${WHITE}Unique IPs:${RESET}      $unique_ips"
-    echo -e "   ${WHITE}Active Agents:${RESET}   $agents_count"
+    echo -e "   ${WHITE}Active Sensors:${RESET}   $sensors_count"
     echo
 
     echo -e "${BOLD}${WHITE}   BY PROTOCOL${RESET}"
@@ -1129,17 +1129,17 @@ for t in threats:
     ip = t.get('ip', 'unknown')
     score = t.get('protocol-score', 0)
     reasons = ', '.join(t.get('reasons', [])[:2])
-    agents = ', '.join(t.get('agents', []))
-    print(f'{ip}|{score}|{agents}|{reasons}')
+    sensors = ', '.join(t.get('sensors', []))
+    print(f'{ip}|{score}|{sensors}|{reasons}')
 " 2>/dev/null | {
-        printf "   ${DIM}%-18s %-8s %-12s %s${RESET}\n" "IP" "SCORE" "AGENTS" "REASONS"
+        printf "   ${DIM}%-18s %-8s %-12s %s${RESET}\n" "IP" "SCORE" "SENSORS" "REASONS"
         echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
-        while IFS='|' read -r ip score agents reasons; do
+        while IFS='|' read -r ip score sensors reasons; do
             local color="$GREEN"
             if [ "$score" -ge 70 ]; then color="$RED"
             elif [ "$score" -ge 40 ]; then color="$YELLOW"
             fi
-            printf "   %-18s ${color}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "$ip" "$score" "$agents" "$reasons"
+            printf "   %-18s ${color}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "$ip" "$score" "$sensors" "$reasons"
         done
     }
     echo
@@ -1169,15 +1169,15 @@ for e in events:
     proto = clean(e.get('protocol', '?'))[:6]
     ip = clean(e.get('ip', 'unknown'))
     action = clean(e.get('action', ''))[:30]
-    agent = clean(e.get('agent_id', '-'))[:10]
-    print(f'{ts}|{proto}|{ip}|{action}|{agent}')
-" 2>/dev/null | while IFS='|' read -r ts proto ip action agent; do
+    sensor = clean(e.get('sensor_id', '-'))[:10]
+    print(f'{ts}|{proto}|{ip}|{action}|{sensor}')
+" 2>/dev/null | while IFS='|' read -r ts proto ip action sensor; do
         local color="$WHITE"
         case "$action" in
             *fail*|*denied*|*invalid*) color="$RED" ;;
             *success*|*accepted*) color="$GREEN" ;;
         esac
-        printf "   ${DIM}%s${RESET}  %-8s  %-16s  ${color}%-30s${RESET}  ${DIM}%s${RESET}\n" "$ts" "$proto" "$ip" "$action" "$agent"
+        printf "   ${DIM}%s${RESET}  %-8s  %-16s  ${color}%-30s${RESET}  ${DIM}%s${RESET}\n" "$ts" "$proto" "$ip" "$action" "$sensor"
     done
     echo
 }
@@ -1413,7 +1413,7 @@ $cmd"
     echo -e "  1. ${WHITE}sudo usermod -aG docker $USER${RESET}"
     echo -e "     then run ${WHITE}newgrp docker${RESET} (or re-login) for group changes to take effect"
     echo -e "  2. ${WHITE}start${RESET} to launch manager services"
-    echo -e "  3. ${WHITE}enroll <agent-name> <agent-ip>${RESET} to add agents"
+    echo -e "  3. ${WHITE}enroll <sensor-name> <sensor-ip>${RESET} to add sensors"
     echo -e "  4. Access dashboard at: ${WHITE}https://$manager_ip/${RESET}"
     echo
 }
@@ -1451,10 +1451,10 @@ main_loop() {
             build)          cmd_build ;;
             update)         cmd_update ;;
             enroll)         cmd_enroll "${params[@]}" ;;
-            agents)         cmd_agents ;;
-            agent-exec)     cmd_agent_exec "${params[@]}" ;;
+            sensors)         cmd_sensors ;;
+            sensor-exec)     cmd_sensor_exec "${params[@]}" ;;
             revoke)         cmd_revoke "${params[@]}" ;;
-            agent-logs)     cmd_agent_logs "${params[@]}" ;;
+            sensor-logs)     cmd_sensor_logs "${params[@]}" ;;
             modules)        cmd_modules ;;
             certs)          cmd_certs "${params[@]}" ;;
             stats)          cmd_stats ;;

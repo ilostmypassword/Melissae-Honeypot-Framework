@@ -8,7 +8,7 @@ import { useScope } from '../context/ScopeContext'
 import { formatLogTimestampUTC, formatNumber } from '../utils'
 
 const PAGE_SIZES = [50, 100, 250, 500]
-const FIELDS = ['protocol', 'ip', 'action', 'user', 'path', 'user-agent', 'cve', 'port', 'date', 'hour', 'agent']
+const FIELDS = ['protocol', 'ip', 'action', 'user', 'path', 'user-agent', 'cve', 'port', 'date', 'hour', 'sensor']
 const EXAMPLES = [
   'protocol:ssh AND action:successful',
   'cve:CVE',
@@ -191,7 +191,7 @@ export default function Search() {
                       className={`border-b border-border/30 cursor-pointer transition-colors ${expanded === i ? 'bg-surface-hover/40' : 'hover:bg-surface-hover/20'}`}
                     >
                       <td className="px-3 py-2 font-mono text-text-secondary whitespace-nowrap">{formatLogTimestampUTC(r).replace(' UTC', '')}</td>
-                      <td className="px-3 py-2 text-text-muted whitespace-nowrap">{r.agent_id || '—'}</td>
+                      <td className="px-3 py-2 text-text-muted whitespace-nowrap">{r.sensor_id || '—'}</td>
                       <td className="px-3 py-2"><ProtocolTag protocol={r.protocol} /></td>
                       <td className="px-3 py-2 whitespace-nowrap"><IpLink ip={r.ip} /></td>
                       {columns.map(c => (

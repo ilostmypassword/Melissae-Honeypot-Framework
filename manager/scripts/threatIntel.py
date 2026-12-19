@@ -138,7 +138,7 @@ def batch_geolocate(ips: List[str]) -> Dict[str, Dict]:
 def _new_bucket() -> Dict:
     return {
         "rules": {},
-        "agents": set(),
+        "sensors": set(),
         "tags": set(),
         "mitre": set(),
         "alert_count": 0,
@@ -169,7 +169,7 @@ def _aggregate_alerts_by_ip(db) -> Dict[str, Dict]:
             "count": {"$sum": 1},
             "first_seen": {"$min": "$created_at"},
             "last_seen": {"$max": "$created_at"},
-            "agents": {"$addToSet": "$agent_id"},
+            "sensors": {"$addToSet": "$sensor_id"},
             "tags": {"$addToSet": "$tags"},
             "mitre": {"$addToSet": "$mitre"},
         }},
@@ -184,7 +184,7 @@ def _aggregate_alerts_by_ip(db) -> Dict[str, Dict]:
         bucket = by_ip[ip]
         count = int(row.get("count") or 0)
         bucket["alert_count"] += count
-        bucket["agents"].update(a for a in (row.get("agents") or []) if a)
+        bucket["sensors"].update(a for a in (row.get("sensors") or []) if a)
         bucket["tags"].update(_flatten(row.get("tags")))
         bucket["mitre"].update(_flatten(row.get("mitre")))
         first = _parse_iso(row.get("first_seen"))
@@ -220,7 +220,7 @@ def _passive_buckets(stats: Dict[str, Dict], alerted_ips: set) -> Dict[str, Dict
             continue
         bucket = _new_bucket()
         bucket.update({
-            "agents": {a for a in (doc.get("agents") or []) if a},
+            "sensors": {a for a in (doc.get("sensors") or []) if a},
             "log_count": int(doc.get("count") or 0),
             "first_seen": _parse_iso(doc.get("first_seen")),
             "last_seen": _parse_iso(doc.get("last_seen")),
@@ -272,7 +272,7 @@ def _compute_threat(ip: str, bucket: Dict) -> Dict:
         "alert_count": bucket["alert_count"],
         "tags": sorted(bucket["tags"]),
         "mitre": sorted(bucket["mitre"]),
-        "agents": sorted(bucket["agents"]),
+        "sensors": sorted(bucket["sensors"]),
         "passive": bool(bucket.get("passive")) and not bucket["rules"],
     }
     if bucket.get("log_count"):

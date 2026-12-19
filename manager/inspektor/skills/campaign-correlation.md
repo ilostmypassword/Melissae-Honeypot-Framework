@@ -15,7 +15,7 @@ this username / path / user-agent", "same actor?".
    `admin`) prove nothing; rare values (a custom user-agent, an unusual path, an
    odd password-spray username) are strong links.
 4. For each IP the pivots reveal, count the shared indicators and compare timing
-   (same hour, same agents, same protocol order). Two or more rare shared
+   (same hour, same sensors, same protocol order). Two or more rare shared
    indicators, or a near-identical sequence, point to one campaign or one tool.
 5. Check only the few linked IPs with `get_threat` for verdict/score, noting any
    that are untracked.

@@ -13,11 +13,11 @@ LEGACY_CONFIG_FILE="$WORKING_DIRECTORY/daemon/config.yml"
 CERTS_DIR="$WORKING_DIRECTORY/certs"
 LOGS_DIR="$WORKING_DIRECTORY/logs"
 DATA_DIR="$WORKING_DIRECTORY/data"
-PID_FILE="$WORKING_DIRECTORY/daemon/agent.pid"
-DAEMON_LOG="$WORKING_DIRECTORY/daemon/agent.log"
+PID_FILE="$WORKING_DIRECTORY/daemon/sensor.pid"
+DAEMON_LOG="$WORKING_DIRECTORY/daemon/sensor.log"
 VENV_PYTHON="$WORKING_DIRECTORY/daemon/.venv/bin/python"
 FIREWALL_SCRIPT="$WORKING_DIRECTORY/melissae-firewall.sh"
-AGENT_UNIT="melissae-agent.service"
+SENSOR_UNIT="melissae-sensor.service"
 EGRESS_UNIT="melissae-egress.service"
 
 RED='\033[0;31m'
@@ -55,7 +55,7 @@ print_banner() {
     ╚═══════════════════════════════════════════════════════════════════════════╝
 EOF
     echo -e "${RESET}"
-    echo -e "       ${CYAN}Melissae Agent${RESET}  ${DIM}v${VERSION}${RESET}"
+    echo -e "       ${CYAN}Melissae Sensor${RESET}         ${DIM}v${VERSION}${RESET}"
     echo -e "       ${DIM}Type 'help' for available commands${RESET}"
     echo
 }
@@ -80,8 +80,8 @@ _systemd_available() {
     command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]
 }
 
-_agent_unit_installed() {
-    _systemd_available && [ -f "/etc/systemd/system/$AGENT_UNIT" ]
+_sensor_unit_installed() {
+    _systemd_available && [ -f "/etc/systemd/system/$SENSOR_UNIT" ]
 }
 
 _docker_distro() {
@@ -142,9 +142,9 @@ ExecStart=/bin/bash $FIREWALL_SCRIPT apply
 WantedBy=multi-user.target
 UNITEOF
 
-    sudo tee "/etc/systemd/system/$AGENT_UNIT" > /dev/null << UNITEOF
+    sudo tee "/etc/systemd/system/$SENSOR_UNIT" > /dev/null << UNITEOF
 [Unit]
-Description=Melissae agent daemon
+Description=Melissae sensor daemon
 Wants=network-online.target
 After=network-online.target docker.service $EGRESS_UNIT
 
@@ -154,7 +154,7 @@ User=$user
 Group=$group
 SupplementaryGroups=docker
 WorkingDirectory=$WORKING_DIRECTORY/daemon
-ExecStart=$VENV_PYTHON $WORKING_DIRECTORY/daemon/agent_daemon.py --config $CONFIG_FILE
+ExecStart=$VENV_PYTHON $WORKING_DIRECTORY/daemon/sensor_daemon.py --config $CONFIG_FILE
 Restart=on-failure
 RestartSec=5
 StandardOutput=append:$DAEMON_LOG
@@ -167,8 +167,8 @@ UNITEOF
 
     sudo systemctl daemon-reload \
         && sudo systemctl enable "$EGRESS_UNIT" > /dev/null 2>&1 \
-        && sudo systemctl enable "$AGENT_UNIT" > /dev/null 2>&1 \
-        && success "systemd units installed ($AGENT_UNIT, $EGRESS_UNIT)" \
+        && sudo systemctl enable "$SENSOR_UNIT" > /dev/null 2>&1 \
+        && success "systemd units installed ($SENSOR_UNIT, $EGRESS_UNIT)" \
         || warn "Could not enable the systemd units"
 }
 
@@ -191,19 +191,19 @@ get_running_count() {
     echo "${count:-0}" | tr -d '[:space:]'
 }
 
-get_agent_id() {
+get_sensor_id() {
     if [ -f "$CONFIG_FILE" ]; then
-        grep "^agent_id:" "$CONFIG_FILE" 2>/dev/null | awk '{print $2}' | tr -d '"' || echo "?"
+        grep "^sensor_id:" "$CONFIG_FILE" 2>/dev/null | awk '{print $2}' | tr -d '"' || echo "?"
     else
         echo "?"
     fi
 }
 
 get_prompt() {
-    local running_count agent_id
+    local running_count sensor_id
     running_count=$(get_running_count 2>/dev/null || echo "?")
-    agent_id=$(get_agent_id)
-    echo -e "${BOLD}${CYAN}agent:${agent_id}${RESET} ${DIM}[${running_count} active]${RESET} ${CYAN}>${RESET} "
+    sensor_id=$(get_sensor_id)
+    echo -e "${BOLD}${CYAN}sensor:${sensor_id}${RESET} ${DIM}[${running_count} active]${RESET} ${CYAN}>${RESET} "
 }
 
 MODULE_REGISTRY=(
@@ -275,7 +275,7 @@ cmd_help() {
     echo
     echo -e "${BOLD}${WHITE}CORE COMMANDS${RESET}"
     echo -e "  ${CYAN}status${RESET}                       Show all containers + daemon status"
-    echo -e "  ${CYAN}start${RESET} [module|all]            Start honeypots + agent daemon"
+    echo -e "  ${CYAN}start${RESET} [module|all]            Start honeypots + sensor daemon"
     echo -e "  ${CYAN}stop${RESET} [module|all]             Stop modules"
     echo -e "  ${CYAN}restart${RESET}                      Restart all services"
     echo -e "  ${CYAN}build${RESET}                        Rebuild containers"
@@ -290,10 +290,10 @@ cmd_help() {
     echo -e "  ${CYAN}buffer${RESET}                       Show SQLite buffer status"
     echo -e "  ${CYAN}test-connection${RESET}              Test mTLS connectivity to manager"
     echo -e "  ${CYAN}logs${RESET} <module> [count]         Show local raw logs for a module"
-    echo -e "  ${CYAN}daemon-log${RESET} [count]            Show agent daemon log"
+    echo -e "  ${CYAN}daemon-log${RESET} [count]            Show sensor daemon log"
     echo
     echo -e "${BOLD}${WHITE}MANAGEMENT${RESET}"
-    echo -e "  ${CYAN}install${RESET} <url> <token> <pin>   Install agent and enroll with manager"
+    echo -e "  ${CYAN}install${RESET} <url> <token> <pin>   Install sensor and enroll with manager"
     echo -e "  ${CYAN}firewall${RESET} [status|apply]       Egress firewall of the shell honeypots"
     echo
     echo -e "${BOLD}${WHITE}SHELL${RESET}"
@@ -329,7 +329,7 @@ cmd_install() {
     fi
 
     echo
-    info "Starting Melissae Agent installation..."
+    info "Starting Melissae Sensor installation..."
     echo
 
     info "Installing prerequisites..."
@@ -396,9 +396,9 @@ cmd_install() {
     fi
     rm -f "$curl_err"
 
-    local agent_id manager_cn
-    agent_id=$(echo "$body" | jq -r '.agent_id' 2>/dev/null)
-    if [[ ! "$agent_id" =~ ^[A-Za-z0-9_-]{1,64}$ ]]; then
+    local sensor_id manager_cn
+    sensor_id=$(echo "$body" | jq -r '.sensor_id' 2>/dev/null)
+    if [[ ! "$sensor_id" =~ ^[A-Za-z0-9_-]{1,64}$ ]]; then
         error "Invalid enrollment response"
         return 1
     fi
@@ -407,48 +407,48 @@ cmd_install() {
         manager_cn=""
     fi
 
-    (umask 077; echo "$body" | jq -r '.agent_key' 2>/dev/null | base64 -d > "$CERTS_DIR/agent.key")
+    (umask 077; echo "$body" | jq -r '.sensor_key' 2>/dev/null | base64 -d > "$CERTS_DIR/sensor.key")
     echo "$body" | jq -r '.ca_crt' 2>/dev/null | base64 -d > "$CERTS_DIR/ca.crt"
-    echo "$body" | jq -r '.agent_crt' 2>/dev/null | base64 -d > "$CERTS_DIR/agent.crt"
-    chmod 600 "$CERTS_DIR/agent.key"
+    echo "$body" | jq -r '.sensor_crt' 2>/dev/null | base64 -d > "$CERTS_DIR/sensor.crt"
+    chmod 600 "$CERTS_DIR/sensor.key"
 
-    if ! openssl x509 -in "$CERTS_DIR/agent.crt" -noout 2>/dev/null; then
-        error "Invalid agent certificate received"
+    if ! openssl x509 -in "$CERTS_DIR/sensor.crt" -noout 2>/dev/null; then
+        error "Invalid sensor certificate received"
         return 1
     fi
     if ! openssl x509 -in "$CERTS_DIR/ca.crt" -noout 2>/dev/null; then
         error "Invalid CA certificate received"
         return 1
     fi
-    if ! openssl verify -CAfile "$CERTS_DIR/ca.crt" "$CERTS_DIR/agent.crt" >/dev/null 2>&1; then
-        error "Agent certificate is not signed by the received CA"
+    if ! openssl verify -CAfile "$CERTS_DIR/ca.crt" "$CERTS_DIR/sensor.crt" >/dev/null 2>&1; then
+        error "Sensor certificate is not signed by the received CA"
         return 1
     fi
     local crt_pub key_pub
-    crt_pub=$(openssl x509 -in "$CERTS_DIR/agent.crt" -noout -pubkey 2>/dev/null)
-    key_pub=$(openssl pkey -in "$CERTS_DIR/agent.key" -pubout 2>/dev/null)
+    crt_pub=$(openssl x509 -in "$CERTS_DIR/sensor.crt" -noout -pubkey 2>/dev/null)
+    key_pub=$(openssl pkey -in "$CERTS_DIR/sensor.key" -pubout 2>/dev/null)
     if [ -z "$crt_pub" ] || [ "$crt_pub" != "$key_pub" ]; then
-        error "Agent private key does not match its certificate"
+        error "Sensor private key does not match its certificate"
         return 1
     fi
 
-    success "Enrolled as '$agent_id' — certificates saved"
+    success "Enrolled as '$sensor_id' — certificates saved"
 
     info "Generating configuration..."
     mkdir -p "$DATA_DIR" "$LOGS_DIR" "$CONFIG_DIR"
     local expected_cn_line=""
     [ -n "$manager_cn" ] && expected_cn_line="  expected_cn: \"$manager_cn\""
     (umask 077; cat > "$CONFIG_FILE") << CFGEOF
-agent_id: "$agent_id"
+sensor_id: "$sensor_id"
 
 manager:
   url: "$manager_url"
   ca_cert: "$CERTS_DIR/ca.crt"
 $expected_cn_line
 
-agent:
-  cert: "$CERTS_DIR/agent.crt"
-  key: "$CERTS_DIR/agent.key"
+sensor:
+  cert: "$CERTS_DIR/sensor.crt"
+  key: "$CERTS_DIR/sensor.key"
   health_port: 8444
 
 push:
@@ -491,8 +491,8 @@ CFGEOF
     info "Testing mTLS connection to manager..."
     local test_result
     test_result=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 \
-        --cert "$CERTS_DIR/agent.crt" \
-        --key "$CERTS_DIR/agent.key" \
+        --cert "$CERTS_DIR/sensor.crt" \
+        --key "$CERTS_DIR/sensor.key" \
         --cacert "$CERTS_DIR/ca.crt" \
         "${manager_url}/api/ingest" 2>/dev/null)
 
@@ -513,12 +513,12 @@ CFGEOF
     configure_admin_ssh_port
 
     echo
-    success "Agent installation complete!"
+    success "Sensor installation complete!"
     echo
     echo -e "${CYAN}Next steps:${RESET}"
     echo -e "  1. ${WHITE}sudo usermod -aG docker $USER${RESET} then re-login"
     echo -e "  2. Review modules with ${WHITE}list${RESET}"
-    echo -e "  3. ${WHITE}start${RESET} to launch honeypots + agent daemon"
+    echo -e "  3. ${WHITE}start${RESET} to launch honeypots + sensor daemon"
     echo
 }
 
@@ -551,7 +551,7 @@ _nohup_daemon_running() {
 }
 
 _unit_daemon_running() {
-    _agent_unit_installed && systemctl is-active --quiet "$AGENT_UNIT"
+    _sensor_unit_installed && systemctl is-active --quiet "$SENSOR_UNIT"
 }
 
 daemon_running() {
@@ -560,7 +560,7 @@ daemon_running() {
 
 daemon_pid() {
     if _unit_daemon_running; then
-        systemctl show -p MainPID --value "$AGENT_UNIT" 2>/dev/null
+        systemctl show -p MainPID --value "$SENSOR_UNIT" 2>/dev/null
     else
         cat "$PID_FILE" 2>/dev/null
     fi
@@ -568,45 +568,45 @@ daemon_pid() {
 
 start_daemon() {
     if daemon_running; then
-        info "Agent daemon already running (PID $(daemon_pid))"
+        info "Sensor daemon already running (PID $(daemon_pid))"
         return 0
     fi
     if [ ! -f "$CONFIG_FILE" ]; then
-        error "Agent not configured. Run 'install' first."
+        error "Sensor not configured. Run 'install' first."
         return 1
     fi
     mkdir -p "$DATA_DIR" "$LOGS_DIR"
-    info "Starting agent daemon on host..."
+    info "Starting sensor daemon on host..."
     if [ ! -f "$VENV_PYTHON" ]; then
         error "Python venv not found. Run 'install' first."
         return 1
     fi
-    if _systemd_available && ! _agent_unit_installed; then
+    if _systemd_available && ! _sensor_unit_installed; then
         install_systemd_units
     fi
-    if _agent_unit_installed; then
+    if _sensor_unit_installed; then
         if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
             kill "$(cat "$PID_FILE")" 2>/dev/null
             sleep 2
         fi
         rm -f "$PID_FILE"
-        if sudo systemctl start "$AGENT_UNIT" && sleep 1 && systemctl is-active --quiet "$AGENT_UNIT"; then
-            success "Agent daemon started ($AGENT_UNIT, PID $(daemon_pid)) — log: daemon/agent.log"
+        if sudo systemctl start "$SENSOR_UNIT" && sleep 1 && systemctl is-active --quiet "$SENSOR_UNIT"; then
+            success "Sensor daemon started ($SENSOR_UNIT, PID $(daemon_pid)) — log: daemon/sensor.log"
             return 0
         fi
-        error "Agent daemon failed to start — check daemon/agent.log and 'journalctl -u $AGENT_UNIT'"
+        error "Sensor daemon failed to start — check daemon/sensor.log and 'journalctl -u $SENSOR_UNIT'"
         return 1
     fi
-    nohup "$VENV_PYTHON" "$WORKING_DIRECTORY/daemon/agent_daemon.py" \
+    nohup "$VENV_PYTHON" "$WORKING_DIRECTORY/daemon/sensor_daemon.py" \
         --config "$CONFIG_FILE" \
         >> "$DAEMON_LOG" 2>&1 &
     local pid=$!
     echo "$pid" > "$PID_FILE"
     sleep 1
     if kill -0 "$pid" 2>/dev/null; then
-        success "Agent daemon started (PID $pid) — log: daemon/agent.log"
+        success "Sensor daemon started (PID $pid) — log: daemon/sensor.log"
     else
-        error "Agent daemon failed to start — check daemon/agent.log"
+        error "Sensor daemon failed to start — check daemon/sensor.log"
         rm -f "$PID_FILE"
         return 1
     fi
@@ -614,17 +614,17 @@ start_daemon() {
 
 stop_daemon() {
     if ! daemon_running; then
-        info "Agent daemon not running"
+        info "Sensor daemon not running"
         return 0
     fi
     if _unit_daemon_running; then
-        info "Stopping agent daemon ($AGENT_UNIT)..."
-        sudo systemctl stop "$AGENT_UNIT"
-        _nohup_daemon_running || { success "Agent daemon stopped"; return 0; }
+        info "Stopping sensor daemon ($SENSOR_UNIT)..."
+        sudo systemctl stop "$SENSOR_UNIT"
+        _nohup_daemon_running || { success "Sensor daemon stopped"; return 0; }
     fi
     local pid
     pid=$(cat "$PID_FILE")
-    info "Stopping agent daemon (PID $pid)..."
+    info "Stopping sensor daemon (PID $pid)..."
     kill "$pid" 2>/dev/null
     local i=0
     while kill -0 "$pid" 2>/dev/null && [ $i -lt 10 ]; do
@@ -635,13 +635,13 @@ stop_daemon() {
         kill -9 "$pid" 2>/dev/null
     fi
     rm -f "$PID_FILE"
-    success "Agent daemon stopped"
+    success "Sensor daemon stopped"
 }
 
 cmd_status() {
     if ! ensure_compose_cmd; then return 1; fi
     echo
-    echo -e "${BOLD}${WHITE}   AGENT DAEMON${RESET}"
+    echo -e "${BOLD}${WHITE}   SENSOR DAEMON${RESET}"
     echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
     if daemon_running; then
         echo -e "   ${GREEN}●${RESET}  daemon                    ${DIM}PID $(daemon_pid)${RESET}"
@@ -784,7 +784,7 @@ cmd_start() {
         _ensure_shell_isolation "${services[@]}" || return 1
         info "Starting ${#services[@]} enabled services..."
         "${compose_cmd[@]}" up --detach --quiet-pull "${services[@]}" 2>&1
-        docker network rm agent_cve_isolated >/dev/null 2>&1 || true
+        docker network rm sensor_cve_isolated >/dev/null 2>&1 || true
         start_daemon
     else
         local service
@@ -935,7 +935,7 @@ PY
 
 cmd_test_connection() {
     if [ ! -f "$CONFIG_FILE" ]; then
-        error "Agent not configured. Run 'install' first."
+        error "Sensor not configured. Run 'install' first."
         return 1
     fi
 
@@ -951,8 +951,8 @@ cmd_test_connection() {
 
     local http_code
     http_code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 15 \
-        --cert "$CERTS_DIR/agent.crt" \
-        --key "$CERTS_DIR/agent.key" \
+        --cert "$CERTS_DIR/sensor.crt" \
+        --key "$CERTS_DIR/sensor.key" \
         --cacert "$CERTS_DIR/ca.crt" \
         "${manager_url}/api/ingest" 2>/dev/null)
 
@@ -972,8 +972,8 @@ cmd_test_connection() {
     info "Testing health endpoint locally..."
     local health_code
     health_code=$(curl -sk -o /dev/null -w "%{http_code}" --max-time 10 \
-        --cert "$CERTS_DIR/agent.crt" \
-        --key "$CERTS_DIR/agent.key" \
+        --cert "$CERTS_DIR/sensor.crt" \
+        --key "$CERTS_DIR/sensor.key" \
         --cacert "$CERTS_DIR/ca.crt" \
         "https://127.0.0.1:8444/health" 2>/dev/null)
 
@@ -1105,7 +1105,7 @@ main_loop() {
             firewall)        cmd_firewall "${params[@]}" ;;
             clear|cls)       clear ;;
             banner)          print_banner ;;
-            version|ver)     echo -e "${DIM}Melissae Agent v${VERSION}${RESET}" ;;
+            version|ver)     echo -e "${DIM}Melissae Sensor v${VERSION}${RESET}" ;;
             exit|quit|q)     echo -e "${DIM}Goodbye.${RESET}"; break ;;
             *)               error "Unknown command: $cmd"; echo -e "${DIM}Type 'help' for available commands${RESET}" ;;
         esac

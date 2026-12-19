@@ -219,8 +219,8 @@ function buildRuleIpQuery(ruleMql, ip) {
 function fallbackAlertQuery(alert) {
   const log = alert?.log || {}
   const parts = []
-  const agentId = alert?.agent_id || log.agent_id
-  if (agentId) parts.push(`agent_id:${agentId}`)
+  const sensorId = alert?.sensor_id || log.sensor_id
+  if (sensorId) parts.push(`sensor_id:${sensorId}`)
   if (alert?.ip || log.ip) parts.push(`ip:${alert.ip || log.ip}`)
   if (alert?.protocol || log.protocol) parts.push(`protocol:${alert.protocol || log.protocol}`)
   if (log.date) parts.push(`date:${log.date}`)

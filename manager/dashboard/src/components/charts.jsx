@@ -3,7 +3,7 @@ import { Line, Bar, Doughnut } from 'react-chartjs-2'
 import { getLogDateKey, getLogHourKey } from '../utils'
 
 // Chart components accept raw logs or pre-aggregated timeline buckets: buckets
-// carry the same date/hour/protocol/agent_id fields plus a `count` weight.
+// carry the same date/hour/protocol/sensor_id fields plus a `count` weight.
 const rowWeight = l => l.count || 1
 
 const CHART_ACCENT = '#7f8ea3'
@@ -201,24 +201,24 @@ export function ProtocolChart({ logs, onClick }) {
 }
 
 
-export function AgentBarChart({ logs, agentIds, onAgentClick }) {
+export function SensorBarChart({ logs, sensorIds, onSensorClick }) {
   const counts = useMemo(() => {
-    const byAgent = Object.fromEntries(agentIds.map(id => [id, 0]))
+    const bySensor = Object.fromEntries(sensorIds.map(id => [id, 0]))
     for (const log of logs) {
-      if (log.agent_id in byAgent) byAgent[log.agent_id] += rowWeight(log)
+      if (log.sensor_id in bySensor) bySensor[log.sensor_id] += rowWeight(log)
     }
-    return agentIds.map(id => byAgent[id])
-  }, [logs, agentIds])
+    return sensorIds.map(id => bySensor[id])
+  }, [logs, sensorIds])
   const colors = [...PROTOCOL_COLORS, '#8996aa', '#7f9b91']
 
   return (
     <Bar
       data={{
-        labels: agentIds,
+        labels: sensorIds,
         datasets: [{
           data: counts,
-          backgroundColor: agentIds.map((_, i) => colors[i % colors.length] + '40'),
-          borderColor: agentIds.map((_, i) => colors[i % colors.length]),
+          backgroundColor: sensorIds.map((_, i) => colors[i % colors.length] + '40'),
+          borderColor: sensorIds.map((_, i) => colors[i % colors.length]),
           borderWidth: 1,
           borderRadius: 6,
         }],
@@ -226,7 +226,7 @@ export function AgentBarChart({ logs, agentIds, onAgentClick }) {
       options={{
         responsive: true,
         maintainAspectRatio: false,
-        onClick: (_, elements) => { if (elements.length > 0 && onAgentClick) onAgentClick(agentIds[elements[0].index]) },
+        onClick: (_, elements) => { if (elements.length > 0 && onSensorClick) onSensorClick(sensorIds[elements[0].index]) },
         scales: {
           y: { beginAtZero: true, grid: { color: CHART_GRID }, ticks: { color: CHART_TEXT } },
           x: { grid: { display: false }, ticks: { color: CHART_TEXT, font: { size: 11 } } },

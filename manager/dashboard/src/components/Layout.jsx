@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
-import { fetchAgents, fetchAlertCounts } from '../api'
+import { fetchSensors, fetchAlertCounts } from '../api'
 import { useInspektor } from '../context/InspektorContext'
 import { FleetContext } from '../context/FleetContext'
 import CommandPalette from './CommandPalette'
@@ -15,7 +15,7 @@ const navSections = [
     items: [
       { to: '/', label: 'Overview', icon: DashboardIcon },
       { to: '/alerts', label: 'Alerts', icon: AlertIcon, badge: 'alerts' },
-      { to: '/agents', label: 'Sensors', icon: AgentIcon, badge: 'sensors' },
+      { to: '/sensors', label: 'Sensors', icon: SensorIcon, badge: 'sensors' },
     ],
   },
   {
@@ -35,7 +35,7 @@ export default function Layout({ children }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [alertBadge, setAlertBadge] = useState(0)
   const [paletteOpen, setPaletteOpen] = useState(false)
-  const [agents, setAgents] = useState([])
+  const [sensors, setSensors] = useState([])
   const [now, setNow] = useState(() => Date.now())
 
 
@@ -82,8 +82,8 @@ export default function Layout({ children }) {
     let cancelled = false
     const tick = async () => {
       try {
-        const data = await fetchAgents()
-        if (!cancelled && Array.isArray(data)) setAgents(data)
+        const data = await fetchSensors()
+        if (!cancelled && Array.isArray(data)) setSensors(data)
       } catch {
         /* ignore: best-effort */
       }
@@ -94,7 +94,7 @@ export default function Layout({ children }) {
     return () => { cancelled = true; clearInterval(t) }
   }, [])
 
-  const issues = useMemo(() => fleetIssues(agents, now), [agents, now])
+  const issues = useMemo(() => fleetIssues(sensors, now), [sensors, now])
 
   const badgeValue = key => {
     if (key === 'alerts') return alertBadge
@@ -104,7 +104,7 @@ export default function Layout({ children }) {
   }
 
   return (
-    <FleetContext.Provider value={agents}>
+    <FleetContext.Provider value={sensors}>
     <div className="min-h-screen flex">
 
       {sidebarOpen && (
@@ -248,7 +248,7 @@ function DashboardIcon({ active }) {
   )
 }
 
-function AgentIcon({ active }) {
+function SensorIcon({ active }) {
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 transition-colors ${active ? 'text-text-primary' : 'text-text-muted group-hover:text-text-secondary'}`}>
       <rect x="2" y="6" width="20" height="12" rx="2" />

@@ -1,0 +1,9 @@
+# Runtime state of an installed sensor (never committed)
+config/
+certs/
+data/
+logs/
+daemon/.venv/
+daemon/sensor.pid
+daemon/sensor.log
+__pycache__/

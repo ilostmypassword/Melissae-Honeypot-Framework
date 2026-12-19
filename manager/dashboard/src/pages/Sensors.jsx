@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { fetchAgents } from '../api'
+import { fetchSensors } from '../api'
 import { formatTimestampUTC, parseTimestampValue } from '../utils'
 import PageTabs from '../components/PageTabs'
 
@@ -28,8 +28,8 @@ function formatTime(val) {
 }
 
 
-export default function Agents() {
-  const [agents, setAgents] = useState([])
+export default function Sensors() {
+  const [sensors, setSensors] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [lastRefresh, setLastRefresh] = useState(null)
@@ -39,8 +39,8 @@ export default function Agents() {
   const load = async (showLoader = false) => {
     if (showLoader) setLoading(true)
     try {
-      const data = await fetchAgents()
-      setAgents(data)
+      const data = await fetchSensors()
+      setSensors(data)
       setLastRefresh(Date.now())
       setError(null)
     } catch (err) {
@@ -79,17 +79,17 @@ export default function Agents() {
   if (error) {
     return (
       <div className="glass-card text-verdict-malicious p-6 text-center border-verdict-malicious/20 animate-fade-in">
-        <div className="font-medium">Unable to load agents</div>
+        <div className="font-medium">Unable to load sensors</div>
         <div className="text-sm mt-1 opacity-60">{error}</div>
       </div>
     )
   }
 
-  const healthy = agents.filter(a => a.status === 'healthy').length
-  const total = agents.length
+  const healthy = sensors.filter(a => a.status === 'healthy').length
+  const total = sensors.length
 
-  const reachableAgents = agents.filter(a => a.status !== 'unreachable')
-  const allModules = reachableAgents.flatMap(a => a.last_health?.modules || [])
+  const reachableSensors = sensors.filter(a => a.status !== 'unreachable')
+  const allModules = reachableSensors.flatMap(a => a.last_health?.modules || [])
   const modulesRunning = allModules.filter(m => m.status === 'running').length
   const modulesTotal = allModules.length
 
@@ -107,18 +107,18 @@ export default function Agents() {
       />
 
 
-      {agents.length === 0 ? (
+      {sensors.length === 0 ? (
         <div className="glass-card p-12 text-center">
           <div className="text-3xl mb-3 opacity-30">⬡</div>
           <p className="text-text-secondary">No sensor registered yet</p>
           <p className="text-sm text-text-muted mt-1">
-            Use <code className="text-accent">melissae-manager.sh enroll</code> to add an agent
+            Use <code className="text-accent">melissae-manager.sh enroll</code> to add a sensor
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {agents.map(agent => (
-            <AgentCard key={agent.agent_id} agent={agent} />
+          {sensors.map(sensor => (
+            <SensorCard key={sensor.sensor_id} sensor={sensor} />
           ))}
         </div>
       )}
@@ -126,20 +126,20 @@ export default function Agents() {
   )
 }
 
-function AgentCard({ agent }) {
-  const status = agent.status || 'unknown'
+function SensorCard({ sensor }) {
+  const status = sensor.status || 'unknown'
   const dotColor = statusColors[status] || 'bg-gray-500'
   const txtColor = statusText[status] || 'text-gray-400'
   const isUnreachable = status === 'unreachable'
 
-  const health = agent.last_health || {}
+  const health = sensor.last_health || {}
   const modules = health.modules || []
   const uptime = health.uptime_seconds
   const version = health.version
   const pending = health.buffer?.pending_logs
   const oldestPending = health.buffer?.oldest_pending
   const egress = health.egress_firewall?.state
-  const lastPush = health.last_push || agent.last_push
+  const lastPush = health.last_push || sensor.last_push
 
   const running = modules.filter(m => m.status === 'running')
   const stopped = modules.filter(m => m.status !== 'running')
@@ -149,7 +149,7 @@ function AgentCard({ agent }) {
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2.5">
           <span className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
-          <span className="font-semibold text-sm text-text-primary truncate">{agent.agent_id}</span>
+          <span className="font-semibold text-sm text-text-primary truncate">{sensor.sensor_id}</span>
         </div>
         <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full border ${
           status === 'healthy'    ? 'border-verdict-benign/25 bg-verdict-benign/10 text-verdict-benign' :
@@ -165,17 +165,17 @@ function AgentCard({ agent }) {
       {isUnreachable && (
         <div className="flex items-center gap-2 text-[10px] text-verdict-malicious/80 bg-verdict-malicious/5 border border-verdict-malicious/15 rounded-lg px-3 py-2">
           <span className="shrink-0">⚠</span>
-          <span>Agent unreachable — data below is from last known check</span>
+          <span>Sensor unreachable — data below is from last known check</span>
         </div>
       )}
 
 
       <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
-        <InfoCell label="Host" value={agent.host || '—'} />
+        <InfoCell label="Host" value={sensor.host || '—'} />
         {version && <InfoCell label="Version" value={version} />}
-        <InfoCell label="Last check" value={formatTime(agent.last_check)} />
+        <InfoCell label="Last check" value={formatTime(sensor.last_check)} />
         <InfoCell label="Last push" value={formatTime(lastPush)} />
-        {agent.registered_at && <InfoCell label="Registered" value={formatTime(agent.registered_at)} />}
+        {sensor.registered_at && <InfoCell label="Registered" value={formatTime(sensor.registered_at)} />}
         {!isUnreachable && uptime != null && <InfoCell label="Uptime" value={formatUptime(uptime)} />}
         {!isUnreachable && pending != null && (
           <InfoCell
@@ -215,7 +215,7 @@ function AgentCard({ agent }) {
               return (
                 <span
                   key={m.name}
-                  title={isUnreachable ? `${m.container || m.name} — unknown (agent unreachable)` : `${m.container || m.name} — ${m.status}`}
+                  title={isUnreachable ? `${m.container || m.name} — unknown (sensor unreachable)` : `${m.container || m.name} — ${m.status}`}
                   className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-colors ${
                     isUnreachable
                       ? 'bg-gray-500/8 text-gray-500 border-gray-500/15'

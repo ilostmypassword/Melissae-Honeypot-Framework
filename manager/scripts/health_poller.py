@@ -23,7 +23,7 @@ MANAGER_KEY = os.path.join(CERTS_DIR, "certs", "manager", "manager.key")
 CA_CERT = os.path.join(CERTS_DIR, "ca.crt")
 
 TIMEOUT = 10
-# Build mTLS SSL context for agent health checks
+# Build mTLS SSL context for sensor health checks
 def create_ssl_context():
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.load_cert_chain(MANAGER_CERT, MANAGER_KEY)
@@ -33,10 +33,10 @@ def create_ssl_context():
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     return ctx
 
-def poll_agent(agent: dict, ssl_ctx: ssl.SSLContext) -> dict:
-    host = agent.get("host", "")
-    port = agent.get("health_port", 8444)
-    agent_id = agent.get("agent_id", "unknown")
+def poll_sensor(sensor: dict, ssl_ctx: ssl.SSLContext) -> dict:
+    host = sensor.get("host", "")
+    port = sensor.get("health_port", 8444)
+    sensor_id = sensor.get("sensor_id", "unknown")
     url = f"https://{host}:{port}/health"
 
     try:
@@ -50,39 +50,39 @@ def poll_agent(agent: dict, ssl_ctx: ssl.SSLContext) -> dict:
                 "error": None,
             }
     except Exception as e:
-        print(f"[health_poller] Agent {agent_id} ({host}:{port}) unreachable: {e}")
+        print(f"[health_poller] Sensor {sensor_id} ({host}:{port}) unreachable: {e}")
         return {
             "status": "unreachable",
             "last_check": datetime.now(timezone.utc).isoformat(),
             "error": str(e),
         }
 
-_AGENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+_SENSOR_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
-def purge_delivered_agent_keys(db) -> None:
+def purge_delivered_sensor_keys(db) -> None:
     now_iso = datetime.now(timezone.utc).isoformat()
     try:
         db["enrollment_tokens"].delete_many({"expires_at": {"$lte": now_iso}})
-        waiting = {d.get("agent_id") for d in db["enrollment_tokens"].find({}, {"agent_id": 1})}
-        delivered = db["agents"].find({"status": {"$nin": ["pending", None]}}, {"agent_id": 1})
-        agent_ids = [d.get("agent_id") for d in delivered]
+        waiting = {d.get("sensor_id") for d in db["enrollment_tokens"].find({}, {"sensor_id": 1})}
+        delivered = db["sensors"].find({"status": {"$nin": ["pending", None]}}, {"sensor_id": 1})
+        sensor_ids = [d.get("sensor_id") for d in delivered]
     except PyMongoError as e:
         print(f"[health_poller] key cleanup skipped: {e}")
         return
 
     certs_root = os.path.realpath(os.path.join(CERTS_DIR, "certs"))
-    for agent_id in agent_ids:
-        if not isinstance(agent_id, str) or not _AGENT_ID_RE.match(agent_id):
+    for sensor_id in sensor_ids:
+        if not isinstance(sensor_id, str) or not _SENSOR_ID_RE.match(sensor_id):
             continue
-        if agent_id in waiting or agent_id == "manager":
+        if sensor_id in waiting or sensor_id == "manager":
             continue
-        key_path = os.path.realpath(os.path.join(certs_root, agent_id, f"{agent_id}.key"))
+        key_path = os.path.realpath(os.path.join(certs_root, sensor_id, f"{sensor_id}.key"))
         if not key_path.startswith(certs_root + os.sep) or not os.path.isfile(key_path):
             continue
         try:
             os.remove(key_path)
-            print(f"[health_poller] removed delivered private key of agent {agent_id}")
+            print(f"[health_poller] removed delivered private key of sensor {sensor_id}")
         except OSError as e:
             print(f"[health_poller] cannot remove {key_path}: {e}")
 
@@ -91,13 +91,13 @@ def main():
     try:
         client = MongoClient(MONGO_URI)
         db = client[DB_NAME]
-        purge_delivered_agent_keys(db)
-        agents = list(db["agents"].find({"host": {"$exists": True}}))
+        purge_delivered_sensor_keys(db)
+        sensors = list(db["sensors"].find({"host": {"$exists": True}}))
     except PyMongoError as e:
         print(f"[health_poller] MongoDB error: {e}")
         return
 
-    if not agents:
+    if not sensors:
         return
 
     for path in [MANAGER_CERT, MANAGER_KEY, CA_CERT]:
@@ -107,20 +107,20 @@ def main():
 
     ssl_ctx = create_ssl_context()
 
-    for agent in agents:
-        agent_id = agent.get("agent_id", "")
-        if not agent_id:
+    for sensor in sensors:
+        sensor_id = sensor.get("sensor_id", "")
+        if not sensor_id:
             continue
 
-        result = poll_agent(agent, ssl_ctx)
+        result = poll_sensor(sensor, ssl_ctx)
 
         try:
-            db["agents"].update_one(
-                {"agent_id": agent_id},
+            db["sensors"].update_one(
+                {"sensor_id": sensor_id},
                 {"$set": result}
             )
         except PyMongoError as e:
-            print(f"[health_poller] Update error for {agent_id}: {e}")
+            print(f"[health_poller] Update error for {sensor_id}: {e}")
 
 if __name__ == "__main__":
     main()
