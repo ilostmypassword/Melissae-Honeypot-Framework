@@ -106,9 +106,12 @@ export default function AttackerProfile() {
             subtitle={data.sessions.length === 0
               ? 'No SSH or Telnet activity'
               : `${data.sessions.length} session${data.sessions.length > 1 ? 's' : ''} · ${commandSessions.length} with commands`}
+            bodyClass="h-[560px]"
           >
             {commandSessions.length === 0 && quietSessions.length === 0 && (
-              <p className="text-sm text-text-muted italic">This attacker never reached a shell honeypot.</p>
+              <div className="h-full flex items-center justify-center">
+                <p className="text-sm text-text-muted italic">This attacker never reached a shell honeypot.</p>
+              </div>
             )}
             <div className="space-y-3">
               {commandSessions.map((s, i) => <SessionCard key={`${s.protocol}-${s.start}`} session={s} defaultOpen={i === 0} />)}
@@ -258,7 +261,7 @@ function ExternalLink({ href, children }) {
 }
 
 
-function Section({ title, subtitle, actions, children }) {
+function Section({ title, subtitle, actions, bodyClass, children }) {
   return (
     <section className="glass-card p-5">
       <div className="flex items-start justify-between gap-3 mb-4">
@@ -268,7 +271,7 @@ function Section({ title, subtitle, actions, children }) {
         </div>
         {actions}
       </div>
-      {children}
+      {bodyClass ? <div className={`panel-scroll -mr-3 pr-1 ${bodyClass}`}>{children}</div> : children}
     </section>
   )
 }
@@ -283,6 +286,7 @@ function ScoreBreakdown({ rows, threat }) {
       subtitle={rows.length > 0
         ? `Score = Σ (rule score + 5·log₂(hits)), capped at 100 · raw total ${total.toFixed(0)}`
         : 'No detection rule matched this address'}
+      bodyClass="h-[200px]"
     >
       {rows.length > 0 ? (
         <div className="space-y-2">
@@ -520,7 +524,7 @@ function RecentEvents({ events, ip, total }) {
         </Link>
       }
     >
-      <div className="overflow-x-auto max-h-[360px] overflow-y-auto -mx-5">
+      <div className="overflow-x-auto panel-scroll h-[360px] -mx-5">
         <table className="w-full text-xs">
           <tbody>
             {latest.map((e, i) => (
@@ -611,6 +615,7 @@ function AlertsPanel({ alerts, busy, onTriage }) {
           <TriageButton disabled={busy} onClick={() => onTriage(activeIds, 'resolved')}>Resolve all</TriageButton>
         </div>
       )}
+      bodyClass="h-[300px]"
     >
       <div className="space-y-3.5">
         {alerts.map(a => {
@@ -665,6 +670,7 @@ function IocPanel({ iocs }) {
           {copied === '__all' ? '✓ Copied' : 'Copy all'}
         </button>
       }
+      bodyClass="h-[240px]"
     >
       <div className="space-y-3">
         {groups.map(([label, list]) => (
@@ -696,8 +702,8 @@ function defang(value) {
 function CredentialsPanel({ credentials }) {
   if (!credentials?.length) return null
   return (
-    <Section title="Credentials tried" subtitle={`${credentials.length} account${credentials.length > 1 ? 's' : ''}`}>
-      <div className="max-h-[260px] overflow-y-auto divide-y divide-border/40">
+    <Section title="Credentials tried" subtitle={`${credentials.length} account${credentials.length > 1 ? 's' : ''}`} bodyClass="h-[240px]">
+      <div className="divide-y divide-border/40">
         {credentials.map(c => (
           <div key={`${c.protocol}-${c.user}`} className="flex items-center gap-2 py-1.5 text-xs">
             <ProtocolTag protocol={c.protocol} />
@@ -759,7 +765,7 @@ function OtherActivity({ data }) {
     )
   }
   if (blocks.length === 0) return null
-  return <Section title="Other activity"><div className="space-y-4">{blocks}</div></Section>
+  return <Section title="Other activity" bodyClass="h-[300px]"><div className="space-y-4">{blocks}</div></Section>
 }
 
 

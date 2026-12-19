@@ -91,6 +91,11 @@
   .scrollbar-none {
     scrollbar-width: none;
   }
+
+  .panel-scroll {
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+  }
   .scrollbar-none::-webkit-scrollbar {
     display: none;
   }
