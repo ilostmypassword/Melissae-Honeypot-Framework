@@ -323,6 +323,10 @@ class HealthHandler(BaseHTTPRequestHandler):
             self._json_response(400, {'error': f'Invalid action. Allowed: {allowed_actions}'})
             return
 
+        if not isinstance(action, str) or not isinstance(module, str) or not module or len(module) > 64:
+            self._json_response(400, {'error': 'Invalid request'})
+            return
+
         if module != 'all' and not all(c.isalnum() or c in '-_' for c in module):
             self._json_response(400, {'error': 'Invalid module name'})
             return
@@ -337,7 +341,15 @@ class HealthHandler(BaseHTTPRequestHandler):
             self._json_response(200, result)
         except Exception as e:
             log.error(f"Command execution error: {e}")
-            self._json_response(500, {'error': str(e)})
+            self._json_response(500, {'error': 'Command execution failed'})
+
+    MODULE_CONTAINERS = {
+        'http': ('melissae_apache1', 'melissae_apache2', 'melissae_proxy'),
+    }
+
+    @classmethod
+    def _module_containers(cls, module: str) -> set:
+        return set(cls.MODULE_CONTAINERS.get(module, (f"melissae_{module.replace('-', '_')}",)))
 
     def _exec_compose(self, compose: list, action: str, module: str) -> dict:
         if action == 'status':
@@ -351,7 +363,7 @@ class HealthHandler(BaseHTTPRequestHandler):
                 parts = line.split('|', 1)
                 name = parts[0]
                 status = parts[1] if len(parts) > 1 else 'unknown'
-                if module != 'all' and f'melissae_{module}' != name:
+                if module != 'all' and name not in self._module_containers(module):
                     continue
                 services.append({'service': name, 'state': status})
             return {'action': 'status', 'services': services}
@@ -368,8 +380,8 @@ class HealthHandler(BaseHTTPRequestHandler):
         if module == 'all':
             targets = list(known)
         else:
-            container_name = f'melissae_{module}'
-            targets = [n for n in known if n == container_name]
+            wanted = self._module_containers(module)
+            targets = sorted(n for n in known if n in wanted)
             if not targets:
                 return {'action': action, 'module': module, 'success': False,
                         'error': 'Unknown module'}

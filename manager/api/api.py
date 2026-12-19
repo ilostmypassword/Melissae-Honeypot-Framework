@@ -290,14 +290,17 @@ def api_logs_stats():
                 "cveLogs": {"$sum": {"$cond": [{"$ifNull": ["$cve", False]}, 1, 0]}},
                 "successSSH": {"$sum": {"$cond": [{"$and": [
                     {"$eq": ["$protocol", "ssh"]},
+                    {"$ne": [{"$ifNull": ["$kind", ""]}, "command"]},
                     {"$regexMatch": {"input": {"$toLower": {"$ifNull": ["$action", ""]}}, "regex": "accepted|successful"}},
                 ]}, 1, 0]}},
                 "successFTP": {"$sum": {"$cond": [{"$and": [
                     {"$eq": ["$protocol", "ftp"]},
+                    {"$ne": [{"$ifNull": ["$kind", ""]}, "command"]},
                     {"$regexMatch": {"input": {"$toLower": {"$ifNull": ["$action", ""]}}, "regex": "successful"}},
                 ]}, 1, 0]}},
                 "successTelnet": {"$sum": {"$cond": [{"$and": [
                     {"$eq": ["$protocol", "telnet"]},
+                    {"$ne": [{"$ifNull": ["$kind", ""]}, "command"]},
                     {"$regexMatch": {"input": {"$toLower": {"$ifNull": ["$action", ""]}}, "regex": "successful|session opened"}},
                 ]}, 1, 0]}},
                 "modbusWrites": {"$sum": {"$cond": [{"$and": [
@@ -457,9 +460,12 @@ def api_logs_trends():
             "_id": {"$cond": [{"$gte": ["$timestamp", h24]}, "cur", "prev"]},
             "total": {"$sum": 1},
             "ips": {"$addToSet": "$ip"},
-            "logins": {"$sum": {"$cond": [{"$regexMatch": {
-                "input": {"$toLower": {"$ifNull": ["$action", ""]}},
-                "regex": "^(login successful|root login successful)$"}}, 1, 0]}},
+            "logins": {"$sum": {"$cond": [{"$and": [
+                {"$ne": [{"$ifNull": ["$kind", ""]}, "command"]},
+                {"$regexMatch": {
+                    "input": {"$toLower": {"$ifNull": ["$action", ""]}},
+                    "regex": "^(login successful|root login successful)$"}},
+            ]}, 1, 0]}},
         }},
     ]
     try:
@@ -1337,9 +1343,15 @@ def api_alert_groups():
                 "last_seen": {"$max": "$created_at"},
             }},
             {"$sort": {"last_seen": -1}},
-        ]))
+            {"$facet": {
+                "total": [{"$count": "n"}],
+                "rows": [{"$limit": limit}],
+            }},
+        ], allowDiskUse=True))
+        facet = rows[0] if rows else {}
+        total = (facet.get("total") or [{}])[0].get("n", 0)
         groups = []
-        for r in rows[:limit]:
+        for r in facet.get("rows") or []:
             key = r["_id"] or {}
             severities = [s for s in r.get("severities") or [] if s]
             groups.append({
@@ -1350,7 +1362,7 @@ def api_alert_groups():
                 "count": int(r.get("count", 0)),
                 "last_seen": r.get("last_seen"),
             })
-        return jsonify({"total": len(rows), "groups": groups})
+        return jsonify({"total": int(total), "groups": groups})
     except PyMongoError:
         return jsonify({"error": "Database error"}), 500
 

@@ -7,7 +7,7 @@ severity: high
 enabled: true
 schedule: "*/1 * * * *"
 lookback: 5m
-mql: 'protocol:telnet AND action:"Login failed"'
+mql: 'protocol:telnet AND action:"Login failed" AND NOT kind:command'
 group_by: ip
 threshold: 5
 score: 35

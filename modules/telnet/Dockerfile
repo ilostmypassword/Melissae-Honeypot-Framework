@@ -30,14 +30,14 @@ RUN mkdir -p /host-logs/telnet && \
 
 RUN sed -i '/pam_loginuid\|pam_securetty\|pam_lastlog/s/^/#/' /etc/pam.d/login && \
     sed -i '/^#\?\s*LOG_OK_LOGINS/d' /etc/login.defs && \
-    echo 'LOG_OK_LOGINS yes' >> /etc/login.defs
+    echo 'LOG_OK_LOGINS yes' >> /etc/login.defs && \
+    sed -i 's/^hosts:.*/hosts:          files/' /etc/nsswitch.conf
 
 RUN touch /var/log/wtmp /var/log/lastlog && \
     chmod 664 /var/log/wtmp /var/log/lastlog
 
 RUN { \
-      echo 'export REMOTE_IP=$(w -h 2>/dev/null | grep "^$(whoami)" | head -1 | awk '"'"'{print $3}'"'"')'; \
-      echo '[ -z "$REMOTE_IP" ] && export REMOTE_IP=$(ss -tn 2>/dev/null | grep ":23" | head -1 | awk '"'"'{print $5}'"'"' | cut -d: -f1)'; \
+      echo 'export REMOTE_IP=$(who -m 2>/dev/null | awk -F"[()]" "{print \$2}")'; \
       echo '[ -z "$REMOTE_IP" ] && export REMOTE_IP="unknown"'; \
       echo '_log_cmd() {'; \
       echo '    local cmd=$(history 1 | sed '"'"'s/^[ ]*[0-9]*[ ]*//'"'"')'; \

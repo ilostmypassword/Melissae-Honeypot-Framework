@@ -840,7 +840,7 @@ cmd_sensor_exec() {
     if [ $# -lt 2 ]; then
         warn "Usage: sensor-exec <sensor-name> <action> [module]"
         echo -e "${DIM}  Actions: start, stop, restart, status${RESET}"
-        echo -e "${DIM}  Module:  ssh, ftp, proxy, modbus, mqtt, telnet, all (default: all)${RESET}"
+        echo -e "${DIM}  Module:  ssh, ftp, http, modbus, mqtt, telnet, cve-2026-24061, cve-2021-41773, all (default: all)${RESET}"
         return 1
     fi
     local sensor_name="$1"

@@ -12,7 +12,8 @@ RUN useradd -m -s /bin/bash user && \
 RUN sed -i 's/PermitRootLogin prohibit-password/PermitRootLogin no/' /etc/ssh/sshd_config && \
     sed -i 's/#PasswordAuthentication yes/PasswordAuthentication yes/' /etc/ssh/sshd_config && \
     echo "PermitRootLogin no" >> /etc/ssh/sshd_config && \
-    echo "Port 22" >> /etc/ssh/sshd_config
+    echo "Port 22" >> /etc/ssh/sshd_config && \
+    echo "UseDNS no" >> /etc/ssh/sshd_config
 
 # High-precision ISO timestamps: the sensor parser dedupes on the timestamp, so
 # second-precision traditional syslog format collapses brute-force bursts into
@@ -38,8 +39,8 @@ RUN { \
     } >> /home/user/.bashrc && \
     chown user:user /home/user/.bashrc
 
-RUN printf '#!/bin/bash\nrm -f /run/rsyslogd.pid\ntouch /host-logs/ssh/sshd.log /host-logs/ssh/commands.log\nchmod 666 /host-logs/ssh/sshd.log /host-logs/ssh/commands.log\nrsyslogd\nsleep 1\nexec /usr/sbin/sshd -D\n' > /usr/local/bin/start-services.sh && \
-    chmod +x /usr/local/bin/start-services.sh
+COPY modules/ssh/start-services.sh /usr/local/bin/start-services.sh
+RUN chmod +x /usr/local/bin/start-services.sh
 
 EXPOSE 22
 
