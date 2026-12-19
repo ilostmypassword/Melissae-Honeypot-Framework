@@ -38,17 +38,17 @@ These are the open priorities for the next releases. Comment on (or open) an iss
 | Path | What lives there |
 |------|------------------|
 | `manager/` | The hive: API (Flask), dashboard (React/Vite), scoring scripts, Inspektor, `melissae-manager.sh` |
-| `manager/api/` | REST API used by the dashboard and agents |
+| `manager/api/` | REST API used by the dashboard and sensors |
 | `manager/scripts/` | Rule engine, threat intel, MQL search, log purge |
 | `manager/dashboard/` | Web UI (`npm run dev` / `npm run build`) |
 | `manager/inspektor/` | AI analyst: `skills/`, `prompts/`, `tools.py` |
-| `agent/` | Agent daemon, `docker-compose.yml`, `melissae-agent.sh` |
+| `sensor/` | Sensor daemon, `docker-compose.yml`, `melissae-sensor.sh` |
 | `modules/` | One folder per honeypot module (Dockerfile, config, logs) |
 | `rules/` | YAML detection rules (`MLSxxx.yml`) loaded by the rule engine |
 
 ## Development Setup
 
-Follow the [Quick Start](README.md#quick-start) to run a manager and at least one agent. Use dedicated, isolated machines or VMs for agents: they are meant to be attacked.
+Follow the [Quick Start](README.md#quick-start) to run a manager and at least one sensor. Use dedicated, isolated machines or VMs for sensors: they are meant to be attacked.
 
 To iterate on the dashboard without rebuilding the containers:
 
@@ -65,8 +65,8 @@ The Vite dev server proxies `/api` to `http://localhost:5000`, so the API must b
 ### A honeypot module
 
 1. Create `modules/<name>/` with its `Dockerfile` (and config if needed); write logs under `logs/`.
-2. Add the service to `agent/docker-compose.yml` (container name `melissae_<name>`).
-3. Register it in `MODULE_REGISTRY` in `agent/melissae-agent.sh` (`name|service|port|description`).
+2. Add the service to `sensor/docker-compose.yml` (container name `melissae_<name>`).
+3. Register it in `MODULE_REGISTRY` in `sensor/melissae-sensor.sh` (`name|service|port|description`).
 4. Make sure its logs are collected and parsed by the manager, and show up in the dashboard search.
 
 ### A detection rule
@@ -112,9 +112,9 @@ For large changes, open an issue first to align on the approach.
 
 ## Pull Request Process
 
-1. Fork the repository and branch off `v2.8`, named after the type and issue: `feat/54-pdf-report`, `fix/61-agent-enroll`, `doc/57-contributing`.
+1. Fork the repository and branch off `v2.8`, named after the type and issue: `feat/54-pdf-report`, `fix/61-sensor-enroll`, `doc/57-contributing`.
 2. Keep commits small and focused, with a short imperative message that references the issue, e.g. `Improve PDF report formatting (#54)`.
-3. Test end-to-end: install, enroll an agent, enable the module, check the dashboard.
+3. Test end-to-end: install, enroll a sensor, enable the module, check the dashboard.
 4. Open a PR against `v2.8` that includes:
    - what changed and the linked issue (`Closes #<number>`)
    - for modules: the protocol/port used and a sample log entry

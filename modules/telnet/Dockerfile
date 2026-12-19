@@ -20,7 +20,7 @@ RUN rm -f /usr/bin/apt /usr/bin/apt-get /usr/bin/dpkg 2>/dev/null || true
 
 RUN rm -f /usr/bin/zsh /usr/bin/fish /usr/bin/csh 2>/dev/null || true
 
-# High-precision ISO timestamps (required by the agent parser's telnet patterns)
+# High-precision ISO timestamps (required by the sensor parser's telnet patterns)
 RUN sed -i '/imklog/s/^/#/' /etc/rsyslog.conf && \
     sed -i '/^\$ActionFileDefaultTemplate/s/^/#/' /etc/rsyslog.conf
 

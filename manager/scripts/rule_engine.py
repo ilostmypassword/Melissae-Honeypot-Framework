@@ -233,7 +233,7 @@ def _log_unique_id(log: Dict) -> str:
 
 
 # Fetch logs newer than (now - lookback), by event time OR arrival time: a log
-# that reaches the manager after an agent backlog has an old event timestamp
+# that reaches the manager after a sensor backlog has an old event timestamp
 # but must still get one evaluation pass (alert ids make re-evaluation
 # idempotent). Uses date+hour fallback.
 def _fetch_logs(db, lookback: timedelta) -> List[Dict]:
@@ -322,7 +322,7 @@ def execute_rule(rule: Dict, db, now: datetime,
                 "group_by": group_field,
                 "group_value": group_value,
                 "ip": log.get("ip"),
-                "agent_id": log.get("agent_id"),
+                "sensor_id": log.get("sensor_id"),
                 "protocol": log.get("protocol"),
                 "log_id": log_uid,
                 "log": {
@@ -336,7 +336,7 @@ def execute_rule(rule: Dict, db, now: datetime,
                     "date":       log.get("date"),
                     "hour":       log.get("hour"),
                     "timestamp":  log.get("timestamp"),
-                    "agent_id":   log.get("agent_id"),
+                    "sensor_id":   log.get("sensor_id"),
                 },
                 "detected_at": now_iso,
                 "updated_at":  now_iso,
@@ -418,7 +418,7 @@ def _ensure_indexes(db) -> None:
     try:
         db["logs"].create_index([("timestamp", -1)])
         db["logs"].create_index([("ingested_at", -1)])
-        db["logs"].create_index([("agent_id", 1), ("timestamp", -1)])
+        db["logs"].create_index([("sensor_id", 1), ("timestamp", -1)])
         db["logs"].create_index("protocol")
         db["logs"].create_index("ip")
         db["alerts"].create_index("ip")

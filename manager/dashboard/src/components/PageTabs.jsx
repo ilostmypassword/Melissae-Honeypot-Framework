@@ -5,7 +5,7 @@ import ScopeBar from './ScopeBar'
 
 export default function PageHeader({ title, tabs, meta, children }) {
   const location = useLocation()
-  const agents = useFleet()
+  const sensors = useFleet()
   const scoped = isScopedPath(location.pathname)
   return (
     <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-x-6 gap-y-3 border-b border-border lg:min-h-[52px]">
@@ -36,7 +36,7 @@ export default function PageHeader({ title, tabs, meta, children }) {
         <div className="pb-2.5 flex items-center gap-3 flex-wrap lg:justify-end">
           {meta && <span className="text-xs text-text-muted">{meta}</span>}
           {children}
-          {scoped && <ScopeBar agents={agents} />}
+          {scoped && <ScopeBar sensors={sensors} />}
         </div>
       )}
     </div>

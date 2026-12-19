@@ -1,13 +1,13 @@
 
-agent_id: "agent-01"
+sensor_id: "sensor-01"
 
 manager:
   url: "https://manager.example.com:8443"
   ca_cert: "/etc/melissae/certs/ca.crt"
 
-agent:
-  cert: "/etc/melissae/certs/agent.crt"
-  key: "/etc/melissae/certs/agent.key"
+sensor:
+  cert: "/etc/melissae/certs/sensor.crt"
+  key: "/etc/melissae/certs/sensor.key"
   health_port: 8444
 
 push:

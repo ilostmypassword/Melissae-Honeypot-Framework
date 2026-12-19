@@ -3,11 +3,11 @@ const API_BASE = '/api'
 const WRITE_HEADERS = { 'X-Melissae-Request': '1' }
 const JSON_WRITE_HEADERS = { ...WRITE_HEADERS, 'Content-Type': 'application/json' }
 
-// Fetch paginated logs (accepts an agent_id string or { agent_id, log_id })
+// Fetch paginated logs (accepts a sensor_id string or { sensor_id, log_id })
 export async function fetchLogs(opts = {}) {
-  const options = typeof opts === 'string' ? { agent_id: opts } : (opts || {})
+  const options = typeof opts === 'string' ? { sensor_id: opts } : (opts || {})
   const params = new URLSearchParams()
-  if (options.agent_id) params.set('agent_id', options.agent_id)
+  if (options.sensor_id) params.set('sensor_id', options.sensor_id)
   if (options.log_id) params.set('log_id', options.log_id)
   if (options.limit) params.set('limit', options.limit)
   if (options.skip) params.set('skip', options.skip)
@@ -28,8 +28,8 @@ export async function fetchLogStats(filters = {}) {
   return res.json()
 }
 
-// Fetch date × hour × protocol × agent buckets aggregated server-side over all
-// logs. Bucket rows look like logs ({ date, hour, protocol, agent_id }) plus a
+// Fetch date × hour × protocol × sensor buckets aggregated server-side over all
+// logs. Bucket rows look like logs ({ date, hour, protocol, sensor_id }) plus a
 // `count` weight, so chart components accept them directly.
 export async function fetchLogTimeline(filters = {}) {
   const params = new URLSearchParams()
@@ -64,24 +64,24 @@ async function getJson(path, params) {
   return data
 }
 
-export function fetchThreats({ agent_id, range, verdict } = {}) {
-  return getJson('/threats', { agent_id, range, verdict })
+export function fetchThreats({ sensor_id, range, verdict } = {}) {
+  return getJson('/threats', { sensor_id, range, verdict })
 }
 
-export function searchLogs({ q, agent_id, range, limit, skip, order } = {}) {
-  return getJson('/logs/search', { q, agent_id, range, limit, skip, order })
+export function searchLogs({ q, sensor_id, range, limit, skip, order } = {}) {
+  return getJson('/logs/search', { q, sensor_id, range, limit, skip, order })
 }
 
-export function logsExportUrl({ q, agent_id, range } = {}) {
-  return `${API_BASE}/logs/export${query({ q, agent_id, range })}`
+export function logsExportUrl({ q, sensor_id, range } = {}) {
+  return `${API_BASE}/logs/export${query({ q, sensor_id, range })}`
 }
 
-export function fetchTrends({ agent_id } = {}) {
-  return getJson('/logs/trends', { agent_id })
+export function fetchTrends({ sensor_id } = {}) {
+  return getJson('/logs/trends', { sensor_id })
 }
 
-export function fetchInsights({ agent_id, range } = {}) {
-  return getJson('/insights', { agent_id, range })
+export function fetchInsights({ sensor_id, range } = {}) {
+  return getJson('/insights', { sensor_id, range })
 }
 
 export function fetchAttacker(ip) {
@@ -139,8 +139,8 @@ export async function sendInspektorChat(message, history = []) {
 }
 
 
-export async function fetchAgents() {
-  const res = await fetch(`${API_BASE}/agents`)
+export async function fetchSensors() {
+  const res = await fetch(`${API_BASE}/sensors`)
   if (!res.ok) throw new Error(`API error ${res.status}`)
   return res.json()
 }

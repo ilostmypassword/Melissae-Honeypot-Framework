@@ -6,7 +6,7 @@ Telnet botnets, "any ICS tampering", "who wrote to the PLC", "MQTT abuse".
 ## Procedure
 
 1. Call `get_log_overview` to see how much `modbus`, `mqtt` and `telnet` traffic
-   exists and which agents carry it. No events on these protocols means the
+   exists and which sensors carry it. No events on these protocols means the
    sensors are quiet there; say so.
 2. Call `get_recent_alerts` and keep the relevant rules: MLS007 (Modbus write),
    MLS014 (MQTT publish / wildcard subscribe), MLS001 / MLS011 / MLS013 (Telnet).
@@ -28,7 +28,7 @@ Telnet botnets, "any ICS tampering", "who wrote to the PLC", "MQTT abuse".
 
 ## Output format
 
-* **Exposure line:** events per ICS/IoT protocol and which agents saw them.
+* **Exposure line:** events per ICS/IoT protocol and which sensors saw them.
 * **Findings:** table `IP | Protocol | What they did | Rule | Severity`.
 * **Assessment:** 1 to 2 sentences on intent (recon, tampering, botnet infection).
 * **Recommended action:** 1 to 2 bullets, only if warranted.

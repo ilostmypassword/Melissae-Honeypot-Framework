@@ -202,7 +202,7 @@ function Header({ data, threat, score, onSearch }) {
             <span title={formatTimestampUTC(data.first_seen)}>first {timeAgo(data.first_seen)}</span>
             <span title={formatTimestampUTC(data.last_seen)}>last {timeAgo(data.last_seen)}</span>
             <span>{formatNumber(data.total_events)} events</span>
-            {data.agents.length > 0 && <span>sensors: {data.agents.join(', ')}</span>}
+            {data.sensors.length > 0 && <span>sensors: {data.sensors.join(', ')}</span>}
           </div>
           <div className="flex flex-wrap gap-1 mt-2">
             {data.protocols.map(p => <ProtocolTag key={p} protocol={p} />)}
@@ -411,7 +411,7 @@ function SessionCard({ session, defaultOpen }) {
     setRevealed(cmds.length)
   }
 
-  const host = session.agents[0] || 'honeypot'
+  const host = session.sensors[0] || 'honeypot'
   return (
     <div className="rounded-xl border border-border bg-surface-tertiary/40 overflow-hidden">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
@@ -527,7 +527,7 @@ function RecentEvents({ events, ip, total }) {
               <tr key={i} className="border-b border-border/30">
                 <td className="px-5 py-1.5 font-mono text-text-muted whitespace-nowrap">{formatTimestampUTC(e.timestamp).replace(' UTC', '')}</td>
                 <td className="px-2 py-1.5"><ProtocolTag protocol={e.protocol} /></td>
-                <td className="px-2 py-1.5 font-mono text-text-muted whitespace-nowrap">{e.agent_id || ''}</td>
+                <td className="px-2 py-1.5 font-mono text-text-muted whitespace-nowrap">{e.sensor_id || ''}</td>
                 <td className="px-2 py-1.5 font-mono text-text-secondary whitespace-nowrap">{e.user || ''}</td>
                 <td className="px-2 py-1.5 pr-5 text-text-primary break-all">
                   {e.action}

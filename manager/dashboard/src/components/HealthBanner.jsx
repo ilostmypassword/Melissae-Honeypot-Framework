@@ -6,28 +6,28 @@ const BUFFER_WARN = 10_000
 const POLLER_STALE_MS = 5 * 60_000
 const DISMISS_KEY = 'melissae.health.dismissed'
 
-export function fleetIssues(agents, now = Date.now()) {
+export function fleetIssues(sensors, now = Date.now()) {
   const issues = []
-  const active = (agents || []).filter(a => a.status !== 'pending' && a.status !== 'enrolled')
+  const active = (sensors || []).filter(a => a.status !== 'pending' && a.status !== 'enrolled')
   for (const a of active) {
     const h = a.last_health || {}
     if (a.status === 'unreachable') {
-      issues.push({ level: 'critical', agent: a.agent_id, text: `${a.agent_id} is unreachable` })
+      issues.push({ level: 'critical', sensor: a.sensor_id, text: `${a.sensor_id} is unreachable` })
       continue
     }
     if (a.status === 'degraded') {
       const stopped = (h.modules || []).filter(m => m.status !== 'running').map(m => m.name)
       issues.push({
-        level: 'warning', agent: a.agent_id,
-        text: `${a.agent_id} is degraded${stopped.length ? ` (${stopped.join(', ')} stopped)` : ''}`,
+        level: 'warning', sensor: a.sensor_id,
+        text: `${a.sensor_id} is degraded${stopped.length ? ` (${stopped.join(', ')} stopped)` : ''}`,
       })
     }
     const pending = h.buffer?.pending_logs
     if (Number.isFinite(pending) && pending > BUFFER_WARN) {
-      issues.push({ level: 'warning', agent: a.agent_id, text: `${a.agent_id} holds ${formatNumber(pending)} unsent logs` })
+      issues.push({ level: 'warning', sensor: a.sensor_id, text: `${a.sensor_id} holds ${formatNumber(pending)} unsent logs` })
     }
     if (h.egress_firewall?.state === 'inactive') {
-      issues.push({ level: 'critical', agent: a.agent_id, text: `${a.agent_id}: egress firewall inactive, attacker shells can reach the internet` })
+      issues.push({ level: 'critical', sensor: a.sensor_id, text: `${a.sensor_id}: egress firewall inactive, attacker shells can reach the internet` })
     }
   }
   const lastChecks = active.map(a => timestampToMs(a.last_check)).filter(Number.isFinite)
@@ -66,7 +66,7 @@ export default function HealthBanner({ issues }) {
         {issues.slice(0, 3).map(i => i.text).join(' · ')}
         {issues.length > 3 && ` · +${issues.length - 3} more`}
       </div>
-      <Link to="/agents" className="shrink-0 font-semibold underline underline-offset-2 hover:opacity-80">Sensors</Link>
+      <Link to="/sensors" className="shrink-0 font-semibold underline underline-offset-2 hover:opacity-80">Sensors</Link>
       <button onClick={dismiss} className="shrink-0 opacity-70 hover:opacity-100" aria-label="Dismiss until it changes">✕</button>
     </div>
   )

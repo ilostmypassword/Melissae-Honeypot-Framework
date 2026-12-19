@@ -14,7 +14,7 @@ KILLCHAIN_LIMIT: int = 200
 
 _VALID_VERDICTS = {"malicious", "suspicious", "benign"}
 _ALLOWED_LOG_FIELDS = {
-    "ip", "protocol", "action", "path", "user", "user-agent", "agent_id", "cve",
+    "ip", "protocol", "action", "path", "user", "user-agent", "sensor_id", "cve",
 }
 _SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 _MAX_LIST = 100
@@ -130,7 +130,7 @@ def list_threats(verdict: str = "", limit: int = 20) -> str:
 def get_threat(ip: str) -> str:
     """Return the full threat record for a single attacker IP: score, verdict,
     geolocation, matched detection rules (id, name, severity, score, count),
-    MITRE techniques, tags, agents that saw it, first/last seen, and the
+    MITRE techniques, tags, sensors that saw it, first/last seen, and the
     analyst's note on this IP when the operator wrote one. Use this for a deep
     dive on a specific IP."""
     if DB is None:
@@ -188,7 +188,7 @@ def get_killchain(ip: str) -> str:
 @tool
 def get_recent_alerts(limit: int = 30) -> str:
     """Return the most recent detection alerts across the whole platform
-    (rule id/name, severity, score, ip, agent, MITRE, created_at). Use this to
+    (rule id/name, severity, score, ip, sensor, MITRE, created_at). Use this to
     see what is firing right now."""
     if DB is None:
         return "Database unavailable."
@@ -202,7 +202,7 @@ def get_recent_alerts(limit: int = 30) -> str:
             .find(
                 {},
                 {"_id": 0, "rule_id": 1, "rule_name": 1, "severity": 1,
-                 "score": 1, "ip": 1, "agent_id": 1, "mitre": 1, "created_at": 1},
+                 "score": 1, "ip": 1, "sensor_id": 1, "mitre": 1, "created_at": 1},
             )
             .sort("created_at", -1)
             .limit(lim)
@@ -216,7 +216,7 @@ def get_recent_alerts(limit: int = 30) -> str:
 def search_logs(field: str, value: str, limit: int = 25) -> str:
     """Search raw honeypot logs by an exact field match and return matching
     events. Allowed fields: ip, protocol, action, path, user, user-agent,
-    agent_id, cve. Use this to investigate a specific indicator (e.g. a username, a
+    sensor_id, cve. Use this to investigate a specific indicator (e.g. a username, a
     URL path or a protocol)."""
     if DB is None:
         return "Database unavailable."
@@ -233,7 +233,7 @@ def search_logs(field: str, value: str, limit: int = 25) -> str:
             .find(
                 {f: str(value)},
                 {"_id": 0, "timestamp": 1, "ip": 1, "protocol": 1, "action": 1,
-                 "path": 1, "user": 1, "user-agent": 1, "agent_id": 1, "cve": 1},
+                 "path": 1, "user": 1, "user-agent": 1, "sensor_id": 1, "cve": 1},
             )
             .sort("timestamp", -1)
             .limit(lim)
@@ -246,17 +246,17 @@ def search_logs(field: str, value: str, limit: int = 25) -> str:
 
 
 @tool
-def get_agents() -> str:
-    """Return the list of registered honeypot agents and their health status
-    (agent_id, status, last_seen, enabled modules). Use this to know where the
+def get_sensors() -> str:
+    """Return the list of registered honeypot sensors and their health status
+    (sensor_id, status, last_seen, enabled modules). Use this to know where the
     activity is coming from across the deployment."""
     if DB is None:
         return "Database unavailable."
     try:
         docs = list(
-            DB["agents"].find(
+            DB["sensors"].find(
                 {},
-                {"_id": 0, "agent_id": 1, "status": 1, "last_seen": 1,
+                {"_id": 0, "sensor_id": 1, "status": 1, "last_seen": 1,
                  "host": 1, "modules": 1},
             )
         )
@@ -270,11 +270,11 @@ def get_log_overview(top_ips: int = 15) -> str:
     """Summarize the RAW `logs` collection — the ground-truth SUPERSET of every
     event the sensors captured, including sources not (yet) scored into `threats`.
     Returns total events, the number of DISTINCT source IPs actually seen, a
-    per-protocol breakdown, a per-agent breakdown, and the busiest source IPs
+    per-protocol breakdown, a per-sensor breakdown, and the busiest source IPs
     (each flagged `tracked_in_threats` true/false). Use this in briefings and
     whenever you need to know what the hive has truly seen — never rely on
     `threats` or `total_tracked_ips` alone to judge how much activity exists or
-    whether an agent is silent."""
+    whether a sensor is silent."""
     if DB is None:
         return "Database unavailable."
     try:
@@ -288,8 +288,8 @@ def get_log_overview(top_ips: int = 15) -> str:
             {"$group": {"_id": "$protocol", "count": {"$sum": 1}}},
             {"$sort": {"count": -1}},
         ]))
-        by_agent = list(logs.aggregate([
-            {"$group": {"_id": "$agent_id", "count": {"$sum": 1}}},
+        by_sensor = list(logs.aggregate([
+            {"$group": {"_id": "$sensor_id", "count": {"$sum": 1}}},
             {"$sort": {"count": -1}},
         ]))
         top = list(logs.aggregate([
@@ -297,7 +297,7 @@ def get_log_overview(top_ips: int = 15) -> str:
                 "_id": "$ip",
                 "events": {"$sum": 1},
                 "protocols": {"$addToSet": "$protocol"},
-                "agents": {"$addToSet": "$agent_id"},
+                "sensors": {"$addToSet": "$sensor_id"},
             }},
             {"$sort": {"events": -1}},
             {"$limit": n},
@@ -320,13 +320,13 @@ def get_log_overview(top_ips: int = 15) -> str:
         "tracked_in_threats": len(tracked),
         "untracked_source_ips": max(distinct_ips - len(tracked), 0),
         "by_protocol": {(d.get("_id") or "unknown"): d["count"] for d in by_protocol},
-        "by_agent": {(d.get("_id") or "unknown"): d["count"] for d in by_agent},
+        "by_sensor": {(d.get("_id") or "unknown"): d["count"] for d in by_sensor},
         "top_source_ips": [
             {
                 "ip": d.get("_id"),
                 "events": d["events"],
                 "protocols": [p for p in (d.get("protocols") or []) if p],
-                "agents": [a for a in (d.get("agents") or []) if a],
+                "sensors": [a for a in (d.get("sensors") or []) if a],
                 "tracked_in_threats": d.get("_id") in tracked,
             }
             for d in top
@@ -416,7 +416,7 @@ TOOLS = [
     get_killchain,
     get_recent_alerts,
     search_logs,
-    get_agents,
+    get_sensors,
     get_log_overview,
     get_skill,
 ]

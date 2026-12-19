@@ -19,7 +19,7 @@ def _group_stage() -> Dict:
         "count": {"$sum": 1},
         "first_seen": {"$min": "$timestamp"},
         "last_seen": {"$max": "$timestamp"},
-        "agents": {"$addToSet": "$agent_id"},
+        "sensors": {"$addToSet": "$sensor_id"},
         "protocols": {"$addToSet": "$protocol"},
     }}
 
@@ -52,7 +52,7 @@ def rebuild(db) -> bool:
                     "$max": {"count": row["count"], "last_seen": row["last_seen"]},
                     "$min": {"first_seen": row["first_seen"]},
                     "$addToSet": {
-                        "agents": {"$each": [a for a in row.get("agents") or [] if a]},
+                        "sensors": {"$each": [a for a in row.get("sensors") or [] if a]},
                         "protocols": {"$each": [p for p in row.get("protocols") or [] if p]},
                     },
                 },

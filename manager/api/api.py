@@ -21,7 +21,7 @@ CORS(app, resources={r"/api/*": {"origins": [o.strip() for o in _cors_origins.sp
 
 CSRF_HEADER = "X-Melissae-Request"
 CSRF_EXEMPT_PATHS = {"/api/ingest", "/api/enroll"}
-RESERVED_AGENT_IDS = {"manager", "ca", "crl"}
+RESERVED_SENSOR_IDS = {"manager", "ca", "crl"}
 
 
 @app.before_request
@@ -63,7 +63,7 @@ def _sanitize_str(val, max_len=MAX_FIELD_LEN):
 
 MAX_LOG_KEYS = 32
 _LOG_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-_SERVER_LOG_KEYS = {"_id", "hash", "agent_id", "ingested_at"}
+_SERVER_LOG_KEYS = {"_id", "hash", "sensor_id", "ingested_at"}
 
 
 def _sanitize_log_entry(entry):
@@ -96,14 +96,14 @@ def _update_ip_stats(db, inserted_docs):
         if not isinstance(ip, str) or not ip:
             continue
         s = per_ip.setdefault(ip, {"count": 0, "first": None, "last": None,
-                                   "agents": set(), "protocols": set()})
+                                   "sensors": set(), "protocols": set()})
         s["count"] += 1
         ts = doc.get("timestamp")
         if isinstance(ts, str):
             s["first"] = ts if s["first"] is None or ts < s["first"] else s["first"]
             s["last"] = ts if s["last"] is None or ts > s["last"] else s["last"]
-        if doc.get("agent_id"):
-            s["agents"].add(doc["agent_id"])
+        if doc.get("sensor_id"):
+            s["sensors"].add(doc["sensor_id"])
         if isinstance(doc.get("protocol"), str) and doc["protocol"]:
             s["protocols"].add(doc["protocol"])
     if not per_ip:
@@ -112,7 +112,7 @@ def _update_ip_stats(db, inserted_docs):
     for ip, s in per_ip.items():
         update = {
             "$inc": {"count": s["count"]},
-            "$addToSet": {"agents": {"$each": sorted(s["agents"])},
+            "$addToSet": {"sensors": {"$each": sorted(s["sensors"])},
                           "protocols": {"$each": sorted(s["protocols"])}},
         }
         if s["first"] is not None:
@@ -208,9 +208,9 @@ def _build_alert_query(args):
         except ValueError:
             raise ValueError("Invalid IP")
 
-    agent_id = args.get("agent_id")
-    if agent_id:
-        query["agent_id"] = _sanitize_str(agent_id, 64)
+    sensor_id = args.get("sensor_id")
+    if sensor_id:
+        query["sensor_id"] = _sanitize_str(sensor_id, 64)
 
     from_dt = _range_start(args)
     if from_dt:
@@ -232,9 +232,9 @@ def _range_start(args):
 
 def _build_log_stats_query(args):
     query = {}
-    agent_id = args.get("agent_id")
-    if agent_id:
-        query["agent_id"] = _sanitize_str(agent_id, 64)
+    sensor_id = args.get("sensor_id")
+    if sensor_id:
+        query["sensor_id"] = _sanitize_str(sensor_id, 64)
     from_dt = _range_start(args)
     if from_dt:
         query["timestamp"] = {"$gte": _format_utc_iso(from_dt)}
@@ -245,9 +245,9 @@ def api_logs():
     try:
         db = get_db()
         query = {}
-        agent_id = request.args.get("agent_id")
-        if agent_id:
-            query["agent_id"] = _sanitize_str(agent_id, 64)
+        sensor_id = request.args.get("sensor_id")
+        if sensor_id:
+            query["sensor_id"] = _sanitize_str(sensor_id, 64)
         log_id = request.args.get("log_id")
         if log_id:
             cleaned = _sanitize_str(log_id, 128)
@@ -353,7 +353,7 @@ def api_logs_timeline():
                     "date": "$date",
                     "hour": {"$substrBytes": [{"$ifNull": ["$hour", "00"]}, 0, 2]},
                     "protocol": {"$ifNull": ["$protocol", "other"]},
-                    "agent_id": {"$ifNull": ["$agent_id", ""]},
+                    "sensor_id": {"$ifNull": ["$sensor_id", ""]},
                 },
                 "count": {"$sum": 1},
             }},
@@ -369,7 +369,7 @@ def api_logs_timeline():
                 "date": date,
                 "hour": f"{hour2}:00:00",
                 "protocol": key.get("protocol") or "other",
-                "agent_id": key.get("agent_id") or None,
+                "sensor_id": key.get("sensor_id") or None,
                 "count": int(row.get("count", 0)),
             })
         return jsonify({"buckets": buckets})
@@ -448,9 +448,9 @@ def api_logs_trends():
     now = datetime.now(timezone.utc)
     h24 = _format_utc_iso(now - timedelta(hours=24))
     query = {"timestamp": {"$gte": _format_utc_iso(now - timedelta(hours=48))}}
-    agent_id = request.args.get("agent_id")
-    if agent_id:
-        query["agent_id"] = _sanitize_str(agent_id, 64)
+    sensor_id = request.args.get("sensor_id")
+    if sensor_id:
+        query["sensor_id"] = _sanitize_str(sensor_id, 64)
     pipeline = [
         {"$match": query},
         {"$group": {
@@ -490,8 +490,8 @@ def _top(field, limit, match=None):
 
 def _threat_scope(args):
     scope = {}
-    if args.get("agent_id"):
-        scope["agents"] = _sanitize_str(args["agent_id"], 64)
+    if args.get("sensor_id"):
+        scope["sensors"] = _sanitize_str(args["sensor_id"], 64)
     from_dt = _range_start(args)
     if from_dt:
         scope["last_seen"] = {"$gte": _format_utc_iso(from_dt)}
@@ -508,7 +508,7 @@ def api_insights():
             "users": _top("user", 20, {"protocol": {"$in": ["ssh", "ftp", "telnet"]},
                                        "user": {"$type": "string", "$ne": ""}}),
             "paths": _top("path", 10, {**http, "path": {"$type": "string", "$ne": ""}}),
-            "agents": _top("user-agent", 10, {**http, "user-agent": {"$type": "string", "$ne": ""}}),
+            "user_agents": _top("user-agent", 10, {**http, "user-agent": {"$type": "string", "$ne": ""}}),
             "methods": _top("action", 8, http),
         }},
     ]
@@ -546,7 +546,7 @@ def api_insights():
             "top_ips": top_ips,
             "top_users": _ranked(facets.get("users", [])),
             "http_paths": _ranked(facets.get("paths", [])),
-            "http_user_agents": _ranked(facets.get("agents", [])),
+            "http_user_agents": _ranked(facets.get("user_agents", [])),
             "http_methods": _ranked(facets.get("methods", [])),
             "countries": countries,
         })
@@ -615,15 +615,15 @@ def _build_sessions(events):
             continue
         s = current.get(proto)
         if s is None or dt - s["end"] > SESSION_GAP:
-            s = {"protocol": proto, "start": dt, "end": dt, "users": set(), "agents": set(),
+            s = {"protocol": proto, "start": dt, "end": dt, "users": set(), "sensors": set(),
                  "failed_logins": 0, "successful_logins": 0, "commands": []}
             current[proto] = s
             sessions.append(s)
         s["end"] = max(s["end"], dt)
         if ev.get("user"):
             s["users"].add(ev["user"])
-        if ev.get("agent_id"):
-            s["agents"].add(ev["agent_id"])
+        if ev.get("sensor_id"):
+            s["sensors"].add(ev["sensor_id"])
         action = str(ev.get("action") or "")
         if _is_command(ev):
             s["commands"].append({"timestamp": _format_utc_iso(dt), "command": action,
@@ -633,7 +633,7 @@ def _build_sessions(events):
         else:
             s["failed_logins"] += 1
     return [{**s, "start": _format_utc_iso(s["start"]), "end": _format_utc_iso(s["end"]),
-             "users": sorted(s["users"]), "agents": sorted(s["agents"])} for s in sessions]
+             "users": sorted(s["users"]), "sensors": sorted(s["sensors"])} for s in sessions]
 
 
 def _score_breakdown(threat):
@@ -676,7 +676,7 @@ def _profile_alerts(db, ip):
 
 
 def _profile_activity(events):
-    credentials, http_paths, http_agents, files, mqtt = {}, {}, {}, {}, {}
+    credentials, http_paths, http_user_agents, files, mqtt = {}, {}, {}, {}, {}
     modbus_writes, commands = 0, []
     for ev in events:
         proto = ev.get("protocol")
@@ -694,7 +694,7 @@ def _profile_activity(events):
             if ev.get("path"):
                 http_paths[ev["path"]] = http_paths.get(ev["path"], 0) + 1
             if ev.get("user-agent"):
-                http_agents[ev["user-agent"]] = http_agents.get(ev["user-agent"], 0) + 1
+                http_user_agents[ev["user-agent"]] = http_user_agents.get(ev["user-agent"], 0) + 1
         elif proto == "ftp" and re.match(r"(PUT|GET|DELETE|MKDIR|RMDIR|RENAME (FROM|TO)|APPEND|SITE)\b", action):
             files[action] = files.get(action, 0) + 1
         elif proto == "modbus" and "write" in action.lower():
@@ -704,7 +704,7 @@ def _profile_activity(events):
     creds = sorted(credentials.values(), key=lambda c: (not c["success"], -c["attempts"], c["user"]))
     return {
         "credentials": creds[:50],
-        "http": {"paths": _ranked_counts(http_paths, 10), "user_agents": _ranked_counts(http_agents, 5)},
+        "http": {"paths": _ranked_counts(http_paths, 10), "user_agents": _ranked_counts(http_user_agents, 5)},
         "ftp_files": _ranked_counts(files, 20),
         "modbus_writes": modbus_writes,
         "mqtt": _ranked_counts(mqtt, 10),
@@ -751,7 +751,7 @@ def api_attacker_profile(ip):
             "total_events": total_events,
             "events": events,
             "events_truncated": total_events > len(events),
-            "agents": sorted(set(stats.get("agents") or threat.get("agents") or [])),
+            "sensors": sorted(set(stats.get("sensors") or threat.get("sensors") or [])),
             "protocols": sorted(set(stats.get("protocols") or threat.get("protocols") or [])),
             "alerts": _profile_alerts(db, ip),
             "sessions": _build_sessions(events),
@@ -943,16 +943,16 @@ def api_ingest():
     if not data or not isinstance(data, dict):
         return jsonify({"error": "Invalid JSON body"}), 400
 
-    agent_id = data.get("agent_id", "")
+    sensor_id = data.get("sensor_id", "")
     batch = data.get("batch", [])
 
-    if agent_id != client_cn:
-        return jsonify({"error": "agent_id does not match certificate CN"}), 403
+    if sensor_id != client_cn:
+        return jsonify({"error": "sensor_id does not match certificate CN"}), 403
 
     try:
         db = get_db()
-        if not db["agents"].find_one({"agent_id": agent_id}, {"_id": 1}):
-            return jsonify({"error": "Agent not registered"}), 403
+        if not db["sensors"].find_one({"sensor_id": sensor_id}, {"_id": 1}):
+            return jsonify({"error": "Sensor not registered"}), 403
     except PyMongoError:
         return jsonify({"error": "Database error"}), 500
 
@@ -985,13 +985,13 @@ def api_ingest():
             if not _normalize_log_timestamp(sanitized):
                 continue
 
-            sanitized["agent_id"] = _sanitize_str(agent_id, 64)
+            sanitized["sensor_id"] = _sanitize_str(sensor_id, 64)
             # Arrival time, distinct from the event timestamp: the rule engine
             # uses it to evaluate logs that reach the manager after a backlog
             sanitized["ingested_at"] = ingested_at
 
             uid = hashlib.sha256(
-                f"{sanitized['agent_id']}|{_compute_uid(sanitized)}".encode("utf-8")
+                f"{sanitized['sensor_id']}|{_compute_uid(sanitized)}".encode("utf-8")
             ).hexdigest()
             if uid in seen:
                 duplicates += 1
@@ -1014,8 +1014,8 @@ def api_ingest():
             inserted = [docs[i] for i in sorted(result.upserted_ids or {})]
             _update_ip_stats(db, inserted)
 
-        db["agents"].update_one(
-            {"agent_id": agent_id},
+        db["sensors"].update_one(
+            {"sensor_id": sensor_id},
             {"$set": {"last_push": datetime.now(timezone.utc).isoformat()}},
         )
 
@@ -1174,11 +1174,11 @@ def api_enroll():
         if not doc:
             return jsonify({"error": "Invalid or expired token"}), 403
 
-        agent_id = doc.get("agent_id", "")
-        if not isinstance(agent_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", agent_id):
-            return jsonify({"error": "Invalid agent id"}), 500
-        if agent_id.lower() in RESERVED_AGENT_IDS:
-            return jsonify({"error": "Invalid agent id"}), 403
+        sensor_id = doc.get("sensor_id", "")
+        if not isinstance(sensor_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", sensor_id):
+            return jsonify({"error": "Invalid sensor id"}), 500
+        if sensor_id.lower() in RESERVED_SENSOR_IDS:
+            return jsonify({"error": "Invalid sensor id"}), 403
 
         cert_dir = doc.get("cert_dir", "")
         pki_base = os.path.abspath(os.getenv("MELISSAE_CERTS_DIR", "/certs"))
@@ -1189,8 +1189,8 @@ def api_enroll():
             return jsonify({"error": "Certificate bundle not found — re-run enroll on manager"}), 500
 
         cert_files = {
-            "agent_crt": os.path.join(cert_dir, f"{agent_id}.crt"),
-            "agent_key": os.path.join(cert_dir, f"{agent_id}.key"),
+            "sensor_crt": os.path.join(cert_dir, f"{sensor_id}.crt"),
+            "sensor_key": os.path.join(cert_dir, f"{sensor_id}.key"),
             "ca_crt": os.path.join(cert_dir, "ca.crt"),
         }
         bundle = {}
@@ -1200,18 +1200,18 @@ def api_enroll():
             with open(fpath, 'rb') as f:
                 bundle[key] = base64.b64encode(f.read()).decode()
 
-        db["agents"].update_one(
-            {"agent_id": agent_id},
+        db["sensors"].update_one(
+            {"sensor_id": sensor_id},
             {"$set": {
-                "agent_id": agent_id,
+                "sensor_id": sensor_id,
                 "registered_at": datetime.now(timezone.utc).isoformat(),
                 "status": "enrolled",
             }},
             upsert=True
         )
 
-        response = {"status": "ok", "agent_id": agent_id, "agent_crt": bundle["agent_crt"],
-                    "agent_key": bundle["agent_key"], "ca_crt": bundle["ca_crt"]}
+        response = {"status": "ok", "sensor_id": sensor_id, "sensor_crt": bundle["sensor_crt"],
+                    "sensor_key": bundle["sensor_key"], "ca_crt": bundle["ca_crt"]}
         manager_cn = doc.get("manager_cn")
         if isinstance(manager_cn, str) and re.fullmatch(r"[A-Za-z0-9._:-]{1,253}", manager_cn):
             response["manager_cn"] = manager_cn
@@ -1220,11 +1220,11 @@ def api_enroll():
     except PyMongoError:
         return jsonify({"error": "Enrollment failed"}), 500
 
-@app.route("/api/agents", methods=["GET"])
-def api_agents():
+@app.route("/api/sensors", methods=["GET"])
+def api_sensors():
     try:
         db = get_db()
-        data = list(db["agents"].find({}, {"_id": 0}))
+        data = list(db["sensors"].find({}, {"_id": 0}))
         return jsonify(data)
     except PyMongoError:
         return jsonify({"error": "Database error"}), 500

@@ -1,16 +1,16 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
-  fetchLogs, fetchLogStats, fetchLogTimeline, fetchAgents, fetchAlerts, fetchAlertCounts, fetchTrends,
+  fetchLogs, fetchLogStats, fetchLogTimeline, fetchSensors, fetchAlerts, fetchAlertCounts, fetchTrends,
 } from '../api'
 import StatCard from '../components/StatCard'
 import PageTabs from '../components/PageTabs'
 import { SeverityTag } from '../components/Tags'
 import IpLink from '../components/IpLink'
 import {
-  DailyChart, ProtocolChart, ActivityChart, Heatmap, AgentBarChart, ProtocolTimelineChart,
+  DailyChart, ProtocolChart, ActivityChart, Heatmap, SensorBarChart, ProtocolTimelineChart,
 } from '../components/charts'
-import AgentTopology from '../components/AgentTopology'
+import SensorTopology from '../components/SensorTopology'
 import { useScope } from '../context/ScopeContext'
 import { buildGroups } from './Alerts'
 
@@ -19,12 +19,12 @@ const INTRUSION_QUERY = '(protocol:ssh OR protocol:ftp OR protocol:telnet) AND a
 
 
 export default function Dashboard() {
-  const { agent, range, params, setScope } = useScope()
+  const { sensor, range, params, setScope } = useScope()
   const [stats, setStats] = useState(null)
   const [timeline, setTimeline] = useState([])
   const [trends, setTrends] = useState(null)
   const [recentLogs, setRecentLogs] = useState([])
-  const [agents, setAgents] = useState([])
+  const [sensors, setSensors] = useState([])
   const [recentAlerts, setRecentAlerts] = useState([])
   const [alertCounts, setAlertCounts] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -38,12 +38,12 @@ export default function Dashboard() {
   const loadData = useCallback(async (showLoading = false) => {
     if (showLoading) setLoading(true)
     try {
-      const [statsData, timelineData, trendData, logsData, agentsData, alertsData, countsData] = await Promise.all([
+      const [statsData, timelineData, trendData, logsData, sensorsData, alertsData, countsData] = await Promise.all([
         fetchLogStats(params),
         fetchLogTimeline(params).catch(() => []),
         fetchTrends(params).catch(() => null),
-        fetchLogs({ agent_id: params.agent_id, limit: 200 }).catch(() => []),
-        fetchAgents().catch(() => []),
+        fetchLogs({ sensor_id: params.sensor_id, limit: 200 }).catch(() => []),
+        fetchSensors().catch(() => []),
         fetchAlerts({ ...params, status: 'new', limit: 200 }).catch(() => []),
         fetchAlertCounts({ ...params, status: 'new,acknowledged' }).catch(() => null),
       ])
@@ -51,7 +51,7 @@ export default function Dashboard() {
       setTimeline(timelineData)
       setTrends(trendData)
       setRecentLogs(Array.isArray(logsData) ? logsData : [])
-      setAgents(Array.isArray(agentsData) ? agentsData : [])
+      setSensors(Array.isArray(sensorsData) ? sensorsData : [])
       setRecentAlerts(Array.isArray(alertsData) ? alertsData : [])
       setAlertCounts(countsData)
       setLastRefresh(Date.now())
@@ -88,7 +88,7 @@ export default function Dashboard() {
     return () => ro.disconnect()
   }, [recentAlertGroups.length])
 
-  const agentIds = useMemo(() => [...new Set(agents.map(a => a.agent_id).filter(Boolean))].sort(), [agents])
+  const sensorIds = useMemo(() => [...new Set(sensors.map(a => a.sensor_id).filter(Boolean))].sort(), [sensors])
 
   const goSearch = term => navigate(`/search?q=${encodeURIComponent(term)}`)
 
@@ -98,8 +98,8 @@ export default function Dashboard() {
   const s = stats || { totalLogs: 0, uniqueIPs: 0, protocols: {}, cveLogs: 0 }
   const intrusions = (s.successSSH || 0) + (s.successFTP || 0) + (s.successTelnet || 0)
   const activeAlerts = (alertCounts?.new || 0) + (alertCounts?.acknowledged || 0)
-  const healthyAgents = agents.filter(a => a.status === 'healthy').length
-  const monitoredAgents = agents.filter(a => a.status !== 'pending' && a.status !== 'enrolled').length
+  const healthySensors = sensors.filter(a => a.status === 'healthy').length
+  const monitoredSensors = sensors.filter(a => a.status !== 'pending' && a.status !== 'enrolled').length
   const showTrends = range === 'all' || range === '24h'
 
   return (
@@ -119,9 +119,9 @@ export default function Dashboard() {
           variant={intrusions > 0 ? 'warning' : 'default'} onClick={() => goSearch(INTRUSION_QUERY)} />
         <StatCard value={s.cveLogs} label="CVE exploits" variant={s.cveLogs > 0 ? 'alert' : 'default'}
           onClick={() => goSearch('cve:CVE')} />
-        <StatCard value={`${healthyAgents}/${monitoredAgents}`} label="Sensors healthy"
-          variant={monitoredAgents > 0 && healthyAgents < monitoredAgents ? 'warning' : 'default'}
-          onClick={() => navigate('/agents')} />
+        <StatCard value={`${healthySensors}/${monitoredSensors}`} label="Sensors healthy"
+          variant={monitoredSensors > 0 && healthySensors < monitoredSensors ? 'warning' : 'default'}
+          onClick={() => navigate('/sensors')} />
       </div>
 
 
@@ -169,11 +169,11 @@ export default function Dashboard() {
           </div>
         </div>
         <div className="lg:col-span-2 lg:h-full">
-          <AgentTopology
-            agents={agents}
+          <SensorTopology
+            sensors={sensors}
             logs={recentLogs}
-            onModuleClick={(protocol, agentId) => {
-              setScope({ agent: agentId })
+            onModuleClick={(protocol, sensorId) => {
+              setScope({ sensor: sensorId })
               goSearch(`protocol:${protocol}`)
             }}
           />
@@ -216,11 +216,11 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {!agent && agentIds.length > 1 && (
+      {!sensor && sensorIds.length > 1 && (
         <div className="glass-card p-5">
           <h3 className="section-title mb-4">Events per sensor</h3>
           <div className="h-[220px]">
-            <AgentBarChart logs={timeline} agentIds={agentIds} onAgentClick={id => setScope({ agent: id })} />
+            <SensorBarChart logs={timeline} sensorIds={sensorIds} onSensorClick={id => setScope({ sensor: id })} />
           </div>
         </div>
       )}

@@ -25,7 +25,7 @@ logging.basicConfig(
     format='[%(asctime)s] %(levelname)s %(message)s',
     datefmt='%Y-%m-%d %H:%M:%S'
 )
-log = logging.getLogger('melissae-agent')
+log = logging.getLogger('melissae-sensor')
 
 # Max batches drained per push cycle: 20 × 500 logs / 10s interval ≈ 1000 logs/s
 # sustained, while still yielding regularly to parsing and health reporting.
@@ -137,18 +137,18 @@ class LogBuffer:
 class PushClient:
     def __init__(self, config: dict):
         mgr = config['manager']
-        agent = config['agent']
+        sensor = config['sensor']
         self.url = mgr['url'].rstrip('/') + '/api/ingest'
-        self.agent_id = config['agent_id']
+        self.sensor_id = config['sensor_id']
         self.session = requests.Session()
-        self.session.cert = (agent['cert'], agent['key'])
+        self.session.cert = (sensor['cert'], sensor['key'])
         self.session.verify = mgr['ca_cert']
         self.batch_size = config['push']['batch_size']
         self.timeout = 30
 
     def push_batch(self, batch: list) -> dict:
         payload = {
-            'agent_id': self.agent_id,
+            'sensor_id': self.sensor_id,
             'batch': [json.loads(row[1]) for row in batch]
         }
         resp = self.session.post(self.url, json=payload, timeout=self.timeout)
@@ -222,7 +222,7 @@ class MTLSHTTPServer(ThreadingHTTPServer):
 
 
 class HealthHandler(BaseHTTPRequestHandler):
-    agent_state = {}
+    sensor_state = {}
     compose_cmd = None
     expected_manager_cn = None
     timeout = HEALTH_SOCKET_TIMEOUT
@@ -275,7 +275,7 @@ class HealthHandler(BaseHTTPRequestHandler):
         if not self._is_manager():
             self._json_response(403, {'error': 'Caller is not the manager'})
             return
-        state = self.__class__.agent_state
+        state = self.__class__.sensor_state
         body = json.dumps(state, default=str).encode()
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
@@ -363,7 +363,7 @@ class HealthHandler(BaseHTTPRequestHandler):
             capture_output=True, text=True, timeout=10
         )
         known = {n for n in ls.stdout.strip().split('\n')
-                 if n and n != 'melissae_agent'}
+                 if n and n != 'melissae_sensor'}
 
         if module == 'all':
             targets = list(known)
@@ -423,7 +423,7 @@ def discover_manager_cn(config: dict):
         return None
     try:
         ctx = ssl.create_default_context(cafile=mgr_cfg['ca_cert'])
-        ctx.load_cert_chain(config['agent']['cert'], config['agent']['key'])
+        ctx.load_cert_chain(config['sensor']['cert'], config['sensor']['key'])
         with socket.create_connection((host, int(port)), timeout=5) as sock:
             with ctx.wrap_socket(sock, server_hostname=host) as tls:
                 cert = tls.getpeercert()
@@ -437,12 +437,12 @@ def discover_manager_cn(config: dict):
     return None
 
 
-def start_health_server(config: dict, agent_state: dict):
-    agent_cfg = config['agent']
+def start_health_server(config: dict, sensor_state: dict):
+    sensor_cfg = config['sensor']
     mgr_cfg = config['manager']
-    port = agent_cfg.get('health_port', 8444)
+    port = sensor_cfg.get('health_port', 8444)
 
-    HealthHandler.agent_state = agent_state
+    HealthHandler.sensor_state = sensor_state
 
     HealthHandler.config = config
     expected_cn = mgr_cfg.get('expected_cn')
@@ -470,7 +470,7 @@ def start_health_server(config: dict, agent_state: dict):
         HealthHandler.compose_cmd = None
 
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.load_cert_chain(agent_cfg['cert'], agent_cfg['key'])
+    ctx.load_cert_chain(sensor_cfg['cert'], sensor_cfg['key'])
     ctx.load_verify_locations(mgr_cfg['ca_cert'])
     ctx.verify_mode = ssl.CERT_REQUIRED
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -524,7 +524,7 @@ def main():
     config_path = Path(sys.argv[2]).expanduser().resolve()
     config = load_config(str(config_path))
     base_dir = config_path.parent
-    agent_id = config['agent_id']
+    sensor_id = config['sensor_id']
     logs_dir = resolve_path(config.get('logs_dir', '../logs'), base_dir)
     push_interval = config['push']['interval_seconds']
     batch_size = config['push']['batch_size']
@@ -534,10 +534,10 @@ def main():
     state_path = writable_file_path(config.get('state_path', '../data/parser_state.json'), '../data/parser_state.json', base_dir)
 
     # Resolve TLS material paths so they work regardless of cwd
-    config['agent']['cert'] = resolve_path(config['agent']['cert'], base_dir)
-    config['agent']['key'] = resolve_path(config['agent']['key'], base_dir)
+    config['sensor']['cert'] = resolve_path(config['sensor']['cert'], base_dir)
+    config['sensor']['key'] = resolve_path(config['sensor']['key'], base_dir)
     config['manager']['ca_cert'] = resolve_path(config['manager']['ca_cert'], base_dir)
-    for tls_path in (config['agent']['cert'], config['agent']['key'], config['manager']['ca_cert']):
+    for tls_path in (config['sensor']['cert'], config['sensor']['key'], config['manager']['ca_cert']):
         if not os.path.isfile(tls_path):
             log.error(f"TLS material missing: {tls_path}")
             sys.exit(1)
@@ -547,7 +547,7 @@ def main():
         if mod_cfg.get('enabled', False):
             enabled_modules[mod_name] = mod_cfg.get('log_path')
 
-    log.info(f"Agent '{agent_id}' starting — {len(enabled_modules)} modules enabled")
+    log.info(f"Sensor '{sensor_id}' starting — {len(enabled_modules)} modules enabled")
 
     buffer = LogBuffer(buffer_db, max_buffer)
     push_client = PushClient(config)
@@ -559,8 +559,8 @@ def main():
     last_push_status = None
     retry_delay = push_interval
 
-    agent_state = {
-        'agent_id': agent_id,
+    sensor_state = {
+        'sensor_id': sensor_id,
         'status': 'healthy',
         'uptime_seconds': 0,
         'version': '2.8',
@@ -570,7 +570,7 @@ def main():
         'last_push_status': None,
     }
 
-    health_server = start_health_server(config, agent_state)
+    health_server = start_health_server(config, sensor_state)
 
     running = True
 
@@ -624,7 +624,7 @@ def main():
 
         buffer.check_size()
         pending = buffer.pending_count()
-        agent_state.update({
+        sensor_state.update({
             'uptime_seconds': int((datetime.now(timezone.utc) - start_time).total_seconds()),
             'modules': get_container_statuses(),
             'egress_firewall': egress_firewall_status(),
@@ -646,7 +646,7 @@ def main():
                 time.sleep(min(remaining, 1.0))
                 remaining -= 1.0
 
-    log.info("Agent daemon stopped")
+    log.info("Sensor daemon stopped")
     health_server.shutdown()
 
 if __name__ == '__main__':

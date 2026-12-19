@@ -18,7 +18,7 @@ import Dashboard from './pages/Dashboard'
 import Search from './pages/Search'
 import Attackers from './pages/Attackers'
 import AttackerProfile from './pages/AttackerProfile'
-import Agents from './pages/Agents'
+import Sensors from './pages/Sensors'
 import Alerts from './pages/Alerts'
 import Inspektor from './pages/Inspektor'
 import Rules from './pages/Rules'
@@ -44,7 +44,7 @@ export default function App() {
             <Route path="/attackers/:ip" element={<AttackerProfile />} />
             <Route path="/search" element={<Search />} />
             <Route path="/inspektor" element={<Inspektor />} />
-            <Route path="/agents" element={<Agents />} />
+            <Route path="/sensors" element={<Sensors />} />
             <Route path="/rules" element={<Navigate to="/alerts/rules" replace />} />
             <Route path="/threats" element={<Navigate to="/attackers" replace />} />
             <Route path="/map" element={<Navigate to="/attackers/map" replace />} />

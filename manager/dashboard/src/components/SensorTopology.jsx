@@ -15,19 +15,19 @@ const CANVAS_H = 300
 
 const NODE_DIMS = {
   manager: { w: 180, h: 40, rx: 9, font: 14 },
-  agent:   { w: 190, h: 36, rx: 8, font: 13 },
+  sensor:   { w: 190, h: 36, rx: 8, font: 13 },
   module:  { w: 92,  h: 28, rx: 6, font: 12 },
 }
 
 const SPACING = {
-  agentGapX:        36,
+  sensorGapX:        36,
   moduleGapX:       8,
   moduleGapY:       8,
   moduleColsMax:    2,
   rowVSpace:        60,
   managerY:         44,
-  firstAgentY:      140,
-  agentToModuleY:   58,
+  firstSensorY:      140,
+  sensorToModuleY:   58,
 }
 
 const LS_POSITIONS = 'melissae:topology:positions:v6'
@@ -51,7 +51,7 @@ function moduleProtocol(name) {
 }
 
 function logSig(l) {
-  return `${l.agent_id || ''}|${l.protocol || ''}|${l.timestamp || ''}|${l.date || ''}|${l.hour || ''}|${l.ip || ''}|${l.action || ''}|${l.path || ''}`
+  return `${l.sensor_id || ''}|${l.protocol || ''}|${l.timestamp || ''}|${l.date || ''}|${l.hour || ''}|${l.ip || ''}|${l.action || ''}|${l.path || ''}`
 }
 
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)) }
@@ -62,9 +62,9 @@ function truncate(str, n) {
 }
 
 
-function agentProtocols(agent) {
+function sensorProtocols(sensor) {
   const map = new Map()
-  for (const m of agent.last_health?.modules || []) {
+  for (const m of sensor.last_health?.modules || []) {
     const proto = moduleProtocol(m.name)
     if (proto === 'proxy') continue
     const isRunning = m.status === 'running'
@@ -96,45 +96,45 @@ function saveJSON(key, value) {
 }
 
 
-function buildGraph(agents) {
+function buildGraph(sensors) {
   const graph = {
     'manager': { id: 'manager', kind: 'manager', parent: null, dims: NODE_DIMS.manager },
   }
-  agents.forEach(a => {
-    const aId = `agent:${a.agent_id}`
-    graph[aId] = { id: aId, kind: 'agent', parent: 'manager', dims: NODE_DIMS.agent, agent: a }
-    agentProtocols(a).forEach(p => {
-      const mId = `mod:${a.agent_id}:${p.protocol}`
-      graph[mId] = { id: mId, kind: 'module', parent: aId, dims: NODE_DIMS.module, agentId: a.agent_id, proto: p }
+  sensors.forEach(a => {
+    const aId = `sensor:${a.sensor_id}`
+    graph[aId] = { id: aId, kind: 'sensor', parent: 'manager', dims: NODE_DIMS.sensor, sensor: a }
+    sensorProtocols(a).forEach(p => {
+      const mId = `mod:${a.sensor_id}:${p.protocol}`
+      graph[mId] = { id: mId, kind: 'module', parent: aId, dims: NODE_DIMS.module, sensorId: a.sensor_id, proto: p }
     })
   })
   return graph
 }
 
-// Static hierarchical layout: manager → agents grid → 2D module grid per agent.
+// Static hierarchical layout: manager → sensors grid → 2D module grid per sensor.
 function computeLayout(graph) {
   const pos = {}
-  const agentEntries = Object.values(graph)
-    .filter(n => n.kind === 'agent')
+  const sensorEntries = Object.values(graph)
+    .filter(n => n.kind === 'sensor')
     .sort((a, b) => a.id.localeCompare(b.id))
 
   pos['manager'] = { x: CANVAS_W / 2, y: SPACING.managerY }
 
-  if (agentEntries.length === 0) return pos
+  if (sensorEntries.length === 0) return pos
 
   const moduleW = NODE_DIMS.module.w
   const moduleH = NODE_DIMS.module.h
   const colsMax = SPACING.moduleColsMax
 
-  const footprints = agentEntries.map(a => {
+  const footprints = sensorEntries.map(a => {
     const children = Object.values(graph).filter(c => c.parent === a.id)
     const n = children.length
     const cols = n > 0 ? Math.min(n, colsMax) : 0
     const gridRows = n > 0 ? Math.ceil(n / colsMax) : 0
     const childGridW = cols > 0 ? cols * moduleW + (cols - 1) * SPACING.moduleGapX : 0
     const childGridH = gridRows > 0 ? gridRows * moduleH + (gridRows - 1) * SPACING.moduleGapY : 0
-    const footprint = Math.max(NODE_DIMS.agent.w, childGridW)
-    return { agent: a, children, footprint, cols, gridRows, childGridH }
+    const footprint = Math.max(NODE_DIMS.sensor.w, childGridW)
+    return { sensor: a, children, footprint, cols, gridRows, childGridH }
   })
 
   const maxRowW = CANVAS_W - 2 * FIT_PADDING
@@ -142,7 +142,7 @@ function computeLayout(graph) {
   let curRow = []
   let curRowW = 0
   for (const fp of footprints) {
-    const addW = (curRow.length === 0 ? 0 : SPACING.agentGapX) + fp.footprint
+    const addW = (curRow.length === 0 ? 0 : SPACING.sensorGapX) + fp.footprint
     if (curRow.length > 0 && curRowW + addW > maxRowW) {
       rows.push(curRow)
       curRow = []
@@ -153,16 +153,16 @@ function computeLayout(graph) {
   }
   if (curRow.length > 0) rows.push(curRow)
 
-  let cursorY = SPACING.firstAgentY
+  let cursorY = SPACING.firstSensorY
   rows.forEach(row => {
-    const rowW = row.reduce((sum, fp, i) => sum + fp.footprint + (i > 0 ? SPACING.agentGapX : 0), 0)
+    const rowW = row.reduce((sum, fp, i) => sum + fp.footprint + (i > 0 ? SPACING.sensorGapX : 0), 0)
     let cursorX = CANVAS_W / 2 - rowW / 2
-    const agentY = cursorY
-    const firstModuleRowY = agentY + SPACING.agentToModuleY
+    const sensorY = cursorY
+    const firstModuleRowY = sensorY + SPACING.sensorToModuleY
 
     for (const fp of row) {
-      const agentX = cursorX + fp.footprint / 2
-      pos[fp.agent.id] = { x: agentX, y: agentY }
+      const sensorX = cursorX + fp.footprint / 2
+      pos[fp.sensor.id] = { x: sensorX, y: sensorY }
 
       const { children, cols, gridRows } = fp
       if (children.length > 0) {
@@ -171,7 +171,7 @@ function computeLayout(graph) {
           const isLastRow = r === gridRows - 1
           const itemsInRow = isLastRow ? (children.length - r * cols) : cols
           const rowW2 = itemsInRow * moduleW + (itemsInRow - 1) * SPACING.moduleGapX
-          const rowStartX = agentX - rowW2 / 2 + moduleW / 2
+          const rowStartX = sensorX - rowW2 / 2 + moduleW / 2
           const c = j - r * cols
           pos[children[j].id] = {
             x: rowStartX + c * (moduleW + SPACING.moduleGapX),
@@ -180,11 +180,11 @@ function computeLayout(graph) {
         }
       }
 
-      cursorX += fp.footprint + SPACING.agentGapX
+      cursorX += fp.footprint + SPACING.sensorGapX
     }
 
     const tallestGridH = row.reduce((m, fp) => Math.max(m, fp.childGridH), 0)
-    cursorY += SPACING.agentToModuleY + tallestGridH + SPACING.rowVSpace
+    cursorY += SPACING.sensorToModuleY + tallestGridH + SPACING.rowVSpace
   })
 
   return pos
@@ -218,24 +218,24 @@ function computeFitView(positions, dimsLookup) {
 }
 
 // Hash of the graph structure to detect when topology actually changes.
-function graphSignature(agents) {
-  return agents
-    .map(a => `${a.agent_id}:${agentProtocols(a).map(p => p.protocol).join(',')}`)
+function graphSignature(sensors) {
+  return sensors
+    .map(a => `${a.sensor_id}:${sensorProtocols(a).map(p => p.protocol).join(',')}`)
     .sort()
     .join('|')
 }
 
-export default function AgentTopology({ agents = [], logs = [], onModuleClick }) {
+export default function SensorTopology({ sensors = [], logs = [], onModuleClick }) {
   const svgRef = useRef(null)
   const wrapperRef = useRef(null)
 
-  const visibleAgents = useMemo(
-    () => agents.filter(a => a.status !== 'enrolled' && a.status !== 'pending'),
-    [agents]
+  const visibleSensors = useMemo(
+    () => sensors.filter(a => a.status !== 'enrolled' && a.status !== 'pending'),
+    [sensors]
   )
 
-  const graph = useMemo(() => buildGraph(visibleAgents), [visibleAgents])
-  const signature = useMemo(() => graphSignature(visibleAgents), [visibleAgents])
+  const graph = useMemo(() => buildGraph(visibleSensors), [visibleSensors])
+  const signature = useMemo(() => graphSignature(visibleSensors), [visibleSensors])
 
   const [positions, setPositions] = useState(() => {
     const stored = loadJSON(LS_POSITIONS, {})
@@ -383,8 +383,8 @@ export default function AgentTopology({ agents = [], logs = [], onModuleClick })
 
     if (drag.kind === 'node') {
       if (!drag.moved && drag.id.startsWith('mod:')) {
-        const [, agentId, proto] = drag.id.split(':')
-        if (onModuleClick) onModuleClick(proto, agentId)
+        const [, sensorId, proto] = drag.id.split(':')
+        if (onModuleClick) onModuleClick(proto, sensorId)
         return
       }
       if (drag.moved) {
@@ -444,7 +444,7 @@ export default function AgentTopology({ agents = [], logs = [], onModuleClick })
       const meta = graph[id]
       const p = positions[id]
       if (!p) continue
-      if (meta.kind === 'agent') {
+      if (meta.kind === 'sensor') {
         const aTop = { x: p.x, y: p.y - meta.dims.h / 2 }
         lines.manager.push({ id: `link-m-${id}`, d: curvePath(mBottom, aTop) })
       } else if (meta.kind === 'module') {
@@ -454,10 +454,10 @@ export default function AgentTopology({ agents = [], logs = [], onModuleClick })
         const aBot = { x: parent.x, y: parent.y + parentMeta.dims.h / 2 }
         const modTop = { x: p.x, y: p.y - meta.dims.h / 2 }
         const proto = id.split(':')[2]
-        const agentId = id.split(':')[1]
+        const sensorId = id.split(':')[1]
         lines.modules.push({
           id: `link-${id}`,
-          key: `${agentId}:${proto}`,
+          key: `${sensorId}:${proto}`,
           color: PROTOCOL_COLOR[proto] || '#30363d',
           d: curvePath(aBot, modTop),
         })
@@ -502,7 +502,7 @@ export default function AgentTopology({ agents = [], logs = [], onModuleClick })
   function triggerFlash(log) {
     const proto = moduleProtocol(String(log.protocol || ''))
     if (!proto) return
-    const nodeId = `mod:${log.agent_id}:${proto}`
+    const nodeId = `mod:${log.sensor_id}:${proto}`
     if (!positions[nodeId]) return
 
     const fid = ++idCounterRef.current
@@ -513,7 +513,7 @@ export default function AgentTopology({ agents = [], logs = [], onModuleClick })
     }, 1400)
     timersRef.current.add(t1)
 
-    const link = connectionsRef.current.modules.find(p => p.key === `${log.agent_id}:${proto}`)
+    const link = connectionsRef.current.modules.find(p => p.key === `${log.sensor_id}:${proto}`)
     if (link) {
       const pid = ++idCounterRef.current
       setPackets(prev => [...prev, { id: pid, d: link.d, color: link.color }])
@@ -533,7 +533,7 @@ export default function AgentTopology({ agents = [], logs = [], onModuleClick })
         <h3 className="section-title">Live sensor activity</h3>
         <div className="flex items-center gap-2">
           <span className="text-xs text-text-muted mr-1 tabular-nums" title={`Zoom ${Math.round(view.s * 100)}%${autoFit ? ' (auto-fit)' : ''}`}>
-            {visibleAgents.length} sensor{visibleAgents.length !== 1 ? 's' : ''}
+            {visibleSensors.length} sensor{visibleSensors.length !== 1 ? 's' : ''}
           </span>
           <ToolbarBtn label="−" title="Zoom out" onClick={() => zoomBy(1 / ZOOM_STEP)} />
           <ToolbarBtn label="+" title="Zoom in" onClick={() => zoomBy(ZOOM_STEP)} />
@@ -542,9 +542,9 @@ export default function AgentTopology({ agents = [], logs = [], onModuleClick })
         </div>
       </div>
 
-      {visibleAgents.length === 0 ? (
+      {visibleSensors.length === 0 ? (
         <div className="text-center text-xs text-text-muted italic py-8">
-          No active agents to display
+          No active sensors to display
         </div>
       ) : (
         <div ref={wrapperRef} title="Drag to pan or move nodes · scroll to zoom · click a protocol to search" className="relative rounded-lg overflow-hidden border border-border bg-surface-tertiary/40 flex-1 min-h-[240px]">
@@ -601,9 +601,9 @@ export default function AgentTopology({ agents = [], logs = [], onModuleClick })
                   onMouseLeave: () => setHoveringId(null),
                 }
                 if (meta.kind === 'manager') return <ManagerNode key={id} {...common} />
-                if (meta.kind === 'agent') return <AgentNode key={id} agent={meta.agent} {...common} />
+                if (meta.kind === 'sensor') return <SensorNode key={id} sensor={meta.sensor} {...common} />
                 const flashing = flashes.some(f => f.nodeId === id)
-                const a = visibleAgents.find(x => x.agent_id === meta.agentId)
+                const a = visibleSensors.find(x => x.sensor_id === meta.sensorId)
                 return (
                   <ProtocolNode
                     key={id}
@@ -666,9 +666,9 @@ function ManagerNode({ pos, dims, hovered, dragging, onPointerDown, onMouseEnter
   )
 }
 
-function AgentNode({ agent, pos, dims, hovered, dragging, onPointerDown, onMouseEnter, onMouseLeave }) {
+function SensorNode({ sensor, pos, dims, hovered, dragging, onPointerDown, onMouseEnter, onMouseLeave }) {
   const { w, h, rx, font } = dims
-  const status = agent.status || 'unknown'
+  const status = sensor.status || 'unknown'
   const dot =
     status === 'healthy'     ? '#5a9d6a' :
     status === 'degraded'    ? '#b89a4a' :
@@ -702,7 +702,7 @@ function AgentNode({ agent, pos, dims, hovered, dragging, onPointerDown, onMouse
         fill="#e6edf3"
         style={{ pointerEvents: 'none' }}
       >
-        {truncate(agent.agent_id, 22)}
+        {truncate(sensor.sensor_id, 22)}
       </text>
     </g>
   )

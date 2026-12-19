@@ -35,8 +35,8 @@
 
 Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, a verdict on every attacker, and an AI analyst that explains what just happened.**
 
-- **Manager / agent fleet** : Deploy lightweight agents anywhere, manage them from a single hive.
-- **Zero-trust by default** : Every agent talks to the manager over mTLS (ECDSA P-384), enrolled with one-time tokens.
+- **Manager / sensor fleet** : Deploy lightweight sensors anywhere, manage them from a single hive.
+- **Zero-trust by default** : Every sensor talks to the manager over mTLS (ECDSA P-384), enrolled with one-time tokens.
 - **Rule-based scoring** : 14 YAML detection rules rate each IP from 0 to 100 (benign · suspicious · malicious).
 - **Inspektor AI** : Optional threat analyst on AWS Bedrock + LangChain; chat with your hive, export PDF briefings. Enabled at install or later with the `inspektor` manager command.
 - **Investigation dashboard** : Attacker profiles with shell session replay and extracted IOCs, keyboard-driven alert triage, server-side search with logical operators, GeoIP map, fleet health, STIX 2.1 export and a `Ctrl/⌘+K` command palette.
@@ -126,29 +126,29 @@ cd Melissae/manager/ && chmod +x melissae-manager.sh
 ```text
 manager [0 active] > install
 manager [0 active] > start
-manager [3 active] > enroll my-agent <agent-ip>
+manager [3 active] > enroll my-sensor <sensor-ip>
 ```
 
 > After `install`, add your user to the `docker` group: `sudo usermod -aG docker <username> && newgrp docker`
 
-### 2. Agent
+### 2. Sensor
 
 > [!IMPORTANT]
-> Deploy agents on dedicated servers, properly isolated from your production infrastructure.
+> Deploy sensors on dedicated servers, properly isolated from your production infrastructure.
 
 ```bash
 git clone https://github.com/ilostmypassword/Melissae.git
-cd Melissae/agent/ && chmod +x melissae-agent.sh
-./melissae-agent.sh
+cd Melissae/sensor/ && chmod +x melissae-sensor.sh
+./melissae-sensor.sh
 ```
 ```text
-agent:? [0 active] > install https://<manager-ip>:8443 <token> <pin>
-agent:my-agent [0 active] > enable <module>
-agent:my-agent [0 active] > start
+sensor:? [0 active] > install https://<manager-ip>:8443 <token> <pin>
+sensor:my-sensor [0 active] > enable <module>
+sensor:my-sensor [0 active] > start
 ```
 
 > [!NOTE]
-> Copy the `install` line printed by `enroll` on the manager: `<pin>` (`sha256//…`) is the fingerprint of the manager's public key, checked before the agent trusts anything it receives. The SSH, Telnet and CVE honeypots run on an isolated network and cannot open outbound connections (`firewall status`).
+> Copy the `install` line printed by `enroll` on the manager: `<pin>` (`sha256//…`) is the fingerprint of the manager's public key, checked before the sensor trusts anything it receives. The SSH, Telnet and CVE honeypots run on an isolated network and cannot open outbound connections (`firewall status`).
 
 ### 3. Open the dashboard
 
@@ -165,13 +165,13 @@ https://<manager-ip>
 | | Section | |
 |:---:|---|---|
 | 📋 | [Overview](https://melissae-documentation.readthedocs.io/en/latest/overview.html) | Features, capabilities, screenshots |
-| 🏗️ | [Architecture](https://melissae-documentation.readthedocs.io/en/latest/architecture.html) | Manager/agent model, mTLS, PKI, workflow |
+| 🏗️ | [Architecture](https://melissae-documentation.readthedocs.io/en/latest/architecture.html) | Manager/sensor model, mTLS, PKI, workflow |
 | 📦 | [Modules](https://melissae-documentation.readthedocs.io/en/latest/modules.html) | Honeypot modules, log formats, configuration |
 | 📊 | [Dashboard](https://melissae-documentation.readthedocs.io/en/latest/dashboard.html) | Pages, search engine, threat intelligence |
 | 🎯 | [Scoring](https://melissae-documentation.readthedocs.io/en/latest/scoring.html) | Detection rules, signals, verdicts |
 | 🐝 | [Inspektor](https://melissae-documentation.readthedocs.io/en/latest/inspektor.html) | AI threat analyst |
 | 🚀 | [Getting Started](https://melissae-documentation.readthedocs.io/en/latest/getting-started.html) | Installation, enrollment, configuration |
-| ⌨️ | [CLI Reference](https://melissae-documentation.readthedocs.io/en/latest/cli-reference.html) | Manager and agent commands |
+| ⌨️ | [CLI Reference](https://melissae-documentation.readthedocs.io/en/latest/cli-reference.html) | Manager and sensor commands |
 | 🤝 | [Contributing](https://melissae-documentation.readthedocs.io/en/latest/contributing.html) | Roadmap and how to contribute |
 
 ---

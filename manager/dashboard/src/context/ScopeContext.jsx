@@ -10,9 +10,9 @@ export const RANGES = [
   { value: 'all', label: 'All time' },
 ]
 const RANGE_VALUES = new Set(RANGES.map(r => r.value))
-const DEFAULT_SCOPE = { agent: '', range: 'all' }
+const DEFAULT_SCOPE = { sensor: '', range: 'all' }
 
-// Pages whose data follows the agent / period scope. Everywhere else the
+// Pages whose data follows the sensor / period scope. Everywhere else the
 // scope stays remembered but is kept out of the URL.
 const SCOPED_PATHS = [/^\/$/, /^\/alerts\/?$/, /^\/attackers(\/(map|insights))?\/?$/, /^\/search\/?$/]
 
@@ -24,7 +24,7 @@ function loadStored() {
   try {
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}')
     return {
-      agent: typeof raw.agent === 'string' ? raw.agent.slice(0, 64) : DEFAULT_SCOPE.agent,
+      sensor: typeof raw.sensor === 'string' ? raw.sensor.slice(0, 64) : DEFAULT_SCOPE.sensor,
       range: RANGE_VALUES.has(raw.range) ? raw.range : DEFAULT_SCOPE.range,
     }
   } catch {
@@ -34,10 +34,10 @@ function loadStored() {
 
 function fromUrl(search, prev) {
   const p = new URLSearchParams(search)
-  const agent = p.get('agent')
+  const sensor = p.get('sensor')
   const range = p.get('range')
   return {
-    agent: agent != null ? agent.slice(0, 64) : prev.agent,
+    sensor: sensor != null ? sensor.slice(0, 64) : prev.sensor,
     range: RANGE_VALUES.has(range) ? range : prev.range,
   }
 }
@@ -59,7 +59,7 @@ export function ScopeProvider({ children }) {
   useEffect(() => {
     setScopeState(prev => {
       const next = fromUrl(location.search, prev)
-      return next.agent === prev.agent && next.range === prev.range ? prev : next
+      return next.sensor === prev.sensor && next.range === prev.range ? prev : next
     })
   }, [location.search])
 
@@ -72,8 +72,8 @@ export function ScopeProvider({ children }) {
     if (!isScopedPath(location.pathname)) return
     const p = new URLSearchParams(location.search)
     const before = p.toString()
-    if (scope.agent) p.set('agent', scope.agent)
-    else p.delete('agent')
+    if (scope.sensor) p.set('sensor', scope.sensor)
+    else p.delete('sensor')
     p.set('range', scope.range)
     if (p.toString() !== before) {
       navigate({ pathname: location.pathname, search: `?${p}`, hash: location.hash }, { replace: true })
@@ -84,14 +84,14 @@ export function ScopeProvider({ children }) {
     setScopeState(prev => {
       const next = { ...prev, ...patch }
       if (!RANGE_VALUES.has(next.range)) next.range = prev.range
-      return next.agent === prev.agent && next.range === prev.range ? prev : next
+      return next.sensor === prev.sensor && next.range === prev.range ? prev : next
     })
   }, [])
 
   const value = useMemo(() => ({
     ...scope,
     setScope,
-    params: { agent_id: scope.agent || undefined, range: scope.range },
+    params: { sensor_id: scope.sensor || undefined, range: scope.range },
   }), [scope, setScope])
 
   return <ScopeContext.Provider value={value}>{children}</ScopeContext.Provider>

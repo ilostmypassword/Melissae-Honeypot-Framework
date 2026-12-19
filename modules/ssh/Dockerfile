@@ -14,7 +14,7 @@ RUN sed -i 's/PermitRootLogin prohibit-password/PermitRootLogin no/' /etc/ssh/ss
     echo "PermitRootLogin no" >> /etc/ssh/sshd_config && \
     echo "Port 22" >> /etc/ssh/sshd_config
 
-# High-precision ISO timestamps: the agent parser dedupes on the timestamp, so
+# High-precision ISO timestamps: the sensor parser dedupes on the timestamp, so
 # second-precision traditional syslog format collapses brute-force bursts into
 # a single log entry
 RUN sed -i '/imklog/s/^/#/' /etc/rsyslog.conf && \

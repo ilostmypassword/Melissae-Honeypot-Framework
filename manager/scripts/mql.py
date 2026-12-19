@@ -12,8 +12,8 @@ _FIELD_GETTERS = {
     "user-agent": lambda log: log.get("user-agent", ""),
     "path":       lambda log: log.get("path", ""),
     "cve":        lambda log: log.get("cve", ""),
-    "agent":      lambda log: log.get("agent_id", ""),
-    "agent_id":   lambda log: log.get("agent_id", ""),
+    "sensor":      lambda log: log.get("sensor_id", ""),
+    "sensor_id":   lambda log: log.get("sensor_id", ""),
 }
 
 
@@ -172,11 +172,11 @@ def filter_logs(logs: Iterable[Dict], query: str) -> List[Dict]:
 
 _MATCH_NOTHING = {"_id": {"$in": []}}
 _TEXT_FIELDS = ("protocol", "action", "ip", "date", "hour", "timestamp", "user",
-                "user-agent", "path", "cve", "agent_id", "kind")
+                "user-agent", "path", "cve", "sensor_id", "kind")
 _MONGO_FIELDS = {
     "protocol": "protocol", "action": "action", "ip": "ip", "date": "date",
     "user": "user", "user-agent": "user-agent", "path": "path", "cve": "cve",
-    "agent": "agent_id", "agent_id": "agent_id",
+    "sensor": "sensor_id", "sensor_id": "sensor_id",
 }
 
 
