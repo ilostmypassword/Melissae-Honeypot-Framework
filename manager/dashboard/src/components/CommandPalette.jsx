@@ -14,7 +14,7 @@ const ENTRIES = [
   { group: 'Go to', label: 'Sensors', hint: 'Fleet health', to: '/sensors', keywords: 'sensors nodes honeypots health firewall' },
   { group: 'Quick search', label: 'SSH activity', hint: 'protocol:ssh', to: '/search?q=protocol%3Assh', keywords: 'protocol:ssh' },
   { group: 'Quick search', label: 'HTTP activity', hint: 'protocol:http', to: '/search?q=protocol%3Ahttp', keywords: 'protocol:http web' },
-  { group: 'Quick search', label: 'Successful logins', hint: 'action:successful', to: '/search?q=action%3Asuccessful', keywords: 'action:successful login auth' },
+  { group: 'Quick search', label: 'Successful logins', hint: 'action:successful', to: '/search?q=action%3Asuccessful%20AND%20NOT%20kind%3Acommand', keywords: 'action:successful login auth' },
   { group: 'Quick search', label: 'CVE exploits', hint: 'cve:CVE', to: '/search?q=cve%3ACVE', keywords: 'cve:CVE exploit vulnerability' },
 ]
 
