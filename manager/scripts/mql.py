@@ -12,6 +12,8 @@ _FIELD_GETTERS = {
     "user-agent": lambda log: log.get("user-agent", ""),
     "path":       lambda log: log.get("path", ""),
     "cve":        lambda log: log.get("cve", ""),
+    "kind":       lambda log: log.get("kind", ""),
+    "status":     lambda log: log.get("status", ""),
     "sensor":      lambda log: log.get("sensor_id", ""),
     "sensor_id":   lambda log: log.get("sensor_id", ""),
 }
@@ -175,7 +177,7 @@ _TEXT_FIELDS = ("protocol", "action", "ip", "date", "hour", "timestamp", "user",
                 "user-agent", "path", "cve", "sensor_id", "kind")
 _MONGO_FIELDS = {
     "protocol": "protocol", "action": "action", "ip": "ip", "date": "date",
-    "user": "user", "user-agent": "user-agent", "path": "path", "cve": "cve",
+    "user": "user", "user-agent": "user-agent", "path": "path", "cve": "cve", "kind": "kind",
     "sensor": "sensor_id", "sensor_id": "sensor_id",
 }
 
@@ -184,9 +186,9 @@ def _contains(field: str, value: str) -> Dict:
     return {field: {"$regex": re.escape(value), "$options": "i"}}
 
 
-def _port_contains(value: str) -> Dict:
+def _numeric_contains(value: str, field: str = "port") -> Dict:
     return {"$expr": {"$regexMatch": {
-        "input": {"$toString": {"$ifNull": ["$port", ""]}},
+        "input": {"$toString": {"$ifNull": [f"${field}", ""]}},
         "regex": re.escape(value), "options": "i",
     }}}
 
@@ -204,8 +206,8 @@ def _term_to_mongo(term: str) -> Dict:
         if field == "hour":
             hour = value.split(":")[0]
             return {"hour": {"$regex": f"^{re.escape(hour)}(:|$)", "$options": "i"}}
-        if field == "port":
-            return _port_contains(value)
+        if field in ("port", "status"):
+            return _numeric_contains(value, field)
         target = _MONGO_FIELDS.get(field)
         if target is None:
             return _MATCH_NOTHING
@@ -213,7 +215,7 @@ def _term_to_mongo(term: str) -> Dict:
     needle = _unquote(term).lower()
     if not needle:
         return _MATCH_NOTHING
-    return {"$or": [_contains(f, needle) for f in _TEXT_FIELDS] + [_port_contains(needle)]}
+    return {"$or": [_contains(f, needle) for f in _TEXT_FIELDS] + [_numeric_contains(needle)]}
 
 
 def _node_to_mongo(node: Tuple) -> Dict:

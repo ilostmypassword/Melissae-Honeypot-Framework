@@ -143,3 +143,16 @@ export function mitreUrl(id) {
   const [base, sub] = String(id).toUpperCase().split('.')
   return `https://attack.mitre.org/techniques/${base}/${sub ? `${sub}/` : ''}`
 }
+
+// setInterval that sleeps while the tab is hidden and catches up when it is shown again
+export function every(fn, ms) {
+  let last = Date.now()
+  const run = () => { last = Date.now(); fn() }
+  const timer = setInterval(() => { if (!document.hidden) run() }, ms)
+  const onVisibility = () => { if (!document.hidden && Date.now() - last >= ms) run() }
+  document.addEventListener('visibilitychange', onVisibility)
+  return () => {
+    clearInterval(timer)
+    document.removeEventListener('visibilitychange', onVisibility)
+  }
+}

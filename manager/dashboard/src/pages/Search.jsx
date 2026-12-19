@@ -8,7 +8,7 @@ import { useScope } from '../context/ScopeContext'
 import { formatLogTimestampUTC, formatNumber } from '../utils'
 
 const PAGE_SIZES = [50, 100, 250, 500]
-const FIELDS = ['protocol', 'ip', 'action', 'user', 'path', 'user-agent', 'cve', 'port', 'date', 'hour', 'sensor']
+const FIELDS = ['protocol', 'ip', 'action', 'user', 'path', 'user-agent', 'status', 'kind', 'cve', 'port', 'date', 'hour', 'sensor']
 const EXAMPLES = [
   'protocol:ssh AND action:successful',
   'cve:CVE',

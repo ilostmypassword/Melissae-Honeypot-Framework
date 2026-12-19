@@ -28,8 +28,9 @@ architecture:
 **Honeypot modules** emulate real services, so any interaction is by design
 unsolicited and suspicious: **Web** (Nginx/Apache), **SSH**, **FTP**,
 **Telnet**, **Modbus/ICS**, **MQTT**, plus **CVE-specific modules** that
-reproduce real vulnerabilities to catch targeted exploitation (e.g.
-`CVE-2026-24061`, a Telnet auth-bypass).
+reproduce real vulnerabilities to catch targeted exploitation:
+`CVE-2026-24061` (Telnet auth-bypass) and `CVE-2021-41773` / `CVE-2021-42013`
+(Apache 2.4.49 path traversal leading to CGI command execution, port 8080).
 
 # Data model
 
@@ -57,8 +58,10 @@ The collections:
   `alert_count`, `sensors` (which sensors saw it), `first_seen`, `last_seen`.
 - **logs** — the **complete** raw, normalized honeypot events: every connection
   and request, scored or not. Key fields: `timestamp` (or `date`+`hour`), `ip`,
-  `protocol`, `action`, `path`, `user`, `user-agent`, `sensor_id`, and `cve` when a
-  CVE module is hit.
+  `protocol`, `action`, `path`, `user`, `user-agent`, `sensor_id`, `status` (HTTP
+  response code), `kind` (`command` for a command typed in a shell or posted to
+  `/bin/sh` through the Apache CVE module, whose `action` is then the command),
+  and `cve` when a CVE module is hit.
 - **alerts** — rule firings: `rule_id`, `rule_name`, `severity`, `score`, `ip`,
   `sensor_id`, `mitre`, `created_at`.
 - **sensors** — registered sensors: `sensor_id`, `status`, `last_seen`, `host`,
@@ -93,6 +96,10 @@ detection rules (id · what it catches · score · severity · MITRE):
 | MLS012 | Nmap scan signature | 5 | low | T1595 |
 | MLS013 | Telnet brute-force (login failed) | 35 | high | T1110 |
 | MLS014 | MQTT publish or wildcard subscription | 40 | high | T1565, T1046 |
+| MLS015 | Post-compromise Telnet command execution | 70 | critical | T1059, T1083, T1105 |
+| MLS016 | Apache path traversal attempt (CVE-2021-41773 / CVE-2021-42013) | 50 | high | T1190 |
+| MLS017 | Apache path traversal file disclosure (HTTP 200) | 30 | high | T1190, T1083, T1005 |
+| MLS018 | Command execution through Apache CGI traversal | 85 | critical | T1190, T1059 |
 
 Interpretation guidance: brute-force alone is noisy and expected; a **successful
 login**, a **post-exploitation command**, an **ICS write**, or a **CVE module

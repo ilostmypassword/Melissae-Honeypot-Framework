@@ -14,7 +14,7 @@ KILLCHAIN_LIMIT: int = 200
 
 _VALID_VERDICTS = {"malicious", "suspicious", "benign"}
 _ALLOWED_LOG_FIELDS = {
-    "ip", "protocol", "action", "path", "user", "user-agent", "sensor_id", "cve",
+    "ip", "protocol", "action", "path", "user", "user-agent", "sensor_id", "cve", "status", "kind",
 }
 _SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 _MAX_LIST = 100
@@ -216,7 +216,7 @@ def get_recent_alerts(limit: int = 30) -> str:
 def search_logs(field: str, value: str, limit: int = 25) -> str:
     """Search raw honeypot logs by an exact field match and return matching
     events. Allowed fields: ip, protocol, action, path, user, user-agent,
-    sensor_id, cve. Use this to investigate a specific indicator (e.g. a username, a
+    sensor_id, cve, status (HTTP code), kind ("command" for shell commands). Use this to investigate a specific indicator (e.g. a username, a
     URL path or a protocol)."""
     if DB is None:
         return "Database unavailable."
@@ -233,7 +233,7 @@ def search_logs(field: str, value: str, limit: int = 25) -> str:
             .find(
                 {f: str(value)},
                 {"_id": 0, "timestamp": 1, "ip": 1, "protocol": 1, "action": 1,
-                 "path": 1, "user": 1, "user-agent": 1, "sensor_id": 1, "cve": 1},
+                 "path": 1, "user": 1, "user-agent": 1, "sensor_id": 1, "cve": 1, "status": 1, "kind": 1},
             )
             .sort("timestamp", -1)
             .limit(lim)

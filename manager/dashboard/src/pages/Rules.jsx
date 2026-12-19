@@ -4,7 +4,7 @@ import { fetchRules } from '../api'
 import { SeverityTag } from '../components/Tags'
 import PageTabs from '../components/PageTabs'
 import { ALERT_TABS } from './Alerts'
-import { formatTimestampUTC, mitreUrl } from '../utils'
+import { every, formatTimestampUTC, mitreUrl } from '../utils'
 
 const REFRESH_INTERVAL = 30_000
 const SEVERITIES = ['critical', 'high', 'medium', 'low']
@@ -38,8 +38,8 @@ export default function Rules() {
       }
     }
     load()
-    const t = setInterval(load, REFRESH_INTERVAL)
-    return () => { cancelled = true; clearInterval(t) }
+    const stop = every(load, REFRESH_INTERVAL)
+    return () => { cancelled = true; stop() }
   }, [])
 
   const filtered = useMemo(() => {

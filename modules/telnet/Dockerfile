@@ -28,7 +28,9 @@ RUN mkdir -p /host-logs/telnet && \
     chmod -R 777 /host-logs/telnet && \
     echo 'auth,authpriv.* /host-logs/telnet/auth.log' >> /etc/rsyslog.d/50-default.conf
 
-RUN sed -i '/pam_loginuid\|pam_securetty/s/^/#/' /etc/pam.d/login
+RUN sed -i '/pam_loginuid\|pam_securetty\|pam_lastlog/s/^/#/' /etc/pam.d/login && \
+    sed -i '/^#\?\s*LOG_OK_LOGINS/d' /etc/login.defs && \
+    echo 'LOG_OK_LOGINS yes' >> /etc/login.defs
 
 RUN touch /var/log/wtmp /var/log/lastlog && \
     chmod 664 /var/log/wtmp /var/log/lastlog

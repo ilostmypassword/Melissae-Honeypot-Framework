@@ -5,7 +5,7 @@ import { SeverityTag, AlertStatusTag, ProtocolTag } from '../components/Tags'
 import IpLink from '../components/IpLink'
 import PageTabs from '../components/PageTabs'
 import { useScope } from '../context/ScopeContext'
-import { formatNumber, formatTimestampUTC, parseTimestampValue, sameUTCDate, timeAgo, timestampToMs } from '../utils'
+import { every, formatNumber, formatTimestampUTC, parseTimestampValue, sameUTCDate, timeAgo, timestampToMs } from '../utils'
 
 const LAST_VISIT_KEY = 'melissae.alerts.lastVisit'
 export const ALERT_TABS = [
@@ -46,6 +46,7 @@ function isTypingTarget(el) {
 }
 
 const REFRESH_INTERVAL = 20_000
+const FETCH_LIMIT = 5000
 const STATUS_FILTERS = [
   { label: 'Active', value: 'new,acknowledged' },
   { label: 'New', value: 'new' },
@@ -307,7 +308,7 @@ export default function Alerts() {
       if (severityFilter) filters.severity = severityFilter
       if (ruleFilter) filters.rule_id = ruleFilter
       const [data, counts, noteMap] = await Promise.all([
-        fetchAlerts({ ...filters, limit: 5000 }),
+        fetchAlerts({ ...filters, limit: FETCH_LIMIT }),
         fetchAlertCounts(filters).catch(() => null),
         fetchNotes().catch(() => null),
       ])
@@ -324,8 +325,7 @@ export default function Alerts() {
 
   useEffect(() => {
     load()
-    const t = setInterval(load, REFRESH_INTERVAL)
-    return () => clearInterval(t)
+    return every(load, REFRESH_INTERVAL)
   }, [load])
 
 
@@ -550,6 +550,11 @@ export default function Alerts() {
           <span className="tabular-nums">{formatNumber(stats.new)} new</span>
           <span className="tabular-nums">{formatNumber(stats.acknowledged)} acknowledged</span>
           {stats.critical > 0 && <span className="tabular-nums text-verdict-malicious">{formatNumber(stats.critical)} critical</span>}
+          {alerts.length >= FETCH_LIMIT && alerts.length < stats.total && (
+            <span className="text-verdict-suspicious" title="Narrow the time range, severity or rule filter to reach older alerts">
+              Listing the {formatNumber(alerts.length)} most recent
+            </span>
+          )}
           {lastVisit != null && (
             <button
               onClick={() => setOnlySinceVisit(v => !v)}

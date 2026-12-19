@@ -509,7 +509,7 @@ def api_insights():
                                        "user": {"$type": "string", "$ne": ""}}),
             "paths": _top("path", 10, {**http, "path": {"$type": "string", "$ne": ""}}),
             "user_agents": _top("user-agent", 10, {**http, "user-agent": {"$type": "string", "$ne": ""}}),
-            "methods": _top("action", 8, http),
+            "methods": _top("action", 8, {**http, "kind": {"$ne": "command"}}),
         }},
     ]
     try:
@@ -608,7 +608,7 @@ def _build_sessions(events):
     sessions, current = [], {}
     for ev in events:
         proto = ev.get("protocol")
-        if proto not in _SHELL_PROTOCOLS:
+        if proto not in _SHELL_PROTOCOLS and ev.get("kind") != "command":
             continue
         dt = _parse_log_datetime(ev)
         if dt is None:
@@ -1310,6 +1310,47 @@ def api_alerts_count():
             out["new_groups"] = int(rows[0].get("n", 0))
 
         return jsonify(out)
+    except PyMongoError:
+        return jsonify({"error": "Database error"}), 500
+
+
+_SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+
+
+@app.route("/api/alerts/groups", methods=["GET"])
+def api_alert_groups():
+    try:
+        db = get_db()
+        try:
+            query = _build_alert_query(request.args)
+            limit = max(1, min(int(request.args.get("limit", 50)), 500))
+        except (ValueError, TypeError):
+            return jsonify({"error": "Invalid query parameters"}), 400
+
+        rows = list(db["alerts"].aggregate([
+            {"$match": query},
+            {"$group": {
+                "_id": {"rule_id": "$rule_id", "ip": "$ip"},
+                "rule_name": {"$first": "$rule_name"},
+                "severities": {"$addToSet": "$severity"},
+                "count": {"$sum": 1},
+                "last_seen": {"$max": "$created_at"},
+            }},
+            {"$sort": {"last_seen": -1}},
+        ]))
+        groups = []
+        for r in rows[:limit]:
+            key = r["_id"] or {}
+            severities = [s for s in r.get("severities") or [] if s]
+            groups.append({
+                "rule_id": key.get("rule_id"),
+                "ip": key.get("ip"),
+                "rule_name": r.get("rule_name") or key.get("rule_id"),
+                "severity": min(severities, key=lambda s: _SEVERITY_RANK.get(s, 9)) if severities else None,
+                "count": int(r.get("count", 0)),
+                "last_seen": r.get("last_seen"),
+            })
+        return jsonify({"total": len(rows), "groups": groups})
     except PyMongoError:
         return jsonify({"error": "Database error"}), 500
 

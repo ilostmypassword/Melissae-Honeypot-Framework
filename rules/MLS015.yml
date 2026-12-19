@@ -1,0 +1,21 @@
+id: MLS015
+name: Post-compromise Telnet command
+description: >
+  Reconnaissance, download or persistence command typed in a Telnet shell
+  after a successful login (wget, tftp, busybox, chmod +x, /etc/passwd,
+  crontab, ...). Typical of IoT botnets dropping their payload.
+severity: critical
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  protocol:telnet AND kind:command AND
+  (action:wget OR action:curl OR action:tftp OR action:ftpget OR action:busybox
+   OR action:chmod OR action:/etc/passwd OR action:/etc/shadow OR action:base64
+   OR action:nmap OR action:useradd OR action:crontab OR action:whoami
+   OR action:id OR action:uname OR action:/proc/cpuinfo)
+group_by: ip
+threshold: 1
+score: 70
+tags: [post-compromise, recon, execution, iot-botnet]
+mitre: [T1059, T1083, T1105]

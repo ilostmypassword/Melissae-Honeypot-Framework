@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
-  fetchLogs, fetchLogStats, fetchLogTimeline, fetchSensors, fetchAlerts, fetchAlertCounts, fetchTrends,
+  fetchLogs, fetchLogStats, fetchLogTimeline, fetchAlertGroups, fetchAlertCounts, fetchTrends,
 } from '../api'
 import StatCard from '../components/StatCard'
 import PageTabs from '../components/PageTabs'
@@ -12,7 +12,8 @@ import {
 } from '../components/charts'
 import SensorTopology from '../components/SensorTopology'
 import { useScope } from '../context/ScopeContext'
-import { buildGroups } from './Alerts'
+import { useFleet } from '../context/FleetContext'
+import { every } from '../utils'
 
 const REFRESH_INTERVAL = 30_000
 const INTRUSION_QUERY = '(protocol:ssh OR protocol:ftp OR protocol:telnet) AND action:successful'
@@ -24,8 +25,8 @@ export default function Dashboard() {
   const [timeline, setTimeline] = useState([])
   const [trends, setTrends] = useState(null)
   const [recentLogs, setRecentLogs] = useState([])
-  const [sensors, setSensors] = useState([])
-  const [recentAlerts, setRecentAlerts] = useState([])
+  const sensors = useFleet()
+  const [newAlertGroups, setNewAlertGroups] = useState({ total: 0, groups: [] })
   const [alertCounts, setAlertCounts] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -38,21 +39,19 @@ export default function Dashboard() {
   const loadData = useCallback(async (showLoading = false) => {
     if (showLoading) setLoading(true)
     try {
-      const [statsData, timelineData, trendData, logsData, sensorsData, alertsData, countsData] = await Promise.all([
+      const [statsData, timelineData, trendData, logsData, groupsData, countsData] = await Promise.all([
         fetchLogStats(params),
         fetchLogTimeline(params).catch(() => []),
         fetchTrends(params).catch(() => null),
         fetchLogs({ sensor_id: params.sensor_id, limit: 200 }).catch(() => []),
-        fetchSensors().catch(() => []),
-        fetchAlerts({ ...params, status: 'new', limit: 200 }).catch(() => []),
+        fetchAlertGroups({ ...params, status: 'new', limit: 20 }).catch(() => null),
         fetchAlertCounts({ ...params, status: 'new,acknowledged' }).catch(() => null),
       ])
       setStats(statsData)
       setTimeline(timelineData)
       setTrends(trendData)
       setRecentLogs(Array.isArray(logsData) ? logsData : [])
-      setSensors(Array.isArray(sensorsData) ? sensorsData : [])
-      setRecentAlerts(Array.isArray(alertsData) ? alertsData : [])
+      if (groupsData && Array.isArray(groupsData.groups)) setNewAlertGroups(groupsData)
       setAlertCounts(countsData)
       setLastRefresh(Date.now())
       setError(null)
@@ -65,8 +64,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     loadData(true)
-    const t = setInterval(() => loadData(false), REFRESH_INTERVAL)
-    return () => clearInterval(t)
+    return every(() => loadData(false), REFRESH_INTERVAL)
   }, [loadData])
 
   useEffect(() => {
@@ -76,12 +74,16 @@ export default function Dashboard() {
     return () => clearInterval(t)
   }, [lastRefresh])
 
-  const recentAlertGroups = useMemo(() => buildGroups(recentAlerts), [recentAlerts])
+  const recentAlertGroups = newAlertGroups.groups
+  const hiddenAlertGroups = Math.max(0, newAlertGroups.total - Math.min(maxVisibleAlerts, recentAlertGroups.length))
 
   useEffect(() => {
     const el = alertsListRef.current
     if (!el) return
-    const compute = () => setMaxVisibleAlerts(Math.min(7, Math.max(1, Math.floor(el.clientHeight / 36))))
+    const wide = window.matchMedia('(min-width: 1024px)')
+    const compute = () => setMaxVisibleAlerts(wide.matches
+      ? Math.min(7, Math.max(1, Math.floor(el.clientHeight / 36)))
+      : 7)
     compute()
     const ro = new ResizeObserver(compute)
     ro.observe(el)
@@ -141,25 +143,32 @@ export default function Dashboard() {
               </Link>
             </div>
             {recentAlertGroups.length > 0 ? (
-              <div ref={alertsListRef} className="flex flex-col divide-y divide-border/40 flex-1 overflow-hidden">
-                {recentAlertGroups.slice(0, maxVisibleAlerts).map(g => (
-                  <div key={g.key} className="flex items-center gap-2 py-2 min-w-0">
-                    <SeverityTag severity={g.severity} />
-                    <Link
-                      to={`/alerts?rule_id=${encodeURIComponent(g.rule_id || '')}`}
-                      className="text-xs font-semibold text-text-primary truncate flex-1 min-w-0 hover:text-accent-hover"
-                    >
-                      {g.rule_name || g.rule_id}
-                    </Link>
-                    {g.ip && <IpLink ip={g.ip} className="text-[10px]" />}
-                    {g.ids.length > 1 && (
-                      <span className="text-[10px] font-mono text-text-muted shrink-0 px-1.5 py-0.5 rounded bg-surface-tertiary border border-border">
-                        ×{g.ids.length}
-                      </span>
-                    )}
-                  </div>
-                ))}
-              </div>
+              <>
+                <div ref={alertsListRef} className="flex flex-col divide-y divide-border/40 flex-1 overflow-hidden">
+                  {recentAlertGroups.slice(0, maxVisibleAlerts).map(g => (
+                    <div key={`${g.rule_id}|${g.ip}`} className="flex items-center gap-2 py-2 min-w-0">
+                      <SeverityTag severity={g.severity} />
+                      <Link
+                        to={`/alerts?status=new&rule_id=${encodeURIComponent(g.rule_id || '')}`}
+                        className="text-xs font-semibold text-text-primary truncate flex-1 min-w-0 hover:text-accent-hover"
+                      >
+                        {g.rule_name || g.rule_id}
+                      </Link>
+                      {g.ip && <IpLink ip={g.ip} className="text-[10px]" />}
+                      {g.count > 1 && (
+                        <span className="text-[10px] font-mono text-text-muted shrink-0 px-1.5 py-0.5 rounded bg-surface-tertiary border border-border">
+                          ×{g.count}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                {hiddenAlertGroups > 0 && (
+                  <Link to="/alerts?status=new" className="pt-2 border-t border-border/40 text-[11px] text-text-muted hover:text-accent-hover">
+                    +{hiddenAlertGroups} more new alert group{hiddenAlertGroups > 1 ? 's' : ''}
+                  </Link>
+                )}
+              </>
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center text-center py-6">
                 <div className="text-2xl mb-2 opacity-40">✓</div>
