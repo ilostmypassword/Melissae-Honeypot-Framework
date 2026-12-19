@@ -16,7 +16,7 @@ import { useFleet } from '../context/FleetContext'
 import { every } from '../utils'
 
 const REFRESH_INTERVAL = 30_000
-const INTRUSION_QUERY = '(protocol:ssh OR protocol:ftp OR protocol:telnet) AND action:successful'
+const INTRUSION_QUERY = '(protocol:ssh OR protocol:ftp OR protocol:telnet) AND action:successful AND NOT kind:command'
 
 
 export default function Dashboard() {

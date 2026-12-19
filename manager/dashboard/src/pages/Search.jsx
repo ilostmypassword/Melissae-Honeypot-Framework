@@ -10,7 +10,7 @@ import { formatLogTimestampUTC, formatNumber } from '../utils'
 const PAGE_SIZES = [50, 100, 250, 500]
 const FIELDS = ['protocol', 'ip', 'action', 'user', 'path', 'user-agent', 'status', 'kind', 'cve', 'port', 'date', 'hour', 'sensor']
 const EXAMPLES = [
-  'protocol:ssh AND action:successful',
+  'protocol:ssh AND action:successful AND NOT kind:command',
   'cve:CVE',
   'protocol:http AND NOT path:/',
   'user:root OR user:admin',
