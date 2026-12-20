@@ -12,6 +12,10 @@ from pymongo.errors import PyMongoError
 
 from melissae_config import mongo_uri
 
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
 MONGO_URI = mongo_uri()
 DB_NAME = os.getenv("MONGO_DB", "melissae")
 
@@ -46,14 +50,14 @@ def poll_sensor(sensor: dict, ssl_ctx: ssl.SSLContext) -> dict:
             return {
                 "status": data.get("status", "healthy"),
                 "last_health": data,
-                "last_check": datetime.now(timezone.utc).isoformat(),
+                "last_check": _utc_now_iso(),
                 "error": None,
             }
     except Exception as e:
         print(f"[health_poller] Sensor {sensor_id} ({host}:{port}) unreachable: {e}")
         return {
             "status": "unreachable",
-            "last_check": datetime.now(timezone.utc).isoformat(),
+            "last_check": _utc_now_iso(),
             "error": str(e),
         }
 
@@ -61,7 +65,7 @@ _SENSOR_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
 def purge_delivered_sensor_keys(db) -> None:
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_iso = _utc_now_iso()
     try:
         db["enrollment_tokens"].delete_many({"expires_at": {"$lte": now_iso}})
         waiting = {d.get("sensor_id") for d in db["enrollment_tokens"].find({}, {"sensor_id": 1})}

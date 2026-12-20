@@ -9,7 +9,7 @@ import WorldMap from '../components/WorldMap'
 import { ProtocolTag, VerdictTag } from '../components/Tags'
 import { useScope } from '../context/ScopeContext'
 import { buildStixBundle, downloadJson } from '../stix'
-import { countryFlag, formatNumber, mqlTerm, timeAgo, timestampToMs } from '../utils'
+import { countryFlag, formatNumber, formatTimestampUTC, mqlTerm, timeAgo, timestampToMs } from '../utils'
 
 const TABS = [
   { to: '/attackers', label: 'List' },
@@ -17,6 +17,7 @@ const TABS = [
   { to: '/attackers/insights', label: 'Insights' },
 ]
 const VERDICTS = ['malicious', 'suspicious', 'benign']
+const VERDICT_DOTS = { malicious: 'bg-verdict-malicious', suspicious: 'bg-verdict-suspicious', benign: 'bg-verdict-benign' }
 const PAGE = 50
 const SORTS = {
   score: (a, b) => (b['protocol-score'] || 0) - (a['protocol-score'] || 0) || String(a.ip).localeCompare(String(b.ip)),
@@ -106,14 +107,23 @@ function ListView() {
 
   return (
     <>
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <StatCard value={counts.total} label="Attackers in scope" onClick={() => setParam('verdict', '')} />
-        <StatCard value={counts.malicious} label="Malicious" variant={counts.malicious ? 'alert' : 'default'} onClick={() => setParam('verdict', 'malicious')} />
-        <StatCard value={counts.suspicious} label="Suspicious" variant={counts.suspicious ? 'warning' : 'default'} onClick={() => setParam('verdict', 'suspicious')} />
-        <StatCard value={counts.benign} label="Benign" onClick={() => setParam('verdict', 'benign')} />
-      </div>
-
       <div className="flex flex-wrap items-center gap-3">
+        <div className="flex bg-surface-secondary rounded-lg border border-border p-0.5">
+          {['', ...VERDICTS].map(v => (
+            <button
+              key={v || 'all'}
+              onClick={() => setParam('verdict', v)}
+              aria-pressed={verdict === v}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium capitalize transition-colors ${
+                verdict === v ? 'bg-surface-hover text-text-primary' : 'text-text-muted hover:text-text-secondary'
+              }`}
+            >
+              {v && <span className={`w-1.5 h-1.5 rounded-full ${VERDICT_DOTS[v]}`} />}
+              {v || 'All'}
+              <span className="tabular-nums text-text-muted">{formatNumber(v ? counts[v] : counts.total)}</span>
+            </button>
+          ))}
+        </div>
         <input
           type="search"
           value={filter}
@@ -121,20 +131,6 @@ function ListView() {
           placeholder="Filter by IP, country, ISP, rule, tag or note…"
           className="flex-1 min-w-[220px] bg-surface-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-border-light"
         />
-        <div className="flex bg-surface-secondary rounded-lg border border-border p-0.5">
-          {['', ...VERDICTS].map(v => (
-            <button
-              key={v || 'all'}
-              onClick={() => setParam('verdict', v)}
-              aria-pressed={verdict === v}
-              className={`px-2.5 py-1 rounded-md text-xs font-medium capitalize transition-colors ${
-                verdict === v ? 'bg-surface-hover text-text-primary' : 'text-text-muted hover:text-text-secondary'
-              }`}
-            >
-              {v || 'All'}
-            </button>
-          ))}
-        </div>
         <select
           value={sort}
           onChange={e => setParam('sort', e.target.value === 'score' ? '' : e.target.value)}
@@ -164,8 +160,7 @@ function ListView() {
               <thead>
                 <tr className="border-b border-border bg-surface-tertiary/50 text-[11px] text-text-muted">
                   <th className="px-3 py-2.5 text-left">IP</th>
-                  <th className="px-3 py-2.5 text-left">Verdict</th>
-                  <th className="px-3 py-2.5 text-left">Score</th>
+                  <th className="px-3 py-2.5 text-left">Threat</th>
                   <th className="px-3 py-2.5 text-left">Origin</th>
                   <th className="px-3 py-2.5 text-left">Protocols</th>
                   <th className="px-3 py-2.5 text-left">Top detections</th>
@@ -185,13 +180,10 @@ function ListView() {
                       className="border-b border-border/40 hover:bg-surface-hover/30 transition-colors cursor-pointer"
                     >
                       <td className="px-3 py-2.5"><IpLink ip={t.ip} note={notes[t.ip]?.text} /></td>
-                      <td className="px-3 py-2.5"><VerdictTag verdict={t.verdict} /></td>
                       <td className="px-3 py-2.5">
-                        <div className="flex items-center gap-2">
-                          <div className="w-16 h-1.5 rounded-full bg-surface-tertiary overflow-hidden">
-                            <div className={`h-full rounded-full ${score >= 70 ? 'bg-verdict-malicious' : score >= 30 ? 'bg-verdict-suspicious' : 'bg-verdict-benign'}`} style={{ width: `${Math.min(100, score)}%` }} />
-                          </div>
-                          <span className="text-xs font-mono text-text-secondary">{score}</span>
+                        <div className="flex items-center gap-2.5">
+                          <VerdictTag verdict={t.verdict} />
+                          <span className="text-xs font-mono text-text-secondary tabular-nums">{score}</span>
                         </div>
                       </td>
                       <td className="px-3 py-2.5 text-xs text-text-secondary whitespace-nowrap max-w-[180px] truncate" title={t.geo?.org || t.geo?.isp || ''}>
@@ -207,7 +199,7 @@ function ListView() {
                         <div className="truncate">{topRules.map(r => r.name || r.id).join(' · ') || '—'}</div>
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono text-xs text-text-secondary">{t.alert_count || 0}</td>
-                      <td className="px-3 py-2.5 text-right text-xs text-text-muted whitespace-nowrap" title={t.last_seen}>{timeAgo(t.last_seen)}</td>
+                      <td className="px-3 py-2.5 text-right text-xs text-text-muted whitespace-nowrap" title={formatTimestampUTC(t.last_seen)}>{timeAgo(t.last_seen)}</td>
                     </tr>
                   )
                 })}
@@ -401,7 +393,7 @@ function InsightsView() {
               <span className="flex items-center gap-2 min-w-0">
                 <span className="w-5 shrink-0 text-center">{countryFlag(r.country_code) || '·'}</span>
                 <span className="text-accent truncate">{r.value}</span>
-                {r.verdict && <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${r.verdict === 'malicious' ? 'bg-verdict-malicious' : r.verdict === 'suspicious' ? 'bg-verdict-suspicious' : 'bg-verdict-benign'}`} title={r.verdict} />}
+                {r.verdict && <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${VERDICT_DOTS[r.verdict] || VERDICT_DOTS.benign}`} title={r.verdict} />}
               </span>
             )}
           />

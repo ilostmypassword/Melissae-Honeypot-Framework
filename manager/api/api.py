@@ -61,6 +61,20 @@ def _sanitize_str(val, max_len=MAX_FIELD_LEN):
         cleaned = cleaned[1:]
     return cleaned[:max_len]
 
+
+def _sanitize_text(val, max_len):
+    if not isinstance(val, str):
+        return ""
+    return "".join(c for c in val if c.isprintable() or c in "\n\t")[:max_len]
+
+
+def _valid_ip(value):
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
+
 MAX_LOG_KEYS = 32
 _LOG_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _SERVER_LOG_KEYS = {"_id", "hash", "sensor_id", "ingested_at"}
@@ -86,6 +100,8 @@ def _sanitize_log_entry(entry):
     for field in REQUIRED_LOG_FIELDS:
         if not isinstance(sanitized.get(field), str) or not sanitized[field]:
             return None
+    if not _valid_ip(sanitized["ip"]):
+        return None
     return sanitized
 
 
@@ -138,6 +154,9 @@ def _format_utc_iso(dt):
         dt = dt.astimezone(timezone.utc)
     return dt.isoformat(timespec="microseconds").replace("+00:00", "Z")
 
+def _utc_now_iso():
+    return _format_utc_iso(datetime.now(timezone.utc))
+
 def _parse_log_datetime(log):
     raw_ts = log.get("timestamp") or log.get("time") or log.get("datetime")
     if isinstance(raw_ts, str) and raw_ts.strip():
@@ -177,10 +196,6 @@ def _normalize_log_timestamp(log):
     log["hour"] = dt.strftime("%H:%M:%S")
     return True
 
-def _log_sort_ts(log):
-    dt = _parse_log_datetime(log)
-    return dt.timestamp() if dt else 0
-
 def _build_alert_query(args):
     query = {}
 
@@ -214,7 +229,7 @@ def _build_alert_query(args):
 
     from_dt = _range_start(args)
     if from_dt:
-        query["created_at"] = {"$gte": from_dt.isoformat()}
+        query["created_at"] = {"$gte": _format_utc_iso(from_dt)}
 
     return query
 
@@ -280,7 +295,6 @@ def api_logs_stats():
             {"$group": {
                 "_id": None,
                 "totalLogs": {"$sum": 1},
-                "uniqueIPs": {"$addToSet": "$ip"},
                 "ssh": {"$sum": {"$cond": [{"$eq": ["$protocol", "ssh"]}, 1, 0]}},
                 "ftp": {"$sum": {"$cond": [{"$eq": ["$protocol", "ftp"]}, 1, 0]}},
                 "http": {"$sum": {"$cond": [{"$eq": ["$protocol", "http"]}, 1, 0]}},
@@ -310,6 +324,12 @@ def api_logs_stats():
             }},
         ]
         rows = list(db["logs"].aggregate(pipeline, allowDiskUse=True))
+        ip_rows = list(db["logs"].aggregate([
+            {"$match": {**query, "ip": {"$type": "string", "$ne": ""}}},
+            {"$group": {"_id": "$ip"}},
+            {"$count": "n"},
+        ], allowDiskUse=True))
+        unique_ips = int(ip_rows[0]["n"]) if ip_rows else 0
         if not rows:
             return jsonify({
                 "totalLogs": 0,
@@ -325,7 +345,7 @@ def api_logs_stats():
         row = rows[0]
         return jsonify({
             "totalLogs": int(row.get("totalLogs", 0)),
-            "uniqueIPs": len([ip for ip in row.get("uniqueIPs", []) if ip]),
+            "uniqueIPs": unique_ips,
             "protocols": {
                 "ssh": int(row.get("ssh", 0)),
                 "ftp": int(row.get("ftp", 0)),
@@ -611,7 +631,7 @@ def _extract_iocs(commands, attacker_ip):
 
 
 def _build_sessions(events):
-    sessions, current = [], {}
+    sessions = {}
     for ev in events:
         proto = ev.get("protocol")
         if proto not in _SHELL_PROTOCOLS and ev.get("kind") != "command":
@@ -619,27 +639,40 @@ def _build_sessions(events):
         dt = _parse_log_datetime(ev)
         if dt is None:
             continue
-        s = current.get(proto)
-        if s is None or dt - s["end"] > SESSION_GAP:
-            s = {"protocol": proto, "start": dt, "end": dt, "users": set(), "sensors": set(),
-                 "failed_logins": 0, "successful_logins": 0, "commands": []}
-            current[proto] = s
-            sessions.append(s)
+        s = sessions.get(proto)
+        if s is None:
+            s = {"protocol": proto, "start": dt, "end": dt, "visits": 1, "users": set(), "sensors": set(),
+                 "cves": set(), "failed_logins": 0, "successful_logins": 0, "commands": []}
+            sessions[proto] = s
+        elif dt - s["end"] > SESSION_GAP:
+            s["visits"] += 1
         s["end"] = max(s["end"], dt)
         if ev.get("user"):
             s["users"].add(ev["user"])
         if ev.get("sensor_id"):
             s["sensors"].add(ev["sensor_id"])
+        if ev.get("cve"):
+            s["cves"].add(ev["cve"])
         action = str(ev.get("action") or "")
         if _is_command(ev):
-            s["commands"].append({"timestamp": _format_utc_iso(dt), "command": action,
-                                  "user": ev.get("user"), "tags": _command_tags(action)})
+            s["commands"].append({"timestamp": _format_utc_iso(dt), "command": action, "user": ev.get("user"),
+                                  "sensor_id": ev.get("sensor_id"), "visit": s["visits"],
+                                  "tags": _command_tags(action)})
         elif _SUCCESS_RE.search(action):
             s["successful_logins"] += 1
         else:
             s["failed_logins"] += 1
+    ordered = sorted(sessions.values(), key=lambda s: s["end"], reverse=True)
     return [{**s, "start": _format_utc_iso(s["start"]), "end": _format_utc_iso(s["end"]),
-             "users": sorted(s["users"]), "sensors": sorted(s["sensors"])} for s in sessions]
+             "users": sorted(s["users"]), "sensors": sorted(s["sensors"]), "cves": sorted(s["cves"])}
+            for s in ordered]
+
+
+def _shell_events(db, ip):
+    query = {"ip": ip, "$or": [{"protocol": {"$in": sorted(_SHELL_PROTOCOLS)}}, {"kind": "command"}]}
+    newest = list(db["logs"].find(query, {"_id": 0, "hash": 0, "ingested_at": 0})
+                  .sort("timestamp", -1).limit(PROFILE_EVENT_LIMIT))
+    return list(reversed(newest))
 
 
 def _score_breakdown(threat):
@@ -683,14 +716,11 @@ def _profile_alerts(db, ip):
 
 def _profile_activity(events):
     credentials, http_paths, http_user_agents, files, mqtt = {}, {}, {}, {}, {}
-    modbus_writes, commands = 0, []
+    modbus_writes = 0
     for ev in events:
         proto = ev.get("protocol")
         action = str(ev.get("action") or "")
-        is_cmd = _is_command(ev)
-        if is_cmd:
-            commands.append(action)
-        elif ev.get("user") and proto in ("ssh", "ftp", "telnet"):
+        if not _is_command(ev) and ev.get("user") and proto in ("ssh", "ftp", "telnet"):
             c = credentials.setdefault((proto, ev["user"]),
                                        {"protocol": proto, "user": ev["user"], "attempts": 0, "success": False})
             c["attempts"] += 1
@@ -714,7 +744,6 @@ def _profile_activity(events):
         "ftp_files": _ranked_counts(files, 20),
         "modbus_writes": modbus_writes,
         "mqtt": _ranked_counts(mqtt, 10),
-        "commands": commands,
     }
 
 
@@ -735,7 +764,8 @@ def api_attacker_profile(ip):
                       .sort("timestamp", -1).limit(PROFILE_EVENT_LIMIT))
         events = list(reversed(newest))
         activity = _profile_activity(events)
-        commands = activity.pop("commands")
+        sessions = _build_sessions(_shell_events(db, ip))
+        commands = [c["command"] for sess in sessions for c in sess["commands"]]
 
         geo = threat.get("geo") or {}
         if not geo:
@@ -760,7 +790,7 @@ def api_attacker_profile(ip):
             "sensors": sorted(set(stats.get("sensors") or threat.get("sensors") or [])),
             "protocols": sorted(set(stats.get("protocols") or threat.get("protocols") or [])),
             "alerts": _profile_alerts(db, ip),
-            "sessions": _build_sessions(events),
+            "sessions": sessions,
             "iocs": _extract_iocs(commands, ip),
             "note": {"text": note.get("text", ""), "updated_at": note.get("updated_at")},
             **activity,
@@ -791,13 +821,13 @@ def api_attacker_note(ip):
     raw = data.get("text") if isinstance(data, dict) else None
     if not isinstance(raw, str):
         return jsonify({"error": "Expected {text}"}), 400
-    text = "".join(c for c in raw if c.isprintable() or c in "\n\t")[:MAX_NOTE_LEN].strip()
+    text = _sanitize_text(raw, MAX_NOTE_LEN).strip()
     try:
         notes = get_db()["ip_notes"]
         if not text:
             notes.delete_one({"_id": ip})
             return jsonify({"text": "", "updated_at": None})
-        now = datetime.now(timezone.utc).isoformat()
+        now = _utc_now_iso()
         notes.update_one({"_id": ip}, {"$set": {"text": text, "updated_at": now}}, upsert=True)
         return jsonify({"text": text, "updated_at": now})
     except PyMongoError:
@@ -865,7 +895,7 @@ def api_inspektor_chat():
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
         payload = {}
-    message = _sanitize_str(payload.get("message", ""), 4000)
+    message = _sanitize_text(payload.get("message", ""), 4000)
     if not message.strip():
         return jsonify({"error": "message is required"}), 400
     history = payload.get("history")
@@ -877,7 +907,7 @@ def api_inspektor_chat():
         if not isinstance(turn, dict):
             continue
         role = _sanitize_str(turn.get("role", ""), 16)
-        content = _sanitize_str(turn.get("content", ""), 8000)
+        content = _sanitize_text(turn.get("content", ""), 8000)
         if role and content:
             safe_history.append({"role": role, "content": content})
     return _proxy_inspektor("/chat", {"message": message, "history": safe_history}, timeout=120)
@@ -898,44 +928,6 @@ def api_threats():
         data = list(db["threats"].find(query, {"_id": 0})
                     .sort([("protocol-score", -1), ("ip", 1)]).skip(skip).limit(limit))
         return jsonify(data)
-    except PyMongoError:
-        return jsonify({"error": "Database error"}), 500
-
-@app.route("/api/threats/<ip>/killchain", methods=["GET"])
-def api_killchain(ip):
-    try:
-        ipaddress.ip_address(ip)
-    except ValueError:
-        return jsonify({"error": "Invalid IP address"}), 400
-
-    try:
-        db = get_db()
-        logs = list(
-            db["logs"]
-            .find({"ip": ip}, {"_id": 0})
-            .sort("timestamp", -1)
-            .limit(20000)
-        )
-
-        events = []
-        for log in logs:
-            dt = _parse_log_datetime(log)
-            ts_str = _format_utc_iso(dt) if dt else log.get("timestamp") or log.get("date")
-
-            event = {
-                "timestamp": ts_str,
-                "protocol": log.get("protocol", "other"),
-                "action": log.get("action"),
-                "path": log.get("path"),
-                "user": log.get("user"),
-                "user-agent": log.get("user-agent"),
-            }
-            events.append((dt.timestamp() if dt else float("inf"), event))
-
-        events.sort(key=lambda x: x[0])
-        ordered = [e for _, e in events]
-
-        return jsonify({"ip": ip, "events": ordered})
     except PyMongoError:
         return jsonify({"error": "Database error"}), 500
 
@@ -975,7 +967,7 @@ def api_ingest():
         docs = []
         seen = set()
         duplicates = 0
-        ingested_at = _format_utc_iso(datetime.now(timezone.utc))
+        ingested_at = _utc_now_iso()
 
         for entry in batch:
             if not isinstance(entry, dict):
@@ -1022,7 +1014,7 @@ def api_ingest():
 
         db["sensors"].update_one(
             {"sensor_id": sensor_id},
-            {"$set": {"last_push": datetime.now(timezone.utc).isoformat()}},
+            {"$set": {"last_push": _utc_now_iso()}},
         )
 
         return jsonify({"status": "ok", "ingested": ingested, "duplicates": duplicates})
@@ -1084,7 +1076,7 @@ def api_geoip():
                         result[ip_addr] = cc
                         ops.append(UpdateOne(
                             {"_id": ip_addr},
-                            {"$set": {"country": cc, "cached_at": datetime.now(timezone.utc).isoformat()}},
+                            {"$set": {"country": cc, "cached_at": _utc_now_iso()}},
                             upsert=True,
                         ))
                     if ops:
@@ -1137,7 +1129,7 @@ def api_geoip_details(ip):
                             "country_name": entry.get("country", ""),
                             "region_name": entry.get("regionName", ""),
                             "city": entry.get("city", ""),
-                            "cached_at": datetime.now(timezone.utc).isoformat(),
+                            "cached_at": _utc_now_iso(),
                         }
                         cache.update_one({"_id": ip_str}, {"$set": doc}, upsert=True)
             except Exception:
@@ -1174,7 +1166,7 @@ def api_enroll():
 
         doc = col.find_one_and_delete({
             "token": token,
-            "expires_at": {"$gt": datetime.now(timezone.utc).isoformat()}
+            "expires_at": {"$gt": _utc_now_iso()}
         })
 
         if not doc:
@@ -1210,7 +1202,7 @@ def api_enroll():
             {"sensor_id": sensor_id},
             {"$set": {
                 "sensor_id": sensor_id,
-                "registered_at": datetime.now(timezone.utc).isoformat(),
+                "registered_at": _utc_now_iso(),
                 "status": "enrolled",
             }},
             upsert=True
@@ -1385,7 +1377,7 @@ def api_alerts_set_status(alert_id):
             {"_id": alert_id},
             {"$set": {
                 "status": new_status,
-                "updated_at": datetime.now(timezone.utc).isoformat(),
+                "updated_at": _utc_now_iso(),
             }},
         )
         if result.matched_count == 0:
@@ -1419,12 +1411,39 @@ def api_alerts_bulk_status():
             {"_id": {"$in": safe_ids}},
             {"$set": {
                 "status": new_status,
-                "updated_at": datetime.now(timezone.utc).isoformat(),
+                "updated_at": _utc_now_iso(),
             }},
         )
         return jsonify({"status": "ok", "updated": result.modified_count})
     except PyMongoError:
         return jsonify({"error": "Database error"}), 500
+
+
+def _as_int(value, default, lo, hi):
+    try:
+        return max(lo, min(hi, int(value)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _rule_view(raw, fname):
+    severity = str(raw.get("severity", "medium")).lower()
+    return {
+        "id": raw.get("id"),
+        "name": raw.get("name") or raw.get("id"),
+        "description": raw.get("description"),
+        "severity": severity if severity in VALID_SEVERITIES else "medium",
+        "enabled": bool(raw.get("enabled", True)),
+        "schedule": raw.get("schedule") or "*/1 * * * *",
+        "lookback": str(raw.get("lookback") or "5m"),
+        "mql": raw.get("mql"),
+        "group_by": str(raw.get("group_by") or "ip").strip() or "ip",
+        "threshold": _as_int(raw.get("threshold", 1), 1, 1, 10 ** 9),
+        "score": _as_int(raw.get("score", 10), 10, 0, 100),
+        "tags": raw.get("tags") or [],
+        "mitre": raw.get("mitre") or [],
+        "source_file": fname,
+    }
 
 
 @app.route("/api/rules", methods=["GET"])
@@ -1444,22 +1463,7 @@ def api_rules():
                     continue
                 if not isinstance(raw, dict):
                     continue
-                rules.append({
-                    "id": raw.get("id"),
-                    "name": raw.get("name"),
-                    "description": raw.get("description"),
-                    "severity": raw.get("severity", "medium"),
-                    "enabled": bool(raw.get("enabled", True)),
-                    "schedule": raw.get("schedule"),
-                    "lookback": raw.get("lookback"),
-                    "mql": raw.get("mql"),
-                    "group_by": raw.get("group_by", "ip"),
-                    "threshold": raw.get("threshold", 1),
-                    "score": raw.get("score", 0),
-                    "tags": raw.get("tags") or [],
-                    "mitre": raw.get("mitre") or [],
-                    "source_file": fname,
-                })
+                rules.append(_rule_view(raw, fname))
     except OSError:
         return jsonify({"error": "Rules directory unavailable"}), 500
 
@@ -1470,6 +1474,7 @@ def api_rules():
             run = runs.get(r["id"])
             if run:
                 r["last_run_at"] = run.get("last_run_at")
+                r["last_triggered_at"] = run.get("last_triggered_at")
                 r["last_alerts_emitted"] = run.get("last_alerts_emitted", 0)
                 r["last_groups_triggered"] = run.get("last_groups_triggered", 0)
     except PyMongoError:

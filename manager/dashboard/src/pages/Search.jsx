@@ -24,13 +24,16 @@ const OPTIONAL_COLUMNS = [
 ]
 
 
+const MAX_SEARCH_SKIP = 100_000
+
 export default function Search() {
   const { params: scopeParams } = useScope()
   const [searchParams, setSearchParams] = useSearchParams()
   const q = searchParams.get('q') || ''
   const logId = searchParams.get('log_id') || ''
-  const page = Math.max(0, parseInt(searchParams.get('page') || '0', 10) || 0)
   const pageSize = PAGE_SIZES.includes(Number(searchParams.get('size'))) ? Number(searchParams.get('size')) : 100
+  const maxPage = Math.floor(MAX_SEARCH_SKIP / pageSize)
+  const page = Math.min(maxPage, Math.max(0, parseInt(searchParams.get('page') || '0', 10) || 0))
   const order = searchParams.get('order') === 'asc' ? 'asc' : 'desc'
 
   const [draft, setDraft] = useState(q)
@@ -75,7 +78,7 @@ export default function Search() {
 
   const rows = result?.results || []
   const total = result?.total || 0
-  const pages = Math.max(1, Math.ceil(total / pageSize))
+  const pages = Math.max(1, Math.min(Math.ceil(total / pageSize), maxPage + 1))
   const columns = useMemo(
     () => OPTIONAL_COLUMNS.filter(c => rows.some(r => String(r[c.key] ?? '').trim())),
     [rows],

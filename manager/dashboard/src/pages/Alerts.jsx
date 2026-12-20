@@ -1,11 +1,11 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { fetchAlertCounts, fetchAlerts, fetchNotes, updateAlertStatus, updateAlertsBulk } from '../api'
+import { fetchAlertCounts, fetchAlerts, fetchNotes, fetchRules, updateAlertStatus, updateAlertsBulk } from '../api'
 import { SeverityTag, AlertStatusTag, ProtocolTag } from '../components/Tags'
 import IpLink from '../components/IpLink'
 import PageTabs from '../components/PageTabs'
 import { useScope } from '../context/ScopeContext'
-import { every, formatNumber, formatTimestampUTC, parseTimestampValue, sameUTCDate, timeAgo, timestampToMs } from '../utils'
+import { every, formatNumber, formatTimestampUTC, mqlTerm, parseTimestampValue, sameUTCDate, timeAgo, timestampToMs } from '../utils'
 
 const LAST_VISIT_KEY = 'melissae.alerts.lastVisit'
 export const ALERT_TABS = [
@@ -91,7 +91,7 @@ function compareTimeDesc(a, b) {
 }
 
 // Aggregate alerts by (rule_id, ip).
-export function buildGroups(list) {
+function buildGroups(list) {
   const map = new Map()
   for (const a of list) {
     const key = `${a.rule_id || '_'}|${a.ip || '_'}`
@@ -138,7 +138,7 @@ export function buildGroups(list) {
 }
 
 // Aggregate group status: any "new" -> new, else any "acknowledged" -> acknowledged, else resolved
-export function groupStatus(g) {
+function groupStatus(g) {
   if ((g.status_counts.new || 0) > 0) return 'new'
   if ((g.status_counts.acknowledged || 0) > 0) return 'acknowledged'
   return 'resolved'
@@ -221,13 +221,11 @@ function fallbackAlertQuery(alert) {
   const log = alert?.log || {}
   const parts = []
   const sensorId = alert?.sensor_id || log.sensor_id
-  if (sensorId) parts.push(`sensor_id:${sensorId}`)
-  if (alert?.ip || log.ip) parts.push(`ip:${alert.ip || log.ip}`)
-  if (alert?.protocol || log.protocol) parts.push(`protocol:${alert.protocol || log.protocol}`)
-  if (log.date) parts.push(`date:${log.date}`)
-  if (log.action && !/\b(AND|OR)\b/i.test(log.action)) {
-    parts.push(`action:${log.action}`)
-  }
+  if (sensorId) parts.push(mqlTerm('sensor_id', sensorId))
+  if (alert?.ip || log.ip) parts.push(mqlTerm('ip', alert.ip || log.ip))
+  if (alert?.protocol || log.protocol) parts.push(mqlTerm('protocol', alert.protocol || log.protocol))
+  if (log.date) parts.push(mqlTerm('date', log.date))
+  if (log.action) parts.push(mqlTerm('action', log.action))
   return parts.join(' AND ')
 }
 
@@ -289,7 +287,16 @@ export default function Alerts() {
   const [onlySinceVisit, setOnlySinceVisit] = useState(false)
   const [focusIdx, setFocusIdx] = useState(-1)
   const [showHelp, setShowHelp] = useState(false)
+  const [ruleCatalog, setRuleCatalog] = useState([])
   const tableRef = useRef(null)
+
+  useEffect(() => {
+    let cancelled = false
+    fetchRules()
+      .then(data => { if (!cancelled && Array.isArray(data)) setRuleCatalog(data) })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [])
 
   useEffect(() => {
     writeLastVisit()
@@ -343,11 +350,15 @@ export default function Alerts() {
 
   const ruleOptions = useMemo(() => {
     const seen = new Map()
+    for (const r of ruleCatalog) {
+      if (r.id) seen.set(r.id, r.name || r.id)
+    }
     for (const a of alerts) {
       if (a.rule_id && !seen.has(a.rule_id)) seen.set(a.rule_id, a.rule_name || a.rule_id)
     }
-    return [...seen.entries()].sort((a, b) => a[1].localeCompare(b[1]))
-  }, [alerts])
+    if (ruleFilter && !seen.has(ruleFilter)) seen.set(ruleFilter, ruleFilter)
+    return [...seen.entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1])))
+  }, [alerts, ruleCatalog, ruleFilter])
 
   const isFresh = useCallback(ts => lastVisit != null && timestampToMs(ts) > lastVisit, [lastVisit])
   const allGroups = useMemo(() => buildGroups(alerts), [alerts])

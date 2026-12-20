@@ -16,10 +16,9 @@ export function fleetIssues(sensors, now = Date.now()) {
       continue
     }
     if (a.status === 'degraded') {
-      const stopped = (h.modules || []).filter(m => m.status !== 'running').map(m => m.name)
       issues.push({
         level: 'warning', sensor: a.sensor_id,
-        text: `${a.sensor_id} is degraded${stopped.length ? ` (${stopped.join(', ')} stopped)` : ''}`,
+        text: `${a.sensor_id} cannot push logs to the manager`,
       })
     }
     const pending = h.buffer?.pending_logs

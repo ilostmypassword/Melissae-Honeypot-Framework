@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf'
+import { formatTimestampUTC, parseTimestampValue } from './utils'
 
 // Layout constants in points (A4)
 const MARGIN = 48
@@ -174,7 +175,7 @@ export async function exportReportToPdf(markdown, meta = {}) {
   const pageH = doc.internal.pageSize.getHeight()
   const usableW = pageW - MARGIN * 2
   const bottom = pageH - MARGIN - 10
-  const generated = meta.generated_at ? new Date(meta.generated_at) : new Date()
+  const generated = parseTimestampValue(meta.generated_at) || new Date()
 
   doc.setProperties({
     title: 'Inspektor Threat Briefing',
@@ -230,7 +231,7 @@ export async function exportReportToPdf(markdown, meta = {}) {
     doc.setFontSize(8.5)
     setText(COL.headText)
     doc.text('Melissae Honeypot Framework', pageW - MARGIN, 36, { align: 'right' })
-    doc.text(generated.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }),
+    doc.text(generated.toLocaleDateString('en-GB', { timeZone: 'UTC', year: 'numeric', month: 'long', day: 'numeric' }),
       pageW - MARGIN, 50, { align: 'right' })
     y = HEADER_H + 20
   }
@@ -238,7 +239,7 @@ export async function exportReportToPdf(markdown, meta = {}) {
   // Meta panel under the header: label / value columns
   const drawMeta = () => {
     const items = []
-    items.push(['GENERATED', generated.toLocaleString()])
+    items.push(['GENERATED', formatTimestampUTC(generated.toISOString())])
     if (meta.threats_analyzed != null) items.push(['THREATS ANALYZED', String(meta.threats_analyzed)])
     if (meta.model) items.push(['MODEL', sanitizeText(meta.model)])
     const h = 40
@@ -614,7 +615,7 @@ export async function exportReportToPdf(markdown, meta = {}) {
 
   // Running header + footer on every page
   const pages = doc.getNumberOfPages()
-  const stampStr = generated.toLocaleString()
+  const stampStr = formatTimestampUTC(generated.toISOString())
   for (let p = 1; p <= pages; p++) {
     doc.setPage(p)
     if (p > 1) {

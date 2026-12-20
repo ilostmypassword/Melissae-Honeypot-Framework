@@ -148,7 +148,7 @@ export default function Rules() {
             <span>Severity</span>
             <span className="text-right">Score</span>
             <span className="hidden xl:block">Trigger</span>
-            <span className="hidden xl:block">Last run</span>
+            <span className="hidden xl:block">Last triggered</span>
             <span />
           </div>
           {filtered.map(rule => (
@@ -193,7 +193,7 @@ function RuleRow({ rule, open, onToggle }) {
           ≥{rule.threshold} / {rule.group_by}
         </span>
         <span className="hidden xl:block text-[11px] text-text-muted truncate">
-          {rule.last_run_at ? formatTimestampUTC(rule.last_run_at) : 'Never'}
+          {rule.last_triggered_at ? formatTimestampUTC(rule.last_triggered_at) : 'Never'}
         </span>
         <svg
           width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"
@@ -216,7 +216,7 @@ function RuleRow({ rule, open, onToggle }) {
             </pre>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-4 gap-y-3 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-x-4 gap-y-3 text-xs">
             <Info label="Severity" value={<SeverityTag severity={rule.severity} />} />
             <Info label="Score" value={<span className="tabular-nums">+{rule.score}</span>} />
             <Info label="Threshold" value={`≥ ${rule.threshold} per ${rule.group_by}`} />
@@ -224,6 +224,7 @@ function RuleRow({ rule, open, onToggle }) {
             <Info label="Lookback" value={rule.lookback || '—'} />
             <Info label="Source" value={rule.source_file} />
             <Info label="Last run" value={rule.last_run_at ? formatTimestampUTC(rule.last_run_at) : 'Never'} />
+            <Info label="Last triggered" value={rule.last_triggered_at ? formatTimestampUTC(rule.last_triggered_at) : 'Never'} />
             <Info label="Last alerts" value={rule.last_alerts_emitted ?? '—'} />
             <Info label="Groups hit" value={rule.last_groups_triggered ?? '—'} />
           </div>

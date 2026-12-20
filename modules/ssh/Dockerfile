@@ -27,9 +27,15 @@ RUN mkdir -p /host-logs/ssh && \
 
 RUN { \
     echo 'log_cmd() {'; \
+    echo '  HISTCONTROL=; HISTIGNORE='; \
     echo '  local ip="${SSH_CLIENT%% *}"'; \
-    echo '  local cmd'; \
-    echo '  cmd=$(HISTTIMEFORMAT= history 1 | sed "s/^ *[0-9][0-9]* *//")'; \
+    echo '  local entry n cmd'; \
+    echo '  entry=$(HISTTIMEFORMAT= history 1)'; \
+    echo '  n=$(printf "%s\n" "$entry" | awk "NR==1{print \$1}")'; \
+    echo '  if [ -z "${_lc_ready:-}" ]; then _lc_ready=1; _lc_last=$n; return; fi'; \
+    echo '  [ -z "$n" ] || [ "$n" = "$_lc_last" ] && return'; \
+    echo '  _lc_last=$n'; \
+    echo '  cmd=$(printf "%s\n" "$entry" | sed "s/^ *[0-9][0-9]* *//")'; \
     echo '  [ -z "$cmd" ] && return'; \
     echo '  cmd=${cmd//$'"'"'\n'"'"'/ }'; \
     echo '  cmd=${cmd//$'"'"'\r'"'"'/ }'; \

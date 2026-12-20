@@ -22,7 +22,6 @@ RULES_DIR = os.getenv("MELISSAE_RULES_DIR",
                       str(Path(__file__).resolve().parent.parent.parent / "rules"))
 
 VALID_SEVERITIES = ("low", "medium", "high", "critical")
-SEVERITY_RANK = {s: i for i, s in enumerate(VALID_SEVERITIES)}
 
 ALERT_RETENTION_DAYS = 90
 
@@ -269,6 +268,27 @@ def execute_rule(rule: Dict, db, now: datetime,
     if not rule.get("enabled", True):
         return (0, 0)
 
+    emitted, groups = _evaluate_rule(rule, db, now, logs_cache)
+
+    now_iso = _format_utc_iso(now)
+    fields = {"rule_id": rule["id"], "last_run_at": now_iso}
+    if emitted:
+        fields.update({
+            "last_triggered_at": now_iso,
+            "last_alerts_emitted": emitted,
+            "last_groups_triggered": groups,
+        })
+    try:
+        db["rule_runs"].update_one({"_id": rule["id"]}, {"$set": fields}, upsert=True)
+    except PyMongoError:
+        pass
+
+    return (emitted, groups)
+
+
+def _evaluate_rule(rule: Dict, db, now: datetime,
+                   logs_cache: Optional[Dict[timedelta, List[Dict]]]) -> Tuple[int, int]:
+
     lookback = parse_lookback(rule.get("lookback", "5m"))
     if logs_cache is not None and lookback in logs_cache:
         logs = logs_cache[lookback]
@@ -303,7 +323,7 @@ def execute_rule(rule: Dict, db, now: datetime,
     if not triggered_groups:
         return (0, 0)
 
-    now_iso = now.isoformat()
+    now_iso = _format_utc_iso(now)
     ops: List[UpdateOne] = []
 
     for group_value, group_logs in triggered_groups.items():
@@ -366,21 +386,6 @@ def execute_rule(rule: Dict, db, now: datetime,
     except PyMongoError as e:
         print(f"[rule_engine] {rule['id']}: bulk_write failed: {e}")
         return (0, 0)
-
-    # Track rule run metadata for the dashboard
-    try:
-        db["rule_runs"].update_one(
-            {"_id": rule["id"]},
-            {"$set": {
-                "rule_id": rule["id"],
-                "last_run_at": now_iso,
-                "last_alerts_emitted": emitted,
-                "last_groups_triggered": len(triggered_groups),
-            }},
-            upsert=True,
-        )
-    except PyMongoError:
-        pass
 
     return (emitted, len(triggered_groups))
 

@@ -13,14 +13,6 @@ const statusColors = {
   enrolled: 'bg-accent',
 }
 
-const statusText = {
-  healthy: 'text-verdict-benign',
-  degraded: 'text-verdict-suspicious',
-  unreachable: 'text-verdict-malicious',
-  pending: 'text-accent',
-  enrolled: 'text-accent',
-}
-
 function formatTime(val) {
   if (!val || val === 'never') return '—'
   const parsed = parseTimestampValue(val)
@@ -127,7 +119,6 @@ export default function Sensors() {
 function SensorCard({ sensor }) {
   const status = sensor.status || 'unknown'
   const dotColor = statusColors[status] || 'bg-gray-500'
-  const txtColor = statusText[status] || 'text-gray-400'
   const isUnreachable = status === 'unreachable'
 
   const health = sensor.last_health || {}

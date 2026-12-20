@@ -150,7 +150,8 @@ def get_threat(ip: str) -> str:
 @tool
 def get_killchain(ip: str) -> str:
     """Return the chronological kill-chain of honeypot events observed for a
-    specific attacker IP (timestamp, protocol, action, path, user, user-agent).
+    specific attacker IP (timestamp, protocol, action, path, user, user-agent,
+    kind, cve, sensor). Returns the most recent events when there are too many.
     Use this to understand exactly what an attacker did, step by step."""
     if DB is None:
         return "Database unavailable."
@@ -160,11 +161,13 @@ def get_killchain(ip: str) -> str:
             .find(
                 {"ip": str(ip)},
                 {"_id": 0, "timestamp": 1, "date": 1, "hour": 1, "protocol": 1,
-                 "action": 1, "path": 1, "user": 1, "user-agent": 1},
+                 "action": 1, "path": 1, "user": 1, "user-agent": 1,
+                 "kind": 1, "cve": 1, "sensor_id": 1},
             )
-            .sort("timestamp", 1)
+            .sort("timestamp", -1)
             .limit(KILLCHAIN_LIMIT)
         )
+        logs.reverse()
     except PyMongoError as e:
         return f"Database error while reading kill-chain: {e}"
 
@@ -175,6 +178,12 @@ def get_killchain(ip: str) -> str:
     for entry in logs:
         ts = entry.get("timestamp") or f"{entry.get('date', '')} {entry.get('hour', '')}".strip()
         parts = [str(ts), entry.get("protocol", "other"), entry.get("action", "")]
+        if entry.get("kind"):
+            parts.append(f"kind={entry['kind']}")
+        if entry.get("cve"):
+            parts.append(f"cve={entry['cve']}")
+        if entry.get("sensor_id"):
+            parts.append(f"sensor={entry['sensor_id']}")
         if entry.get("path"):
             parts.append(f"path={entry['path']}")
         if entry.get("user"):
@@ -228,10 +237,15 @@ def search_logs(field: str, value: str, limit: int = 25) -> str:
     except (TypeError, ValueError):
         lim = 25
     try:
+        query_value = str(value).strip()
+        if f == "status" and query_value.isdigit():
+            criteria = {f: {"$in": [int(query_value), query_value]}}
+        else:
+            criteria = {f: query_value}
         docs = list(
             DB["logs"]
             .find(
-                {f: str(value)},
+                criteria,
                 {"_id": 0, "timestamp": 1, "ip": 1, "protocol": 1, "action": 1,
                  "path": 1, "user": 1, "user-agent": 1, "sensor_id": 1, "cve": 1, "status": 1, "kind": 1},
             )
@@ -248,21 +262,41 @@ def search_logs(field: str, value: str, limit: int = 25) -> str:
 @tool
 def get_sensors() -> str:
     """Return the list of registered honeypot sensors and their health status
-    (sensor_id, status, last_seen, enabled modules). Use this to know where the
-    activity is coming from across the deployment."""
+    (sensor_id, status, last_seen = last log push, last health check, running
+    modules, log buffer, egress firewall). Use this to know where the activity
+    is coming from across the deployment."""
     if DB is None:
         return "Database unavailable."
     try:
         docs = list(
             DB["sensors"].find(
                 {},
-                {"_id": 0, "sensor_id": 1, "status": 1, "last_seen": 1,
-                 "host": 1, "modules": 1},
+                {"_id": 0, "sensor_id": 1, "status": 1, "host": 1, "last_push": 1,
+                 "last_check": 1, "registered_at": 1, "last_health": 1, "error": 1},
             )
         )
     except PyMongoError as e:
         return f"Database error: {e}"
-    return _untrusted(_as_json(docs))
+    out = []
+    for d in docs:
+        health = d.get("last_health") or {}
+        out.append({
+            "sensor_id": d.get("sensor_id"),
+            "status": d.get("status"),
+            "host": d.get("host"),
+            "last_seen": d.get("last_push"),
+            "last_check": d.get("last_check"),
+            "registered_at": d.get("registered_at"),
+            "version": health.get("version"),
+            "modules": [
+                {"name": m.get("name"), "status": m.get("status")}
+                for m in (health.get("modules") or []) if isinstance(m, dict)
+            ],
+            "buffer": health.get("buffer"),
+            "egress_firewall": (health.get("egress_firewall") or {}).get("state"),
+            "error": d.get("error"),
+        })
+    return _untrusted(_as_json(out))
 
 
 @tool

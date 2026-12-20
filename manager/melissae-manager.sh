@@ -682,14 +682,15 @@ from pymongo import MongoClient
 
 token, sensor_name, sensor_host, manager_cn = sys.argv[1:5]
 now = datetime.now(timezone.utc)
+iso = lambda dt: dt.isoformat(timespec='microseconds').replace('+00:00', 'Z')
 db = MongoClient(__import__('os').environ['MELISSAE_MONGO_URI'], serverSelectionTimeoutMS=3000)['melissae']
 db['enrollment_tokens'].insert_one({
     'token': token,
     'sensor_id': sensor_name,
     'manager_cn': manager_cn,
     'cert_dir': '/certs/' + sensor_name,
-    'expires_at': (now + timedelta(minutes=10)).isoformat(),
-    'created_at': now.isoformat(),
+    'expires_at': iso(now + timedelta(minutes=10)),
+    'created_at': iso(now),
 })
 db['sensors'].update_one(
     {'sensor_id': sensor_name},
@@ -698,7 +699,7 @@ db['sensors'].update_one(
         'host': sensor_host,
         'health_port': 8444,
         'status': 'pending',
-        'registered_at': now.isoformat(),
+        'registered_at': iso(now),
     }},
     upsert=True,
 )
@@ -747,13 +748,14 @@ client = MongoClient(__import__('os').environ['MELISSAE_MONGO_URI'], serverSelec
 db = client['melissae']
 sensors = db['sensors'].find()
 found = False
+fmt = lambda v: (str(v)[:19].replace('T', ' ') + ' UTC') if v else 'never'
 for a in sensors:
     found = True
     aid = a.get('sensor_id', '?')
     host = a.get('host', '?')
     status = a.get('status', 'unknown')
-    last_push = a.get('last_push', 'never')
-    last_check = a.get('last_check', 'never')
+    last_push = fmt(a.get('last_push'))
+    last_check = fmt(a.get('last_check'))
     print(f'{aid}|{host}|{status}|{last_push}|{last_check}')
 if not found:
     print('EMPTY')
@@ -970,8 +972,9 @@ from pymongo import MongoClient
 client = MongoClient(__import__('os').environ['MELISSAE_MONGO_URI'], serverSelectionTimeoutMS=2000)
 db = client['melissae']
 events = db['logs'].find({'sensor_id': '$sensor_name'}).sort('timestamp', -1).limit($count)
+fmt = lambda v: (str(v)[:19].replace('T', ' ') + ' UTC') if v else 'never'
 for e in events:
-    ts = e.get('timestamp', '')
+    ts = fmt(e.get('timestamp'))
     proto = re.sub(r'[\x00-\x1f\x7f|]', '', str(e.get('protocol', '?')))[:6]
     ip = re.sub(r'[\x00-\x1f\x7f|]', '', str(e.get('ip', 'unknown')))
     action = re.sub(r'[\x00-\x1f\x7f|]', '', str(e.get('action', '')))[:30]
@@ -1138,7 +1141,7 @@ for t in threats:
         while IFS='|' read -r ip score sensors reasons; do
             local color="$GREEN"
             if [ "$score" -ge 70 ]; then color="$RED"
-            elif [ "$score" -ge 40 ]; then color="$YELLOW"
+            elif [ "$score" -ge 30 ]; then color="$YELLOW"
             fi
             printf "   %-18s ${color}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "$ip" "$score" "$sensors" "$reasons"
         done
@@ -1158,15 +1161,14 @@ cmd_events() {
 
     _py_mongo -c "
 from pymongo import MongoClient
-from datetime import datetime
 import re
 client = MongoClient(__import__('os').environ['MELISSAE_MONGO_URI'], serverSelectionTimeoutMS=2000)
 db = client['melissae']
 events = db.logs.find().sort('timestamp', -1).limit($count)
 clean = lambda v: re.sub(r'[\x00-\x1f\x7f|]', '', str(v))
+fmt = lambda v: (str(v)[:19].replace('T', ' ') + ' UTC') if v else 'never'
 for e in events:
-    ts = e.get('timestamp', '')
-    if isinstance(ts, datetime): ts = ts.strftime('%H:%M:%S')
+    ts = fmt(e.get('timestamp'))
     proto = clean(e.get('protocol', '?'))[:6]
     ip = clean(e.get('ip', 'unknown'))
     action = clean(e.get('action', ''))[:30]

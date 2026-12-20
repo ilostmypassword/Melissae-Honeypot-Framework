@@ -18,13 +18,15 @@ export const mdComponents = {
   strong: ({ children }) => (
     <strong className="font-semibold text-text-primary">{children}</strong>
   ),
-  ul: ({ children }) => <ul className="space-y-1.5 mb-2 ml-1">{children}</ul>,
-  ol: ({ children }) => <ol className="space-y-1.5 mb-2 ml-1 list-decimal list-inside">{children}</ol>,
+  ul: ({ children }) => <ul className="space-y-1.5 mb-2 pl-5 list-disc marker:text-accent">{children}</ul>,
+  ol: ({ children }) => <ol className="space-y-1.5 mb-2 pl-5 list-decimal marker:text-accent">{children}</ol>,
   li: ({ children }) => (
-    <li className="text-sm text-text-secondary leading-snug flex gap-2">
-      <span className="text-accent shrink-0 mt-1.5 w-1 h-1 rounded-full bg-accent" />
-      <span className="min-w-0">{children}</span>
-    </li>
+    <li className="text-sm text-text-secondary leading-snug pl-0.5">{children}</li>
+  ),
+  pre: ({ children }) => (
+    <pre className="my-2 overflow-x-auto rounded-lg bg-surface-tertiary border border-border/50 px-3 py-2.5 text-[12px] leading-relaxed [&>code]:bg-transparent [&>code]:p-0 [&>code]:rounded-none">
+      {children}
+    </pre>
   ),
   code: ({ children }) => (
     <code className="font-mono text-[12px] px-1.5 py-0.5 rounded bg-surface-tertiary text-text-primary">
@@ -73,7 +75,7 @@ const TRUSTED_LINK_HOSTS = [
   'melissae-documentation.readthedocs.io',
 ]
 
-export function isTrustedLink(href) {
+function isTrustedLink(href) {
   if (!href) return false
   try {
     const url = new URL(href)
@@ -82,18 +84,4 @@ export function isTrustedLink(href) {
   } catch {
     return false
   }
-}
-
-
-export function timeAgo(iso) {
-  if (!iso) return null
-  const then = new Date(iso).getTime()
-  if (Number.isNaN(then)) return null
-  const secs = Math.max(0, Math.floor((Date.now() - then) / 1000))
-  if (secs < 60) return 'just now'
-  const mins = Math.floor(secs / 60)
-  if (mins < 60) return `${mins}m ago`
-  const hours = Math.floor(mins / 60)
-  if (hours < 24) return `${hours}h ago`
-  return `${Math.floor(hours / 24)}d ago`
 }
