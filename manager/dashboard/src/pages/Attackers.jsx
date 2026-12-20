@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, Component } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { fetchInsights, fetchLogStats, fetchNotes, fetchThreats } from '../api'
 import PageTabs from '../components/PageTabs'
 import StatCard from '../components/StatCard'
@@ -90,6 +90,7 @@ function ListView() {
         const hay = [
           t.ip, t.geo?.country, t.geo?.city, t.geo?.org, t.geo?.isp,
           ...(t.tags || []), ...(t.rules || []).map(r => `${r.id} ${r.name}`), notes[t.ip]?.text,
+          t.campaign && `#${t.campaign.id} campaign ${t.campaign.name}`,
         ].filter(Boolean).join(' ').toLowerCase()
         return hay.includes(needle)
       })
@@ -128,7 +129,7 @@ function ListView() {
           type="search"
           value={filter}
           onChange={e => setParam('filter', e.target.value)}
-          placeholder="Filter by IP, country, ISP, rule, tag or note…"
+          placeholder="Filter by IP, country, ISP, rule, tag, campaign or note…"
           className="flex-1 min-w-[220px] bg-surface-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-border-light"
         />
         <select
@@ -184,6 +185,16 @@ function ListView() {
                         <div className="flex items-center gap-2.5">
                           <VerdictTag verdict={t.verdict} />
                           <span className="text-xs font-mono text-text-secondary tabular-nums">{score}</span>
+                          {t.campaign && (
+                            <Link
+                              to={`/campaigns/${t.campaign.id}`}
+                              onClick={e => e.stopPropagation()}
+                              className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-accent/10 text-accent-hover hover:bg-accent/20 whitespace-nowrap"
+                              title={`Campaign #${t.campaign.id}: ${t.campaign.name} (${t.campaign.size} IPs)${t.campaign.boost ? ` · +${t.campaign.boost} score boost` : ''}`}
+                            >
+                              #{t.campaign.id}
+                            </Link>
+                          )}
                         </div>
                       </td>
                       <td className="px-3 py-2.5 text-xs text-text-secondary whitespace-nowrap max-w-[180px] truncate" title={t.geo?.org || t.geo?.isp || ''}>

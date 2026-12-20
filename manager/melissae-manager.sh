@@ -478,6 +478,7 @@ cmd_help() {
     echo -e "${BOLD}${WHITE}MONITORING${RESET}"
     echo -e "  ${CYAN}stats${RESET}                        Show attack statistics"
     echo -e "  ${CYAN}threats${RESET}                      Show top threat IPs"
+    echo -e "  ${CYAN}campaigns${RESET} [rebuild]          Show attacker campaigns, or re-run the clustering now"
     echo -e "  ${CYAN}events${RESET} [count]               Show recent events (default: 20)"
     echo
     echo -e "${BOLD}${WHITE}MANAGEMENT${RESET}"
@@ -1149,6 +1150,61 @@ for t in threats:
     echo
 }
 
+cmd_campaigns() {
+    if [ "${1:-}" = "rebuild" ]; then
+        info "Clustering attackers into campaigns..."
+        local rc=0
+        MONGO_URI="$(_mongo_uri)" /usr/bin/python3 "$WORKING_DIRECTORY/scripts/campaigns.py" || rc=$?
+        case "$rc" in
+            0)  success "Campaigns rebuilt" ;;
+            75) warn "A clustering run is already in progress, try again in a moment" ;;
+            *)  error "Campaign clustering failed"; return 1 ;;
+        esac
+        return 0
+    elif [ -n "${1:-}" ]; then
+        warn "Usage: campaigns [rebuild]"
+        return 1
+    fi
+    echo
+    echo -e "${BOLD}${WHITE}   ATTACKER CAMPAIGNS${RESET}"
+    echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
+
+    _py_mongo -c "
+from pymongo import MongoClient
+import re
+client = MongoClient(__import__('os').environ['MELISSAE_MONGO_URI'], serverSelectionTimeoutMS=2000)
+db = client['melissae']
+clean = lambda v: re.sub(r'[\x00-\x1f\x7f|]', '', str(v))
+fmt = lambda v: (str(v)[:16].replace('T', ' ') + ' UTC') if v else 'never'
+meta = db.meta.find_one({'_id': 'campaigns'}) or {}
+print('META|' + fmt(meta.get('last_run_at')) + '|' + clean(meta.get('last_error') or ''))
+for c in db.campaigns.find({}, {'name': 1, 'size': 1, 'stage': 1, 'last_seen': 1}).sort([('last_seen', -1), ('_id', 1)]).limit(20):
+    print(f\"{c['_id']}|{int(c.get('size') or 0)}|{clean(c.get('stage') or '-')}|{fmt(c.get('last_seen'))}|{clean(c.get('name') or '')[:60]}\")
+" 2>/dev/null | {
+        local printed=0
+        printf "   ${DIM}%-6s %-8s %-10s %-22s %s${RESET}\n" "ID" "IPS" "STAGE" "LAST SEEN" "NAME"
+        echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
+        while IFS='|' read -r id size stage last name; do
+            if [ "$id" = "META" ]; then
+                local meta_run="$size" meta_err="$stage"
+                continue
+            fi
+            printed=1
+            local color="$WHITE"
+            case "$stage" in
+                payload|execution) color="$RED" ;;
+                access) color="$YELLOW" ;;
+            esac
+            printf "   %-6s %-8s ${color}%-10s${RESET} %-22s ${DIM}%s${RESET}\n" "#$id" "$size" "$stage" "$last" "$name"
+        done
+        [ "$printed" -eq 0 ] && echo -e "   ${DIM}No campaign yet${RESET}"
+        echo
+        echo -e "   ${DIM}Last clustering: ${meta_run:-never}${RESET}"
+        [ -n "${meta_err:-}" ] && echo -e "   ${RED}Last error: ${meta_err}${RESET}"
+    }
+    echo
+}
+
 cmd_events() {
     local count=${1:-20}
     if ! _validate_int "$count"; then
@@ -1462,6 +1518,7 @@ main_loop() {
             certs)          cmd_certs "${params[@]}" ;;
             stats)          cmd_stats ;;
             threats)        cmd_threats ;;
+            campaigns)      cmd_campaigns "${params[@]}" ;;
             events)         cmd_events "${params[@]}" ;;
             install)        cmd_install ;;
             inspektor)      cmd_inspektor ;;

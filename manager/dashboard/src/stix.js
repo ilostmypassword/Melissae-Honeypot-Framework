@@ -75,51 +75,136 @@ function uuidv4() {
 }
 
 
-export function buildStixBundle(threats) {
-  const now = new Date().toISOString()
-  const identityId = `identity--${uuidv4()}`
-
-  const identity = {
+function makeIdentity(now) {
+  return {
     type: 'identity',
     spec_version: '2.1',
-    id: identityId,
+    id: `identity--${uuidv4()}`,
     created: now,
     modified: now,
     name: 'Melissae-Honeypot-Framework',
     identity_class: 'organization',
   }
+}
 
-  const indicators = threats.map(threat => {
-    const ip = sanitizeIP(threat.ip)
-    const verdict = sanitizeVerdict(threat.verdict)
-    const score = threat['protocol-score']
-    const scoreText = Number.isFinite(score)
-      ? `with a threat score of ${score}/100`
-      : 'with no score available'
 
-    return {
+function ipIndicator(threat, now, identityId) {
+  const ip = sanitizeIP(threat.ip)
+  const verdict = sanitizeVerdict(threat.verdict)
+  const score = threat['protocol-score']
+  const scoreText = Number.isFinite(score)
+    ? `with a threat score of ${score}/100`
+    : 'with no score available'
+
+  return {
+    type: 'indicator',
+    spec_version: '2.1',
+    id: `indicator--${uuidv4()}`,
+    created: now,
+    modified: now,
+    name: 'Melissae-Honeypot-Framework IOC',
+    description: buildIndicatorDescription(threat, ip, verdict, scoreText),
+    indicator_types: [INDICATOR_TYPES[verdict]],
+    labels: [verdict],
+    pattern_type: 'stix',
+    pattern: `[${ip.includes(':') ? 'ipv6-addr' : 'ipv4-addr'}:value = '${ip}']`,
+    valid_from: now,
+    created_by_ref: identityId,
+    x_melissae_verdict: verdict,
+    x_melissae_score: score,
+  }
+}
+
+
+export function buildStixBundle(threats) {
+  const now = new Date().toISOString()
+  const identity = makeIdentity(now)
+  return {
+    type: 'bundle',
+    id: `bundle--${uuidv4()}`,
+    objects: [identity, ...threats.map(threat => ipIndicator(threat, now, identity.id))],
+  }
+}
+
+
+function stixString(value) {
+  return String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'")
+}
+
+function stixTimestamp(value) {
+  const ms = Date.parse(String(value || '').replace(/(\.\d{3})\d+/, '$1'))
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null
+}
+
+
+export function buildCampaignStixBundle(campaign) {
+  const now = new Date().toISOString()
+  const identity = makeIdentity(now)
+  const firstSeen = stixTimestamp(campaign.first_seen)
+  const lastSeen = stixTimestamp(campaign.last_seen)
+  const evidence = formatList((campaign.evidence || []).map(e => `${e.label}: ${e.display || e.value}`), 5)
+  const campaignObject = {
+    type: 'campaign',
+    spec_version: '2.1',
+    id: `campaign--${uuidv4()}`,
+    created: now,
+    modified: now,
+    created_by_ref: identity.id,
+    name: sanitizeText(`Melissae campaign #${campaign.id}: ${campaign.name || 'linked activity'}`, 200),
+    description: [
+      `${campaign.size} attacker IPs linked by Melissae-Honeypot-Framework from shared behaviour.`,
+      evidence ? `Shared evidence: ${evidence}.` : '',
+    ].filter(Boolean).join(' '),
+    ...(firstSeen ? { first_seen: firstSeen } : {}),
+    ...(lastSeen ? { last_seen: lastSeen } : {}),
+  }
+
+  const indicators = (campaign.members || []).map(m => ipIndicator({
+    ip: m.ip,
+    verdict: m.verdict,
+    'protocol-score': m.score,
+    first_seen: m.first_seen,
+    last_seen: m.last_seen,
+  }, now, identity.id))
+
+  const iocs = campaign.iocs || {}
+  const network = [
+    ...(iocs.urls || []).map(i => ['url', i.value, 'Payload URL']),
+    ...(iocs.domains || []).map(i => ['domain-name', i.value, 'Payload domain']),
+    ...(iocs.ips || []).map(i => [String(i.value).includes(':') ? 'ipv6-addr' : 'ipv4-addr', i.value, 'Referenced IP']),
+  ].filter(([, value]) => value)
+  for (const [kind, value, label] of network) {
+    indicators.push({
       type: 'indicator',
       spec_version: '2.1',
       id: `indicator--${uuidv4()}`,
       created: now,
       modified: now,
-      name: 'Melissae-Honeypot-Framework IOC',
-      description: buildIndicatorDescription(threat, ip, verdict, scoreText),
-      indicator_types: [INDICATOR_TYPES[verdict]],
-      labels: [verdict],
+      name: `${label} used by Melissae campaign #${campaign.id}`,
+      indicator_types: ['malicious-activity'],
       pattern_type: 'stix',
-      pattern: `[${ip.includes(':') ? 'ipv6-addr' : 'ipv4-addr'}:value = '${ip}']`,
+      pattern: `[${kind}:value = '${stixString(sanitizeText(value, 2048))}']`,
       valid_from: now,
-      created_by_ref: identityId,
-      x_melissae_verdict: verdict,
-      x_melissae_score: score,
-    }
-  })
+      created_by_ref: identity.id,
+    })
+  }
+
+  const relationships = indicators.map(indicator => ({
+    type: 'relationship',
+    spec_version: '2.1',
+    id: `relationship--${uuidv4()}`,
+    created: now,
+    modified: now,
+    relationship_type: 'indicates',
+    source_ref: indicator.id,
+    target_ref: campaignObject.id,
+    created_by_ref: identity.id,
+  }))
 
   return {
     type: 'bundle',
     id: `bundle--${uuidv4()}`,
-    objects: [identity, ...indicators],
+    objects: [identity, campaignObject, ...indicators, ...relationships],
   }
 }
 

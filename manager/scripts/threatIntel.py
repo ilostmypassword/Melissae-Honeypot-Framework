@@ -5,6 +5,8 @@ import ipaddress
 import json
 import math
 import os
+import subprocess
+import sys
 import time
 import urllib.request
 from collections import defaultdict
@@ -14,6 +16,7 @@ from typing import Dict, List, Optional
 from pymongo import MongoClient, UpdateOne
 from pymongo.errors import PyMongoError
 
+import campaigns
 import ip_stats
 from melissae_config import mongo_uri, setting
 
@@ -25,6 +28,13 @@ DB_NAME = os.getenv("MONGO_DB", "melissae")
 VERDICT_MALICIOUS = 70
 VERDICT_SUSPICIOUS = 30
 ALERTS_LOOKBACK_DAYS = 90
+
+
+def _campaign_boost() -> int:
+    try:
+        return max(0, min(50, int(setting("MELISSAE_CAMPAIGN_BOOST", "20"))))
+    except ValueError:
+        return 20
 
 
 def _benign_idle_hours() -> int:
@@ -240,11 +250,48 @@ def _rule_contribution(score: int, count: int) -> float:
     return float(score) + 5.0 * math.log2(count)
 
 
-# Aggregate the alerts of an IP into a threat document with a 0-100 score
-def _compute_threat(ip: str, bucket: Dict) -> Dict:
+def _base_score(bucket: Dict) -> int:
     raw_score = sum(_rule_contribution(r["score"], r["count"])
                     for r in bucket["rules"].values())
-    score = int(round(min(100.0, max(0.0, raw_score))))
+    return int(round(min(100.0, max(0.0, raw_score))))
+
+
+def _load_campaigns(db) -> List[Dict]:
+    try:
+        return list(db[campaigns.COLLECTION].find({}, {"name": 1, "members": 1, "updated_at": 1})
+                    .sort([("updated_at", -1), ("_id", 1)]))
+    except PyMongoError as e:
+        print(f"[threatIntel] campaigns read error: {e}")
+        return []
+
+
+def _campaign_links(docs: List[Dict], base_scores: Dict[str, int], boost: int) -> Dict[str, Dict]:
+    links: Dict[str, Dict] = {}
+    for doc in docs:
+        members = [ip for ip in (doc.get("members") or []) if isinstance(ip, str) and ip not in links]
+        if not members:
+            continue
+        ranked = sorted(((base_scores.get(ip, 0), ip) for ip in members), reverse=True)
+        top_score, top_ip = ranked[0]
+        runner_up = ranked[1][0] if len(ranked) > 1 else 0
+        size = len(doc.get("members") or [])
+        for ip in members:
+            peer_max = runner_up if ip == top_ip else top_score
+            links[ip] = {
+                "id": doc["_id"],
+                "name": str(doc.get("name") or "")[:200],
+                "size": size,
+                "peer_max_score": peer_max,
+                "boost": boost if peer_max >= VERDICT_MALICIOUS else 0,
+            }
+    return links
+
+
+# Aggregate the alerts of an IP into a threat document with a 0-100 score
+def _compute_threat(ip: str, bucket: Dict, campaign: Optional[Dict] = None) -> Dict:
+    base_score = _base_score(bucket)
+    boost = min(int(campaign.get("boost") or 0), 100 - base_score) if campaign else 0
+    score = base_score + boost
     if score >= VERDICT_MALICIOUS:
         verdict = "malicious"
     elif score >= VERDICT_SUSPICIOUS:
@@ -256,11 +303,14 @@ def _compute_threat(ip: str, bucket: Dict) -> Dict:
     for rid, r in sorted(bucket["rules"].items(),
                          key=lambda kv: (-kv[1]["score"], kv[0])):
         reasons.append(f"{r['name']} [{rid}]")
+    if boost:
+        reasons.append(f"Member of campaign #{campaign['id']} with a malicious peer (+{boost})")
 
     doc = {
         "type": "ip",
         "ip": ip,
         "protocol-score": score,
+        "base-score": base_score,
         "verdict": verdict,
         "reasons": reasons,
         "rules": [
@@ -275,6 +325,8 @@ def _compute_threat(ip: str, bucket: Dict) -> Dict:
         "sensors": sorted(bucket["sensors"]),
         "passive": bool(bucket.get("passive")) and not bucket["rules"],
     }
+    if campaign:
+        doc["campaign"] = {**campaign, "boost": boost}
     if bucket.get("log_count"):
         doc["log_count"] = bucket["log_count"]
     if bucket["first_seen"]:
@@ -290,11 +342,14 @@ def recompute_threats(db) -> int:
     stats = _load_ip_stats(db)
     by_ip.update(_passive_buckets(stats, set(by_ip.keys())))
 
+    base_scores = {ip: _base_score(b) for ip, b in by_ip.items()}
+    links = _campaign_links(_load_campaigns(db), base_scores, _campaign_boost())
+
     idle_hours = _benign_idle_hours()
     if idle_hours > 0:
         idle_cutoff = datetime.now(timezone.utc) - timedelta(hours=idle_hours)
         for ip in [ip for ip, b in by_ip.items()
-                   if _compute_threat(ip, b)["verdict"] == "benign"
+                   if _compute_threat(ip, b, links.get(ip))["verdict"] == "benign"
                    and (b["last_seen"] is None or b["last_seen"] < idle_cutoff)]:
             del by_ip[ip]
 
@@ -316,17 +371,21 @@ def recompute_threats(db) -> int:
 
     ops = []
     for ip, bucket in by_ip.items():
-        threat = _compute_threat(ip, bucket)
+        threat = _compute_threat(ip, bucket, links.get(ip))
         threat["protocols"] = protocols_by_ip.get(ip, [])
         geo = existing_geo.get(ip)
         if geo:
             threat["geo"] = geo
-        ops.append(UpdateOne({"ip": ip}, {"$set": threat}, upsert=True))
+        update = {"$set": threat}
+        if "campaign" not in threat:
+            update["$unset"] = {"campaign": ""}
+        ops.append(UpdateOne({"ip": ip}, update, upsert=True))
 
     if ops:
         try:
             db["threats"].bulk_write(ops, ordered=False)
             db["threats"].create_index("ip", unique=True)
+            db["threats"].create_index("campaign.id")
         except PyMongoError as e:
             print(f"[threatIntel] threats write error: {e}")
 
@@ -338,6 +397,22 @@ def recompute_threats(db) -> int:
     return len(ops)
 
 
+def _maybe_start_campaigns(db) -> None:
+    try:
+        meta = db[campaigns.META_COLLECTION].find_one({"_id": campaigns.META_ID}, {"started_at": 1}) or {}
+    except PyMongoError:
+        return
+    last = _parse_iso(meta.get("started_at"))
+    if last and datetime.now(timezone.utc) - last < timedelta(minutes=campaigns.interval_minutes()):
+        return
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "campaigns.py")
+    try:
+        subprocess.Popen([sys.executable, script], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+    except OSError as e:
+        print(f"[threatIntel] could not start campaign clustering: {e}")
+
+
 def main() -> None:
     summary = run_due_rules(mongo_uri=MONGO_URI, db_name=DB_NAME)
     try:
@@ -346,6 +421,7 @@ def main() -> None:
     except PyMongoError as e:
         print(f"[threatIntel] mongo connect failed: {e}")
         return
+    _maybe_start_campaigns(db)
     touched = recompute_threats(db)
     print(f"[threatIntel] rules_due={summary['due']} "
           f"alerts={summary['alerts']} threats_updated={touched}")

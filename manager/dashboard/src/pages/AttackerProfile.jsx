@@ -4,6 +4,7 @@ import { fetchAttacker, fetchInspektorStatus, saveNote, updateAlertsBulk } from 
 import { useInspektor } from '../context/InspektorContext'
 import { AlertStatusTag, ProtocolTag, SeverityTag, VerdictTag } from '../components/Tags'
 import RankedList from '../components/RankedList'
+import { Empty, IocPanel, Section } from '../components/Panels'
 import { buildStixBundle, downloadJson } from '../stix'
 import {
   copyText, countryFlag, formatDuration, formatNumber, formatTimestampUTC, mitreUrl, mqlTerm, timeAgo, timestampToMs,
@@ -132,7 +133,7 @@ export default function AttackerProfile() {
       {tab === 'overview' && (
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-5 items-start">
           <div className="xl:col-span-2 space-y-5 min-w-0">
-            <ScoreBreakdown rows={data.score_breakdown} threat={threat} />
+            <ScoreBreakdown rows={data.score_breakdown} threat={threat} campaign={data.campaign} />
             <ActivityTimeline events={data.events} truncated={data.events_truncated} total={data.total_events} />
           </div>
           <div className="space-y-5 min-w-0">
@@ -217,6 +218,17 @@ function Header({ data, threat, onSearch }) {
             {place}
             {(geo.org || geo.isp) && <span className="text-text-muted"> · {geo.org || geo.isp}</span>}
           </div>
+          {data.campaign && (
+            <Link
+              to={`/campaigns/${data.campaign.id}`}
+              className="inline-flex items-center gap-1.5 max-w-full rounded-md bg-accent/10 hover:bg-accent/20 px-2 py-0.5 text-[11px] text-accent-hover transition-colors"
+              title="Open the campaign this address was linked to"
+            >
+              <span className="font-semibold shrink-0">Campaign #{data.campaign.id}</span>
+              <span className="truncate">{data.campaign.name}</span>
+              <span className="text-text-muted shrink-0">· {plural(data.campaign.size, 'IP')}</span>
+            </Link>
+          )}
           <div className="flex items-center gap-x-3 gap-y-1 flex-wrap text-[11px] text-text-muted">
             <span title={formatTimestampUTC(data.first_seen)}>First seen {timeAgo(data.first_seen)}</span>
             <span title={formatTimestampUTC(data.last_seen)}>Last seen {timeAgo(data.last_seen)}</span>
@@ -263,37 +275,19 @@ function LookupMenu({ ip }) {
 }
 
 
-function Section({ title, subtitle, actions, children, className = '' }) {
-  return (
-    <section className={`glass-card p-5 ${className}`}>
-      <div className="flex items-start justify-between gap-3 mb-4">
-        <div className="min-w-0">
-          <h3 className="section-title">{title}</h3>
-          {subtitle && <p className="text-[11px] text-text-muted mt-1">{subtitle}</p>}
-        </div>
-        {actions}
-      </div>
-      {children}
-    </section>
-  )
-}
-
-function Empty({ children }) {
-  return <p className="text-sm text-text-muted italic text-center py-10">{children}</p>
-}
-
-
-function ScoreBreakdown({ rows, threat }) {
-  const total = rows.reduce((sum, r) => sum + r.contribution, 0)
+function ScoreBreakdown({ rows, threat, campaign }) {
+  const boost = Number(threat.campaign?.boost) > 0 ? Number(threat.campaign.boost) : 0
+  const total = rows.reduce((sum, r) => sum + r.contribution, 0) + boost
   const reasons = Array.isArray(threat.reasons) ? threat.reasons : []
   const mitre = threat.mitre || []
+  const subtitle = rows.length > 0
+    ? `Rule score + 5·log₂(hits) per rule${boost ? ' + campaign boost' : ''}, capped at 100`
+    : boost ? 'No detection rule matched: the score comes from campaign membership' : 'No detection rule matched this address'
+  const campaignId = campaign?.id ?? threat.campaign?.id
   return (
-    <Section
-      title="Why this verdict"
-      subtitle={rows.length > 0 ? 'Rule score + 5·log₂(hits) per rule, capped at 100' : 'No detection rule matched this address'}
-    >
-      {rows.length > 0 ? (
-        <div className="divide-y divide-border/40">
+    <Section title="Why this verdict" subtitle={subtitle}>
+      {rows.length > 0 || boost > 0 ? (
+        <div className="panel-scroll max-h-[320px] -mr-3 pr-1 divide-y divide-border/40">
           {rows.map(r => (
             <div key={r.id} className="flex items-center gap-3 py-2 first:pt-0 last:pb-0">
               <SeverityTag severity={r.severity} />
@@ -307,6 +301,26 @@ function ScoreBreakdown({ rows, threat }) {
               <span className="text-xs font-mono text-text-secondary w-12 text-right shrink-0">+{r.contribution}</span>
             </div>
           ))}
+          {boost > 0 && (
+            <div className="flex items-center gap-3 py-2 first:pt-0 last:pb-0">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap text-accent-hover">
+                <span className="w-1.5 h-1.5 rounded-full bg-accent" aria-hidden="true" />
+                Campaign
+              </span>
+              <div className="min-w-0 flex-1">
+                <Link to={`/campaigns/${campaignId}`} className="block text-[13px] text-text-primary hover:text-accent-hover truncate">
+                  Member of campaign #{campaignId}{(campaign?.name || threat.campaign?.name) ? ` · ${campaign?.name || threat.campaign.name}` : ''}
+                </Link>
+                <div className="text-[11px] text-text-muted">
+                  Another member scored {threat.campaign?.peer_max_score ?? '≥ 70'} (malicious)
+                </div>
+              </div>
+              <div className="w-28 h-1.5 rounded-full bg-surface-tertiary overflow-hidden shrink-0 hidden sm:block">
+                <div className="h-full rounded-full bg-accent/70" style={{ width: `${Math.min(100, (boost / Math.max(total, 100)) * 100)}%` }} />
+              </div>
+              <span className="text-xs font-mono text-text-secondary w-12 text-right shrink-0">+{boost}</span>
+            </div>
+          )}
         </div>
       ) : reasons.length > 0 ? (
         <ul className="list-disc list-inside text-xs text-text-secondary space-y-1">
@@ -682,53 +696,6 @@ function Indicators({ data }) {
     </div>
   )
 }
-
-function IocPanel({ iocs }) {
-  const [copied, setCopied] = useState('')
-  const copy = async (key, value) => {
-    if (await copyText(value)) {
-      setCopied(key)
-      setTimeout(() => setCopied(''), 1200)
-    }
-  }
-  const all = [...iocs.urls, ...iocs.domains, ...iocs.ips].map(i => i.value)
-  const groups = [['URLs', iocs.urls], ['Domains', iocs.domains], ['IPs', iocs.ips]].filter(([, l]) => l.length > 0)
-  return (
-    <Section
-      title="Network indicators"
-      subtitle="Extracted from shell commands, defanged when copied"
-      actions={
-        <button onClick={() => copy('__all', all.map(defang).join('\n'))} className="text-[11px] font-semibold text-accent hover:text-accent-hover whitespace-nowrap">
-          {copied === '__all' ? '✓ Copied' : 'Copy all'}
-        </button>
-      }
-    >
-      <div className="panel-scroll max-h-[360px] -mr-3 pr-1 space-y-4">
-        {groups.map(([label, list]) => (
-          <div key={label}>
-            <div className="text-[11px] text-text-muted mb-1.5">{label}</div>
-            <div className="space-y-1">
-              {list.map(i => (
-                <div key={i.value} className="flex items-center gap-2">
-                  <code className="flex-1 min-w-0 text-[11px] font-mono text-verdict-malicious break-all">{defang(i.value)}</code>
-                  {i.count > 1 && <span className="text-[11px] text-text-muted font-mono">×{i.count}</span>}
-                  <button onClick={() => copy(i.value, defang(i.value))} className="text-[11px] text-text-muted hover:text-text-primary shrink-0">
-                    {copied === i.value ? '✓' : 'copy'}
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
-    </Section>
-  )
-}
-
-function defang(value) {
-  return String(value).replace(/^http/i, 'hxxp').replace(/\./g, '[.]')
-}
-
 
 function CredentialsPanel({ credentials }) {
   return (
