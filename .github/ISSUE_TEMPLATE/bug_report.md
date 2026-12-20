@@ -2,7 +2,7 @@
 name: Bug report
 about: Create a report to help us improve
 title: "[BUG]"
-labels: bug, v2.8
+labels: bug, v2.9
 assignees: ''
 
 ---

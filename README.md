@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.8-brightgreen?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/version-2.9-brightgreen?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=white" alt="React" />
   <img src="https://img.shields.io/badge/Vite-6-646CFF?style=flat-square&logo=vite&logoColor=white" alt="Vite" />
   <img src="https://img.shields.io/badge/Tailwind-3.4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white" alt="Tailwind" />
@@ -187,13 +187,15 @@ https://<manager-ip>
 
 📚 Need more? See the [**full installation guide**](https://melissae-documentation.readthedocs.io/en/latest/getting-started.html).
 
-### Upgrading to 2.8
+### Upgrading to 2.9
 
-2.8 is a clean break. Plan a fresh install rather than an in-place update:
+2.9 updates in place from 2.8:
 
-- **Agents are now sensors.** The `agent/` folder is now `sensor/`, `melissae-agent.sh` is now `melissae-sensor.sh`, and the API and database use `sensor_id`. Install every sensor again from `sensor/` and enroll it with a new token. Events stored by 2.7 are not linked to a sensor.
-- **Rebuild the module images** (`stop`, `build`, then `start` on each sensor) to get the hardened SSH and Telnet modules, as well as the new `cve-2021-41773` module.
-- **The dashboard API is rate limited** by nginx and answers `429` when the limit is exceeded. The dashboard retries on its own; scripts that poll the API should do the same.
+- **Run `update` on the manager, then on every sensor.** It pulls the code and rebuilds the containers. The sensors need it for the fixed FTP module and the new log parser.
+- **Inspektor now uses an Amazon Bedrock API key.** The AWS access keys are no longer used and are removed from `.env` on the next `start`. Run the `inspektor` manager command to enter the API key.
+- **Campaigns appear on their own.** The first clustering starts within a minute of the update, over the last 30 days of logs, then runs every ten minutes.
+
+Coming from 2.7 or older, install 2.9 from scratch: 2.8 renamed agents to sensors and does not read 2.7 data.
 
 ### Log integrity
 

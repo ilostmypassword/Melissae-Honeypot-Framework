@@ -588,7 +588,7 @@ def main():
         'sensor_id': sensor_id,
         'status': 'healthy',
         'uptime_seconds': 0,
-        'version': '2.8',
+        'version': '2.9',
         'modules': [],
         'buffer': {'pending_logs': 0, 'oldest_pending': None},
         'last_push': None,
