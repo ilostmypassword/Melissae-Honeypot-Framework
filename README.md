@@ -137,7 +137,7 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 | `modbus` | 502 | Modbus/TCP PLC | Register and coil writes |
 | `mqtt` | 1883 | MQTT broker | Subscriptions, publishes |
 | `cve-2026-24061` | 23 | Telnet `-f root` authentication bypass, root shell | Exploitation, root commands |
-| `cve-2021-41773` | 8080 | Apache 2.4.49 path traversal and CGI command execution (CVE-2021-41773 / CVE-2021-42013) | Traversal attempts, file disclosure, command execution |
+| `cve-2021-41773` | 8080 | Apache 2.4.49 path traversal and CGI command execution | Traversal attempts, file disclosure, command execution |
 
 `telnet` and `cve-2026-24061` both listen on port 23: enable one or the other. Modules that hand out a shell (`ssh`, `telnet`, both CVE decoys) run on an isolated network without outbound access.
 
