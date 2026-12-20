@@ -9,6 +9,8 @@ from langchain_core.tools import tool
 from pymongo.database import Database
 from pymongo.errors import PyMongoError
 
+import skill_catalog
+
 DB: Optional[Database] = None
 KILLCHAIN_LIMIT: int = 200
 
@@ -16,7 +18,6 @@ _VALID_VERDICTS = {"malicious", "suspicious", "benign"}
 _ALLOWED_LOG_FIELDS = {
     "ip", "protocol", "action", "path", "user", "user-agent", "sensor_id", "cve", "status", "kind",
 }
-_SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 _MAX_LIST = 100
 
 
@@ -508,90 +509,22 @@ def get_campaign(campaign: str) -> str:
 SKILLS_DIR = Path(__file__).resolve().parent / "skills"
 
 
-def _expand_tool_refs(text: str) -> str:
-    def repl(match: "re.Match[str]") -> str:
-        names = [n.strip() for n in match.group(1).split(",") if n.strip()]
-        lines = []
-        for name in names:
-            t = TOOLS_BY_NAME.get(name)
-            if t is None:
-                lines.append(f"- `{name}`: (unknown tool)")
-                continue
-            summary = " ".join((t.description or "").split())
-            lines.append(f"- `{name}`: {summary}")
-        return "\n".join(lines)
-
-    return re.sub(r"\{\{tools:([^}]*)\}\}", repl, text)
-
-
-def _skill_meta(path: Path) -> Dict[str, str]:
-    title = path.stem.replace("-", " ").title()
-    summary_lines: List[str] = []
-    try:
-        in_summary = False
-        for line in path.read_text(encoding="utf-8").splitlines():
-            s = line.strip()
-            if in_summary:
-                if not s:
-                    break
-                summary_lines.append(s)
-            elif s.startswith("# Skill:"):
-                title = s[len("# Skill:"):].strip() or title
-            elif s.lower().startswith("**use when:**"):
-                summary_lines.append(s.split("**", 2)[-1].strip())
-                in_summary = True
-    except OSError:
-        pass
-    return {"name": path.stem, "title": title, "summary": " ".join(summary_lines).strip()}
+def _tool_descriptions() -> Dict[str, str]:
+    return {name: t.description or "" for name, t in TOOLS_BY_NAME.items()}
 
 
 def skill_names() -> List[str]:
-    if not SKILLS_DIR.is_dir():
-        return []
-    return [p.stem for p in sorted(SKILLS_DIR.glob("*.md"))]
-
-
-_TOOL_REFS_RE = re.compile(r"\{\{tools:([^}]*)\}\}")
-
-
-def list_skills() -> List[Dict]:
-    skills: List[Dict] = []
-    if not SKILLS_DIR.is_dir():
-        return skills
-    for path in sorted(SKILLS_DIR.glob("*.md")):
-        if not _SKILL_NAME_RE.match(path.stem):
-            continue
-        try:
-            raw = path.read_text(encoding="utf-8")
-        except OSError:
-            continue
-        names: List[str] = []
-        for group in _TOOL_REFS_RE.findall(raw):
-            for name in group.split(","):
-                name = name.strip()
-                if name and name not in names:
-                    names.append(name)
-        skills.append({
-            **_skill_meta(path),
-            "tools": [{
-                "name": name,
-                "known": name in TOOLS_BY_NAME,
-                "description": " ".join((TOOLS_BY_NAME[name].description or "").split())
-                if name in TOOLS_BY_NAME else "",
-            } for name in names],
-            "markdown": _expand_tool_refs(raw).strip(),
-        })
-    return skills
+    return [p.stem for p in skill_catalog.skill_paths(SKILLS_DIR)]
 
 
 def skills_index() -> str:
-    if not SKILLS_DIR.is_dir():
-        return "(no skills available)"
     lines = []
-    for path in sorted(SKILLS_DIR.glob("*.md")):
-        meta = _skill_meta(path)
-        summary = meta["summary"] or "(no description)"
-        lines.append(f"- `{meta['name']}` — {summary}")
+    for path in skill_catalog.skill_paths(SKILLS_DIR):
+        try:
+            meta = skill_catalog.skill_meta(path.stem, path.read_text(encoding="utf-8"))
+        except OSError:
+            continue
+        lines.append(f"- `{meta['name']}` — {meta['summary'] or '(no description)'}")
     return "\n".join(lines) if lines else "(no skills available)"
 
 
@@ -603,11 +536,11 @@ def get_skill(name: str) -> str:
     key = (name or "").strip().lower().replace(" ", "-")
     if not key:
         return f"Provide a skill name. Available: {', '.join(skill_names())}"
-    if not _SKILL_NAME_RE.match(key) or key not in skill_names():
+    if not skill_catalog.SKILL_NAME_RE.match(key) or key not in skill_names():
         return f"Unknown skill '{name}'. Available: {', '.join(skill_names())}"
-    path = SKILLS_DIR / f"{key}.md"
     try:
-        return _expand_tool_refs(path.read_text(encoding="utf-8")).strip()
+        text = skill_catalog.read_skill(SKILLS_DIR, key)
+        return skill_catalog.expand_tool_refs(text, _tool_descriptions()).strip()
     except OSError as e:
         return f"Could not load skill '{name}': {e}"
 
