@@ -295,8 +295,11 @@ def _parse_syslog_ts(raw: str) -> Optional[datetime]:
     try:
         if raw[:4].isdigit():
             return parse_iso8601_ts(raw)
-        year = datetime.now(timezone.utc).year
-        return datetime.strptime(f"{year} {' '.join(raw.split())}", "%Y %b %d %H:%M:%S")
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        dt = datetime.strptime(f"{now.year} {' '.join(raw.split())}", "%Y %b %d %H:%M:%S")
+        if dt - now > timedelta(days=1):
+            dt = dt.replace(year=now.year - 1)
+        return dt
     except ValueError:
         return None
 
@@ -538,7 +541,7 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
         if m:
             dt = parse_iso8601_ts(m.group('datetime'))
             user = m.group('user') if 'user' in m.groupdict() and m.group('user') else None
-            logs.append(create_entry('telnet', dt, m.group('ip'), 'Login failed', user=user))
+            logs.append(create_entry('telnet', dt, m.group('ip'), 'Login failed', user=user, cve=cve))
             continue
 
         if 'pam_failure' in p:
@@ -588,7 +591,7 @@ def parse_telnet_cve_commands(logs_dir: str, file_states: Dict,
                 continue
             cleaned = re.sub(r'^\d+\s+', '', match.group('command').strip())
             logs.append(create_entry('telnet', dt, match.group('ip'), cleaned, user=match.group('user'),
-                                     kind='command'))
+                                     kind='command', cve='CVE-2026-24061'))
     return logs
 
 _APACHE_ESCAPES = {'"': '"', '\\': '\\', 'n': '\n', 'r': '\r', 't': '\t', 'b': '\b', 'v': '\v'}

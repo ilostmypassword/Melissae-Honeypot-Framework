@@ -6,6 +6,13 @@ function sanitizeIP(ip) {
 }
 
 
+const INDICATOR_TYPES = {
+  malicious: 'malicious-activity',
+  suspicious: 'anomalous-activity',
+  benign: 'benign',
+  unknown: 'unknown',
+}
+
 function sanitizeVerdict(verdict) {
   const allowed = ['benign', 'suspicious', 'malicious', 'unknown']
   const v = String(verdict || 'unknown').toLowerCase()
@@ -98,9 +105,10 @@ export function buildStixBundle(threats) {
       modified: now,
       name: 'Melissae-Honeypot-Framework IOC',
       description: buildIndicatorDescription(threat, ip, verdict, scoreText),
-      labels: ['malicious-activity', verdict],
+      indicator_types: [INDICATOR_TYPES[verdict]],
+      labels: [verdict],
       pattern_type: 'stix',
-      pattern: `[ipv4-addr:value = '${ip}']`,
+      pattern: `[${ip.includes(':') ? 'ipv6-addr' : 'ipv4-addr'}:value = '${ip}']`,
       valid_from: now,
       created_by_ref: identityId,
       x_melissae_verdict: verdict,
@@ -123,6 +131,6 @@ export function downloadJson(data, filename) {
   a.href = url
   a.download = filename
   a.click()
-  URL.revokeObjectURL(url)
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 

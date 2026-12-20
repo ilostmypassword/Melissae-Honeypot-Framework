@@ -1,6 +1,7 @@
+import ipaddress
 import re
 from functools import lru_cache
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 _FIELD_GETTERS = {
     "protocol":   lambda log: log.get("protocol", ""),
@@ -34,6 +35,22 @@ def _unquote(s: str) -> str:
 
 
 _FIELD_TERM_RE = re.compile(r'^([A-Za-z_][\w-]*):(.*)$', re.DOTALL)
+_KNOWN_FIELDS = set(_FIELD_GETTERS) | {"hour"}
+
+
+def _split_field_term(term: str) -> Optional[Tuple[str, str]]:
+    m = _FIELD_TERM_RE.match(term)
+    if not m or m.group(1).lower() not in _KNOWN_FIELDS:
+        return None
+    return m.group(1).lower(), _unquote(m.group(2)).lower()
+
+
+def _is_full_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
 
 
 def _match_simple_term(log: Dict, term: str) -> bool:
@@ -41,18 +58,17 @@ def _match_simple_term(log: Dict, term: str) -> bool:
     if not term:
         return False
 
-    m = _FIELD_TERM_RE.match(term)
-    if m:
-        field = m.group(1).lower()
-        value = _unquote(m.group(2)).lower()
+    fv = _split_field_term(term)
+    if fv:
+        field, value = fv
         if not value:
             return False
         if field == "hour":
             return _match_hour(log.get("hour", ""), value)
-        getter = _FIELD_GETTERS.get(field)
-        if getter is None:
-            return False
-        return value in str(getter(log) or "").lower()
+        actual = str(_FIELD_GETTERS[field](log) or "").lower()
+        if field == "ip" and _is_full_ip(value):
+            return actual == value
+        return value in actual
 
     needle = _unquote(term).lower()
     if not needle:
@@ -60,16 +76,59 @@ def _match_simple_term(log: Dict, term: str) -> bool:
     return any(needle in str(v or "").lower() for v in log.values())
 
 
-_TOKEN_RE = re.compile(
-    r'\(|\)|\bAND\b|\bOR\b|\bNOT\b|!|[^\s():"]+:"[^"]*"|"[^"]*"|[^\s()]+',
-    re.IGNORECASE,
-)
-
 _KEYWORDS = {"AND", "OR", "NOT"}
 
 
+def _is_word_char(ch: str) -> bool:
+    return ch.isalnum() or ch == "_"
+
+
 def _tokenize(query: str) -> List[str]:
-    return [m.group(0) for m in _TOKEN_RE.finditer(query)]
+    tokens: List[str] = []
+    n = len(query)
+    i = 0
+    while i < n:
+        ch = query[i]
+        if ch.isspace():
+            i += 1
+            continue
+        if ch in "()!":
+            tokens.append(ch)
+            i += 1
+            continue
+
+        keyword = next(
+            (kw for kw in _KEYWORDS
+             if query[i:i + len(kw)].upper() == kw
+             and (i == 0 or not _is_word_char(query[i - 1]))
+             and (i + len(kw) == n or not _is_word_char(query[i + len(kw)]))),
+            None,
+        )
+        if keyword:
+            tokens.append(query[i:i + len(keyword)])
+            i += len(keyword)
+            continue
+
+        end = -1
+        j = i
+        while j < n and not query[j].isspace() and query[j] not in '():"':
+            j += 1
+        if j > i and query.startswith(':"', j):
+            close = query.find('"', j + 2)
+            if close != -1:
+                end = close + 1
+        elif ch == '"':
+            close = query.find('"', i + 1)
+            if close != -1:
+                end = close + 1
+
+        if end == -1:
+            end = i
+            while end < n and not query[end].isspace() and query[end] not in "()":
+                end += 1
+        tokens.append(query[i:end])
+        i = end
+    return tokens
 
 
 class _Parser:
@@ -156,20 +215,14 @@ def compile_query(query: str) -> Tuple:
     tokens = _tokenize(query)
     if not tokens:
         return ("TRUE",)
-    return _Parser(tokens).parse_or()
-
-
-def match_log(log: Dict, query: str) -> bool:
-    if not query or not query.strip():
-        return True
-    return _eval(compile_query(query), log)
-
-
-def filter_logs(logs: Iterable[Dict], query: str) -> List[Dict]:
-    if not query or not query.strip():
-        return list(logs)
-    tree = compile_query(query)
-    return [log for log in logs if _eval(tree, log)]
+    parser = _Parser(tokens)
+    tree = parser.parse_or()
+    while parser._peek() is not None:
+        if parser._peek() == ")":
+            parser._consume()
+            continue
+        tree = ("AND", tree, parser.parse_or())
+    return tree
 
 
 _MATCH_NOTHING = {"_id": {"$in": []}}
@@ -197,10 +250,9 @@ def _term_to_mongo(term: str) -> Dict:
     term = term.strip()
     if not term:
         return _MATCH_NOTHING
-    m = _FIELD_TERM_RE.match(term)
-    if m:
-        field = m.group(1).lower()
-        value = _unquote(m.group(2)).lower()
+    fv = _split_field_term(term)
+    if fv:
+        field, value = fv
         if not value:
             return _MATCH_NOTHING
         if field == "hour":
@@ -211,6 +263,8 @@ def _term_to_mongo(term: str) -> Dict:
         target = _MONGO_FIELDS.get(field)
         if target is None:
             return _MATCH_NOTHING
+        if field == "ip" and _is_full_ip(value):
+            return {"ip": {"$regex": f"^{re.escape(value)}$", "$options": "i"}}
         return _contains(target, value)
     needle = _unquote(term).lower()
     if not needle:
@@ -240,8 +294,8 @@ def search_terms(query: str) -> List[str]:
 
     def walk(node: Tuple) -> None:
         if node[0] == "TERM":
-            m = _FIELD_TERM_RE.match(node[1])
-            out.append(_unquote(m.group(2) if m else node[1]))
+            fv = _split_field_term(node[1].strip())
+            out.append(fv[1] if fv else _unquote(node[1].strip()))
         else:
             for child in node[1:]:
                 walk(child)

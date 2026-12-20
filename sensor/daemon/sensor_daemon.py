@@ -31,9 +31,23 @@ log = logging.getLogger('melissae-sensor')
 # sustained, while still yielding regularly to parsing and health reporting.
 MAX_BATCHES_PER_CYCLE = 20
 
+def utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec='microseconds').replace('+00:00', 'Z')
+
 def load_config(path: str) -> dict:
     with open(path, 'r') as f:
         return yaml.safe_load(f)
+
+def enabled_modules_from(config: dict) -> dict:
+    return {name: (cfg or {}).get('log_path')
+            for name, cfg in (config.get('modules') or {}).items()
+            if (cfg or {}).get('enabled', False)}
+
+def config_mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
 
 def resolve_path(path_value: str, base_dir: Path) -> str:
     path = Path(path_value).expanduser()
@@ -88,7 +102,7 @@ class LogBuffer:
             with self.conn:
                 self.conn.executemany(
                     'INSERT INTO pending_logs (json_payload, created_at) VALUES (?, ?)',
-                    [(json.dumps(l), datetime.now(timezone.utc).isoformat()) for l in logs]
+                    [(json.dumps(l), utc_now_iso()) for l in logs]
                 )
 
     def fetch_batch(self, batch_size: int) -> list:
@@ -435,6 +449,7 @@ def discover_manager_cn(config: dict):
         return None
     try:
         ctx = ssl.create_default_context(cafile=mgr_cfg['ca_cert'])
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.load_cert_chain(config['sensor']['cert'], config['sensor']['key'])
         with socket.create_connection((host, int(port)), timeout=5) as sock:
             with ctx.wrap_socket(sock, server_hostname=host) as tls:
@@ -554,10 +569,8 @@ def main():
             log.error(f"TLS material missing: {tls_path}")
             sys.exit(1)
 
-    enabled_modules = {}
-    for mod_name, mod_cfg in config.get('modules', {}).items():
-        if mod_cfg.get('enabled', False):
-            enabled_modules[mod_name] = mod_cfg.get('log_path')
+    enabled_modules = enabled_modules_from(config)
+    config_seen_mtime = config_mtime(config_path)
 
     log.info(f"Sensor '{sensor_id}' starting — {len(enabled_modules)} modules enabled")
 
@@ -597,6 +610,17 @@ def main():
     while running:
         loop_start = time.time()
 
+        mtime = config_mtime(config_path)
+        if mtime != config_seen_mtime:
+            config_seen_mtime = mtime
+            try:
+                reloaded = enabled_modules_from(load_config(str(config_path)) or {})
+                if reloaded != enabled_modules:
+                    log.info(f"Config changed — enabled modules: {', '.join(sorted(reloaded)) or 'none'}")
+                    enabled_modules = reloaded
+            except (OSError, yaml.YAMLError, AttributeError) as e:
+                log.warning(f"Config reload failed, keeping current modules: {e}")
+
         try:
             new_logs = parse_all_modules(logs_dir, enabled_modules, parser_state)
             if new_logs:
@@ -615,10 +639,10 @@ def main():
                 batch = buffer.fetch_batch(batch_size)
                 if not batch:
                     break
-                result = push_client.push_batch(batch)
+                push_client.push_batch(batch)
                 buffer.delete_ids([row[0] for row in batch])
                 pushed_logs += len(batch)
-                last_push_time = datetime.now(timezone.utc).isoformat()
+                last_push_time = utc_now_iso()
                 last_push_status = 'success'
                 retry_delay = push_interval
                 if len(batch) < batch_size:

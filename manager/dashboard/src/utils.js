@@ -22,6 +22,7 @@ export function parseTimestampValue(value) {
   if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) raw = `${raw}T00:00:00Z`
   else raw = raw.replace(' ', 'T')
 
+  raw = raw.replace(/(\.\d{3})\d+/, '$1')
   const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)
   if (!hasTimezone) raw += 'Z'
 
@@ -30,7 +31,7 @@ export function parseTimestampValue(value) {
 }
 
 
-export function parseLogTimestamp(log) {
+function parseLogTimestamp(log) {
   if (!log) return null
   return parseTimestampValue(log.timestamp)
     || parseTimestampValue(log.time)
@@ -43,7 +44,7 @@ export function timestampToMs(value) {
   return parsed ? parsed.getTime() : NaN
 }
 
-export function logTimestampToMs(log) {
+function logTimestampToMs(log) {
   const parsed = parseLogTimestamp(log)
   return parsed ? parsed.getTime() : NaN
 }

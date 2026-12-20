@@ -5,7 +5,6 @@ import logging
 import random
 import string
 import struct
-from datetime import datetime
 from typing import Dict
 
 LOG_FILE = os.environ.get('MODBUS_LOG_FILE', '/host-logs/modbus/modbus.log')
@@ -50,7 +49,7 @@ class DeviceProfile:
                 "ProductCode": "S7-1200",
                 "VendorUrl": "http://www.siemens.com/",
                 "ProductName": "SIMATIC S7-1200",
-                "ModelName": f"CPU 1214C AC/DC/Rly",
+                "ModelName": "CPU 1214C AC/DC/Rly",
                 "MajorMinorRevision": self.firmware,
                 "SerialNumber": self.serial,
                 "DeviceName": f"PLC-{self.serial[-6:]}"
@@ -87,10 +86,6 @@ class ModbusHoneypot:
     def __init__(self, device_profile: str = "siemens"):
         self.device = DeviceProfile(device_profile)
         logger.info(f"Initialized {device_profile.upper()} device profile - Serial: {self.device.serial}, Firmware: {self.device.firmware}")
-        
-    def get_device_info_string(self) -> str:
-        info = self.device.device_info
-        return f"{info['VendorName']} {info['ProductName']} {info['ModelName']} Serial:{info['SerialNumber']} FW:{info['MajorMinorRevision']}"
 
 class ConnectionLogger:
     def log_connection(self, client_ip: str, action: str):
@@ -331,7 +326,7 @@ async def run_server(honeypot: ModbusHoneypot):
         502
     )
     
-    logger.info(f"Modbus honeypot server started on port 502")
+    logger.info("Modbus honeypot server started on port 502")
     logger.info(f"Device type: {honeypot.device.profile_type.upper()}")
     logger.info(f"Serial: {honeypot.device.serial}")
     logger.info(f"Firmware: {honeypot.device.firmware}")

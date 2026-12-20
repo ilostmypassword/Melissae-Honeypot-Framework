@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { fetchAttacker, fetchInspektorStatus, saveNote, updateAlertsBulk } from '../api'
 import { useInspektor } from '../context/InspektorContext'
 import { AlertStatusTag, ProtocolTag, SeverityTag, VerdictTag } from '../components/Tags'
@@ -19,23 +19,27 @@ const TAG_STYLES = {
 }
 const PRIVATE_IP = /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|f[cd][0-9a-f]{2}:|fe80:)/i
 const TIMELINE_BINS = 120
+const TABS = ['overview', 'sessions', 'events', 'indicators']
 
-function clock(ms) {
-  if (!Number.isFinite(ms) || ms < 0) return '--:--'
-  const total = Math.floor(ms / 1000)
-  const h = Math.floor(total / 3600)
-  const m = Math.floor((total % 3600) / 60)
-  const sec = String(total % 60).padStart(2, '0')
-  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`
+
+function timeOfDay(value) {
+  const ms = timestampToMs(value)
+  return Number.isFinite(ms) ? new Date(ms).toISOString().slice(11, 19) : '--:--:--'
+}
+
+function plural(n, word) {
+  return `${formatNumber(n)} ${word}${n > 1 ? 's' : ''}`
 }
 
 
 export default function AttackerProfile() {
   const { ip } = useParams()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
+  const tab = TABS.includes(searchParams.get('tab')) ? searchParams.get('tab') : 'overview'
 
   const load = useCallback(async () => {
     try {
@@ -51,6 +55,15 @@ export default function AttackerProfile() {
     setError(null)
     load()
   }, [load])
+
+  const setTab = next => {
+    setSearchParams(prev => {
+      const params = new URLSearchParams(prev)
+      if (next === 'overview') params.delete('tab')
+      else params.set('tab', next)
+      return params
+    }, { replace: true })
+  }
 
   const triage = async (ids, status) => {
     if (!ids?.length) return
@@ -81,55 +94,59 @@ export default function AttackerProfile() {
   if (!data) return <ProfileSkeleton />
 
   const threat = data.threat || {}
-  const score = threat['protocol-score']
-  const commandSessions = data.sessions.filter(s => s.commands.length > 0)
-  const quietSessions = data.sessions.filter(s => s.commands.length === 0)
-  const hasIocs = data.iocs.urls.length + data.iocs.domains.length + data.iocs.ips.length > 0
+  const indicatorCount = data.iocs.urls.length + data.iocs.domains.length + data.iocs.ips.length + data.credentials.length
+  const searchAll = () => navigate(`/search?q=${encodeURIComponent(`ip:${data.ip}`)}&range=all`)
+  const tabs = [
+    { id: 'overview', label: 'Overview' },
+    { id: 'sessions', label: 'Shell sessions', count: data.sessions.length || null },
+    { id: 'events', label: 'Events', count: data.total_events },
+    { id: 'indicators', label: 'Indicators', count: indicatorCount || null },
+  ]
 
   return (
     <div className="space-y-5 animate-fade-in">
       <BackLink />
-
-      <Header data={data} threat={threat} score={score} onSearch={() => navigate(`/search?q=${encodeURIComponent(`ip:${data.ip}`)}&range=all`)} />
+      <Header data={data} threat={threat} onSearch={searchAll} />
 
       {error && (
         <div className="glass-card p-3 text-sm text-verdict-malicious border-verdict-malicious/20">{error.message}</div>
       )}
 
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5 items-start">
-        <div className="xl:col-span-2 space-y-5 min-w-0">
-          <ScoreBreakdown rows={data.score_breakdown} threat={threat} />
-          <ActivityTimeline events={data.events} truncated={data.events_truncated} total={data.total_events} />
-
-          <Section
-            title="Shell sessions"
-            subtitle={data.sessions.length === 0
-              ? 'No SSH or Telnet activity'
-              : `${data.sessions.length} session${data.sessions.length > 1 ? 's' : ''} · ${commandSessions.length} with commands`}
-            bodyClass="h-[560px]"
+      <nav className="flex gap-1 border-b border-border overflow-x-auto scrollbar-none" role="tablist">
+        {tabs.map(t => (
+          <button
+            key={t.id}
+            role="tab"
+            aria-selected={tab === t.id}
+            onClick={() => setTab(t.id)}
+            className={`px-3 pb-2.5 pt-1 -mb-px text-[13px] font-medium border-b-2 whitespace-nowrap transition-colors ${
+              tab === t.id ? 'border-accent text-text-primary' : 'border-transparent text-text-muted hover:text-text-secondary'
+            }`}
           >
-            {commandSessions.length === 0 && quietSessions.length === 0 && (
-              <div className="h-full flex items-center justify-center">
-                <p className="text-sm text-text-muted italic">This attacker never reached a shell honeypot.</p>
-              </div>
-            )}
-            <div className="space-y-3">
-              {commandSessions.map((s, i) => <SessionCard key={`${s.protocol}-${s.start}`} session={s} defaultOpen={i === 0} />)}
-            </div>
-            {quietSessions.length > 0 && <QuietSessions sessions={quietSessions} />}
-          </Section>
+            {t.label}
+            {t.count != null && <span className="ml-1.5 text-[11px] tabular-nums text-text-muted">{formatNumber(t.count)}</span>}
+          </button>
+        ))}
+      </nav>
 
-          <RecentEvents events={data.events} ip={data.ip} total={data.total_events} />
+      {tab === 'overview' && (
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-5 items-start">
+          <div className="xl:col-span-2 space-y-5 min-w-0">
+            <ScoreBreakdown rows={data.score_breakdown} threat={threat} />
+            <ActivityTimeline events={data.events} truncated={data.events_truncated} total={data.total_events} />
+          </div>
+          <div className="space-y-5 min-w-0">
+            <AlertsPanel alerts={data.alerts} busy={busy} onTriage={triage} />
+            <NoteEditor ip={data.ip} initial={data.note} onSaved={note => setData(d => ({ ...d, note }))} />
+          </div>
         </div>
+      )}
 
-        <div className="space-y-5 min-w-0">
-          <NoteEditor ip={data.ip} initial={data.note} onSaved={note => setData(d => ({ ...d, note }))} />
-          <AlertsPanel alerts={data.alerts} busy={busy} onTriage={triage} />
-          {hasIocs && <IocPanel iocs={data.iocs} />}
-          <CredentialsPanel credentials={data.credentials} />
-          <OtherActivity data={data} />
-        </div>
-      </div>
+      {tab === 'sessions' && <ShellSessions sessions={data.sessions} />}
+
+      {tab === 'events' && <RecentEvents events={data.events} total={data.total_events} onSearch={searchAll} />}
+
+      {tab === 'indicators' && <Indicators data={data} />}
     </div>
   )
 }
@@ -144,7 +161,7 @@ function BackLink() {
 }
 
 
-function Header({ data, threat, score, onSearch }) {
+function Header({ data, threat, onSearch }) {
   const navigate = useNavigate()
   const { send, busy: inspektorBusy } = useInspektor()
   const [inspektorReady, setInspektorReady] = useState(false)
@@ -152,6 +169,9 @@ function Header({ data, threat, score, onSearch }) {
   const geo = data.geo || {}
   const flag = countryFlag(geo.country_code)
   const isPublic = !PRIVATE_IP.test(data.ip)
+  const score = threat['protocol-score']
+  const scoreTone = score >= 70 ? 'text-verdict-malicious' : score >= 30 ? 'text-verdict-suspicious' : 'text-verdict-benign'
+  const place = [geo.city, geo.country].filter(Boolean).join(', ') || (isPublic ? 'Unknown location' : 'Private network')
 
   useEffect(() => {
     let cancelled = false
@@ -175,129 +195,113 @@ function Header({ data, threat, score, onSearch }) {
     downloadJson(buildStixBundle([{ ...threat, ip: data.ip }]), `melissae-ioc_${data.ip.replace(/[^\w.-]/g, '_')}.json`)
   }
 
-  const scoreTone = score >= 70 ? 'text-verdict-malicious' : score >= 30 ? 'text-verdict-suspicious' : 'text-verdict-benign'
-
   return (
-    <div className="glass-card p-5 flex flex-col lg:flex-row lg:items-center gap-5">
+    <div className="glass-card p-5 flex flex-col md:flex-row md:items-center gap-5">
       <div className="flex items-center gap-5 min-w-0 flex-1">
-        <div className="text-center shrink-0">
-          <div className={`text-4xl font-bold font-mono ${Number.isFinite(score) ? scoreTone : 'text-text-muted'}`}>
+        <div className="shrink-0 w-20 text-center">
+          <div className={`text-4xl font-semibold font-mono leading-none ${Number.isFinite(score) ? scoreTone : 'text-text-muted'}`}>
             {Number.isFinite(score) ? score : '—'}
           </div>
-          <div className="text-[11px] text-text-muted mt-1">Threat score</div>
+          <div className="text-[11px] text-text-muted mt-1.5">score</div>
         </div>
-        <div className="min-w-0">
-          <div className="flex items-center gap-3 flex-wrap">
+        <div className="min-w-0 space-y-1.5">
+          <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="text-xl font-semibold font-mono text-text-primary break-all">{data.ip}</h1>
-            <button onClick={copyIp} className="text-[10px] text-text-muted hover:text-text-primary" title="Copy IP">
+            {threat.verdict && <VerdictTag verdict={threat.verdict} />}
+            <button onClick={copyIp} className="text-[11px] text-text-muted hover:text-text-primary" title="Copy IP">
               {copied ? '✓ copied' : 'copy'}
             </button>
-            {threat.verdict && <VerdictTag verdict={threat.verdict} />}
           </div>
-          <div className="text-xs text-text-secondary mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
-            <span>
-              {flag && <span className="mr-1">{flag}</span>}
-              {[geo.city, geo.country].filter(Boolean).join(', ') || (isPublic ? 'Unknown location' : 'Private network')}
-            </span>
-            {(geo.org || geo.isp) && <span className="text-text-muted">{geo.org || geo.isp}</span>}
+          <div className="text-xs text-text-secondary truncate">
+            {flag && <span className="mr-1.5">{flag}</span>}
+            {place}
+            {(geo.org || geo.isp) && <span className="text-text-muted"> · {geo.org || geo.isp}</span>}
           </div>
-          <div className="text-[11px] text-text-muted mt-1.5 flex flex-wrap gap-x-4 gap-y-1 font-mono">
-            <span title={formatTimestampUTC(data.first_seen)}>first {timeAgo(data.first_seen)}</span>
-            <span title={formatTimestampUTC(data.last_seen)}>last {timeAgo(data.last_seen)}</span>
-            <span>{formatNumber(data.total_events)} events</span>
-            {data.sensors.length > 0 && <span>sensors: {data.sensors.join(', ')}</span>}
-          </div>
-          <div className="flex flex-wrap gap-1 mt-2">
-            {data.protocols.map(p => <ProtocolTag key={p} protocol={p} />)}
+          <div className="flex items-center gap-x-3 gap-y-1 flex-wrap text-[11px] text-text-muted">
+            <span title={formatTimestampUTC(data.first_seen)}>First seen {timeAgo(data.first_seen)}</span>
+            <span title={formatTimestampUTC(data.last_seen)}>Last seen {timeAgo(data.last_seen)}</span>
+            {data.sensors.length > 0 && <span title={data.sensors.join(', ')}>{plural(data.sensors.length, 'sensor')}</span>}
+            <span className="flex gap-1">{data.protocols.map(p => <ProtocolTag key={p} protocol={p} />)}</span>
           </div>
         </div>
       </div>
-      <div className="flex flex-col gap-2.5 lg:items-end">
-        <div className="flex flex-wrap gap-2 lg:justify-end">
-          {inspektorReady && (
-            <ActionButton onClick={askInspektor} disabled={inspektorBusy} primary>Ask Inspektor</ActionButton>
-          )}
-          <ActionButton onClick={onSearch}>All logs</ActionButton>
-          <ActionButton onClick={exportStix}>Export STIX</ActionButton>
-        </div>
-        {isPublic && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-muted">
-            <span>Look up on</span>
-            <ExternalLink href={`https://www.abuseipdb.com/check/${encodeURIComponent(data.ip)}`}>AbuseIPDB</ExternalLink>
-            <ExternalLink href={`https://www.shodan.io/host/${encodeURIComponent(data.ip)}`}>Shodan</ExternalLink>
-            <ExternalLink href={`https://www.virustotal.com/gui/ip-address/${encodeURIComponent(data.ip)}`}>VirusTotal</ExternalLink>
-          </div>
-        )}
+      <div className="flex flex-wrap items-center gap-2 md:justify-end">
+        {inspektorReady && <button onClick={askInspektor} disabled={inspektorBusy} className="btn-primary">Ask Inspektor</button>}
+        <button onClick={onSearch} className="btn">All logs</button>
+        <button onClick={exportStix} className="btn">Export STIX</button>
+        {isPublic && <LookupMenu ip={data.ip} />}
       </div>
     </div>
   )
 }
 
-
-function ActionButton({ children, onClick, disabled, primary }) {
+function LookupMenu({ ip }) {
+  const links = [
+    ['AbuseIPDB', `https://www.abuseipdb.com/check/${encodeURIComponent(ip)}`],
+    ['Shodan', `https://www.shodan.io/host/${encodeURIComponent(ip)}`],
+    ['VirusTotal', `https://www.virustotal.com/gui/ip-address/${encodeURIComponent(ip)}`],
+  ]
   return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      className={primary ? 'btn-primary' : 'btn'}
-    >
-      {children}
-    </button>
+    <details className="relative">
+      <summary className="btn list-none cursor-pointer select-none [&::-webkit-details-marker]:hidden">Look up ▾</summary>
+      <div className="absolute right-0 mt-1 z-20 min-w-[160px] rounded-lg border border-border bg-surface-secondary shadow-lg py-1">
+        {links.map(([label, href]) => (
+          <a
+            key={label}
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Opens a third-party site: the IP is sent to it"
+            className="block px-3 py-1.5 text-xs text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+          >
+            {label} ↗
+          </a>
+        ))}
+      </div>
+    </details>
   )
 }
 
-function ExternalLink({ href, children }) {
-  return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="text-text-secondary hover:text-text-primary underline-offset-2 hover:underline transition-colors"
-      title="Opens a third-party site: the IP is sent to it"
-    >
-      {children} ↗
-    </a>
-  )
-}
 
-
-function Section({ title, subtitle, actions, bodyClass, children }) {
+function Section({ title, subtitle, actions, children, className = '' }) {
   return (
-    <section className="glass-card p-5">
+    <section className={`glass-card p-5 ${className}`}>
       <div className="flex items-start justify-between gap-3 mb-4">
-        <div>
+        <div className="min-w-0">
           <h3 className="section-title">{title}</h3>
           {subtitle && <p className="text-[11px] text-text-muted mt-1">{subtitle}</p>}
         </div>
         {actions}
       </div>
-      {bodyClass ? <div className={`panel-scroll -mr-3 pr-1 ${bodyClass}`}>{children}</div> : children}
+      {children}
     </section>
   )
+}
+
+function Empty({ children }) {
+  return <p className="text-sm text-text-muted italic text-center py-10">{children}</p>
 }
 
 
 function ScoreBreakdown({ rows, threat }) {
   const total = rows.reduce((sum, r) => sum + r.contribution, 0)
   const reasons = Array.isArray(threat.reasons) ? threat.reasons : []
+  const mitre = threat.mitre || []
   return (
     <Section
       title="Why this verdict"
-      subtitle={rows.length > 0
-        ? `Score = Σ (rule score + 5·log₂(hits)), capped at 100 · raw total ${total.toFixed(0)}`
-        : 'No detection rule matched this address'}
-      bodyClass="h-[200px]"
+      subtitle={rows.length > 0 ? 'Rule score + 5·log₂(hits) per rule, capped at 100' : 'No detection rule matched this address'}
     >
       {rows.length > 0 ? (
-        <div className="space-y-2">
+        <div className="divide-y divide-border/40">
           {rows.map(r => (
-            <div key={r.id} className="flex items-center gap-3">
+            <div key={r.id} className="flex items-center gap-3 py-2 first:pt-0 last:pb-0">
               <SeverityTag severity={r.severity} />
               <div className="min-w-0 flex-1">
-                <div className="text-xs font-semibold text-text-primary truncate">{r.name || r.id}</div>
-                <div className="text-[10px] text-text-muted font-mono">{r.id} · {formatNumber(r.count || 0)} hit{r.count > 1 ? 's' : ''} · last {timeAgo(r.last_seen)}</div>
+                <div className="text-[13px] text-text-primary truncate">{r.name || r.id}</div>
+                <div className="text-[11px] text-text-muted">{r.id} · {plural(r.count || 0, 'hit')} · last {timeAgo(r.last_seen)}</div>
               </div>
-              <div className="w-32 h-1.5 rounded-full bg-surface-tertiary overflow-hidden shrink-0 hidden sm:block">
+              <div className="w-28 h-1.5 rounded-full bg-surface-tertiary overflow-hidden shrink-0 hidden sm:block">
                 <div className="h-full rounded-full bg-verdict-malicious/70" style={{ width: `${Math.min(100, (r.contribution / Math.max(total, 100)) * 100)}%` }} />
               </div>
               <span className="text-xs font-mono text-text-secondary w-12 text-right shrink-0">+{r.contribution}</span>
@@ -309,16 +313,14 @@ function ScoreBreakdown({ rows, threat }) {
           {reasons.map((r, i) => <li key={i}>{r}</li>)}
         </ul>
       ) : null}
-      {((threat.mitre || []).length > 0 || (threat.tags || []).length > 0) && (
-        <div className="flex flex-wrap gap-1.5 mt-4 pt-4 border-t border-border/50">
-          {(threat.mitre || []).map(t => (
+      {mitre.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 mt-4 pt-4 border-t border-border/50">
+          <span className="text-[11px] text-text-muted mr-1">MITRE ATT&CK</span>
+          {mitre.map(t => (
             <a key={t} href={mitreUrl(t)} target="_blank" rel="noopener noreferrer"
-              className="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-verdict-malicious/10 text-verdict-malicious border border-verdict-malicious/20 hover:bg-verdict-malicious/20">
+              className="px-1.5 py-0.5 rounded text-[11px] font-mono bg-surface-tertiary text-text-secondary hover:text-text-primary">
               {t}
             </a>
-          ))}
-          {(threat.tags || []).map(t => (
-            <span key={t} className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-surface-tertiary text-text-secondary border border-border">{t}</span>
           ))}
         </div>
       )}
@@ -351,7 +353,7 @@ function ActivityTimeline({ events, truncated, total }) {
   return (
     <Section
       title="Activity timeline"
-      subtitle={`${formatTimestampUTC(new Date(lanes.min).toISOString())} → ${formatTimestampUTC(new Date(lanes.max).toISOString())} · ${formatDuration(lanes.max - lanes.min)}${truncated ? ` · latest ${formatNumber(events.length)} of ${formatNumber(total)} events` : ''}`}
+      subtitle={`${formatDuration(lanes.max - lanes.min)} of activity${truncated ? ` · latest ${formatNumber(events.length)} of ${formatNumber(total)} events` : ''}`}
     >
       <div className="space-y-2">
         {lanes.lanes.map(l => {
@@ -373,10 +375,26 @@ function ActivityTimeline({ events, truncated, total }) {
           )
         })}
       </div>
+      <div className="flex justify-between mt-2 pl-[4.75rem] pr-[3.75rem] text-[10px] text-text-muted font-mono">
+        <span>{formatTimestampUTC(new Date(lanes.min).toISOString())}</span>
+        <span>{formatTimestampUTC(new Date(lanes.max).toISOString())}</span>
+      </div>
     </Section>
   )
 }
 
+
+function ShellSessions({ sessions }) {
+  if (sessions.length === 0) {
+    return <div className="glass-card"><Empty>This attacker never reached a shell honeypot.</Empty></div>
+  }
+  const firstWithCommands = sessions.findIndex(s => s.commands.length > 0)
+  return (
+    <div className="space-y-4">
+      {sessions.map((s, i) => <SessionCard key={s.protocol} session={s} defaultOpen={i === firstWithCommands} />)}
+    </div>
+  )
+}
 
 function SessionCard({ session, defaultOpen }) {
   const cmds = session.commands
@@ -384,9 +402,8 @@ function SessionCard({ session, defaultOpen }) {
   const [playing, setPlaying] = useState(false)
   const [revealed, setRevealed] = useState(cmds.length)
   const termRef = useRef(null)
-  const startMs = timestampToMs(session.start)
-  const duration = timestampToMs(session.end) - startMs
   const tags = [...new Set(cmds.flatMap(c => c.tags))]
+  const host = session.sensors[0] || 'honeypot'
 
   useEffect(() => {
     if (!playing) return undefined
@@ -394,12 +411,12 @@ function SessionCard({ session, defaultOpen }) {
       setPlaying(false)
       return undefined
     }
-    const prev = revealed > 0 ? timestampToMs(cmds[revealed - 1].timestamp) : startMs
+    const prev = revealed > 0 ? timestampToMs(cmds[revealed - 1].timestamp) : NaN
     const next = timestampToMs(cmds[revealed].timestamp)
-    const gap = Number.isFinite(next - prev) ? Math.min(1500, Math.max(250, (next - prev) / 8)) : 400
-    const t = setTimeout(() => setRevealed(r => r + 1), revealed === 0 ? 300 : gap)
+    const gap = Number.isFinite(next - prev) ? Math.min(1500, Math.max(250, (next - prev) / 8)) : 300
+    const t = setTimeout(() => setRevealed(r => r + 1), gap)
     return () => clearTimeout(t)
-  }, [playing, revealed, cmds, startMs])
+  }, [playing, revealed, cmds])
 
   useEffect(() => {
     if (playing && termRef.current) termRef.current.scrollTop = termRef.current.scrollHeight
@@ -415,61 +432,86 @@ function SessionCard({ session, defaultOpen }) {
     setRevealed(cmds.length)
   }
 
-  const host = session.sensors[0] || 'honeypot'
+  const facts = [
+    plural(session.visits, 'visit'),
+    plural(cmds.length, 'command'),
+    session.failed_logins > 0 && `${formatNumber(session.failed_logins)} failed login${session.failed_logins > 1 ? 's' : ''}`,
+  ].filter(Boolean)
+
   return (
-    <div className="rounded-xl border border-border bg-surface-tertiary/40 overflow-hidden">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-        <button onClick={() => setOpen(o => !o)} className="text-text-muted hover:text-text-primary" aria-label={open ? 'Collapse' : 'Expand'}>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className={`transition-transform ${open ? 'rotate-90' : ''}`}>
-            <polyline points="9 18 15 12 9 6" />
-          </svg>
+    <div className="glass-card overflow-hidden">
+      <div className="px-5 py-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <button
+          onClick={() => setOpen(o => !o)}
+          disabled={cmds.length === 0}
+          className="flex items-center gap-3 min-w-0 text-left disabled:cursor-default"
+          aria-expanded={open}
+        >
+          {cmds.length > 0 && (
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
+              className={`text-text-muted shrink-0 transition-transform ${open ? 'rotate-90' : ''}`}>
+              <polyline points="9 18 15 12 9 6" />
+            </svg>
+          )}
+          <ProtocolTag protocol={session.protocol} />
+          <span className="text-xs text-text-secondary">
+            {formatTimestampUTC(session.start)}
+            {session.end !== session.start && <span className="text-text-muted"> → {formatTimestampUTC(session.end)}</span>}
+          </span>
         </button>
-        <ProtocolTag protocol={session.protocol} />
-        <span className="text-xs font-mono text-text-secondary" title={formatTimestampUTC(session.start)}>
-          {formatTimestampUTC(session.start)}
-        </span>
-        <span className="text-[11px] text-text-muted">{formatDuration(duration)}</span>
-        {session.users.length > 0 && (
-          <span className="text-[11px] text-text-muted" title={session.users.join(', ')}>
-            as <span className="font-mono text-text-secondary">{session.users.slice(0, 3).join(', ')}</span>
-            {session.users.length > 3 && ` +${session.users.length - 3}`}
+        <span className="text-[11px] text-text-muted">{facts.join(' · ')}</span>
+        {session.successful_logins > 0 && (
+          <span className="text-[11px] text-verdict-suspicious">
+            {formatNumber(session.successful_logins)} successful login{session.successful_logins > 1 ? 's' : ''}
           </span>
         )}
-        <span className="text-[11px] text-text-muted">
-          {session.failed_logins > 0 && `${session.failed_logins} failed · `}
-          {session.successful_logins > 0 && <span className="text-verdict-suspicious">{session.successful_logins} successful login{session.successful_logins > 1 ? 's' : ''} · </span>}
-          {cmds.length} command{cmds.length > 1 ? 's' : ''}
-        </span>
-        <span className="flex flex-wrap gap-1">
-          {tags.map(t => <CmdTag key={t} tag={t} />)}
-        </span>
         <span className="flex-1" />
-        <button
-          onClick={playing ? stop : replay}
-          className="btn py-1"
-        >
-          {playing ? '■ Stop' : '▶ Replay'}
-        </button>
+        {cmds.length > 0 && (
+          <button onClick={playing ? stop : replay} className="btn py-1">{playing ? '■ Stop' : '▶ Replay'}</button>
+        )}
       </div>
-      {open && (
-        <div ref={termRef} className="bg-[#05080b] border-t border-border px-4 py-3 font-mono text-[12px] leading-relaxed max-h-[420px] overflow-y-auto">
+
+      {(session.users.length > 0 || session.cves.length > 0 || tags.length > 0) && (
+        <div className="px-5 pb-4 -mt-1 flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-text-muted">
+          {session.users.length > 0 && (
+            <span title={session.users.join(', ')}>
+              Users <span className="font-mono text-text-secondary">{session.users.slice(0, 4).join(', ')}</span>
+              {session.users.length > 4 && ` +${session.users.length - 4}`}
+            </span>
+          )}
+          {session.cves.map(c => <span key={c} className="font-semibold text-verdict-malicious">{c}</span>)}
+          {tags.length > 0 && <span className="flex flex-wrap gap-1">{tags.map(t => <CmdTag key={t} tag={t} />)}</span>}
+        </div>
+      )}
+
+      {open && cmds.length > 0 && (
+        <div ref={termRef} className="bg-[#05080b] border-t border-border px-5 py-3 font-mono text-[12px] leading-relaxed max-h-[520px] overflow-y-auto">
           {cmds.slice(0, revealed).map((c, i) => {
-            const offset = timestampToMs(c.timestamp) - startMs
+            const newVisit = i === 0 || c.visit !== cmds[i - 1].visit
             return (
-              <div key={i} className="flex gap-3 group">
-                <span className="text-text-muted/60 shrink-0 w-16 text-right select-none whitespace-nowrap tabular-nums">+{clock(offset)}</span>
-                <div className="min-w-0 flex-1">
-                  <span className="text-verdict-benign select-none">{c.user || session.users[0] || 'root'}@{host}</span>
-                  <span className="text-text-muted select-none">:~$ </span>
-                  <span className="text-text-primary break-all whitespace-pre-wrap">{c.command}</span>
-                  {c.tags.length > 0 && (
-                    <span className="ml-2 inline-flex gap-1 align-middle">{c.tags.map(t => <CmdTag key={t} tag={t} />)}</span>
-                  )}
+              <div key={i}>
+                {newVisit && (
+                  <div className={`flex items-center gap-3 text-[11px] text-text-muted select-none ${i === 0 ? 'mb-2' : 'my-3'}`}>
+                    <span>Visit {c.visit} · {formatTimestampUTC(c.timestamp)}</span>
+                    {i > 0 && <span>({formatDuration(timestampToMs(c.timestamp) - timestampToMs(cmds[i - 1].timestamp))} later)</span>}
+                    <span className="flex-1 border-t border-border/60" />
+                  </div>
+                )}
+                <div className="flex gap-3">
+                  <span className="text-text-muted/60 shrink-0 select-none tabular-nums">{timeOfDay(c.timestamp)}</span>
+                  <div className="min-w-0 flex-1">
+                    <span className="text-verdict-benign select-none">{c.user || session.users[0] || 'root'}@{c.sensor_id || host}</span>
+                    <span className="text-text-muted select-none">:~$ </span>
+                    <span className="text-text-primary break-all whitespace-pre-wrap">{c.command}</span>
+                    {c.tags.length > 0 && (
+                      <span className="ml-2 inline-flex gap-1 align-middle">{c.tags.map(t => <CmdTag key={t} tag={t} />)}</span>
+                    )}
+                  </div>
                 </div>
               </div>
             )
           })}
-          {playing && <span className="inline-block w-2 h-4 bg-text-secondary animate-pulse align-middle ml-[4.75rem]" />}
+          {playing && <span className="inline-block w-2 h-4 bg-text-secondary animate-pulse align-middle ml-[4.5rem]" />}
         </div>
       )}
     </div>
@@ -485,47 +527,25 @@ function CmdTag({ tag }) {
 }
 
 
-function QuietSessions({ sessions }) {
-  const [open, setOpen] = useState(false)
-  const failed = sessions.reduce((n, s) => n + s.failed_logins, 0)
-  const ok = sessions.reduce((n, s) => n + s.successful_logins, 0)
-  return (
-    <div className="mt-3">
-      <button onClick={() => setOpen(o => !o)} className="text-[11px] text-text-muted hover:text-text-primary">
-        {open ? '▾' : '▸'} {sessions.length} session{sessions.length > 1 ? 's' : ''} without commands ({failed} failed, {ok} successful logins)
-      </button>
-      {open && (
-        <div className="mt-2 divide-y divide-border/40 text-[11px]">
-          {sessions.map(s => (
-            <div key={`${s.protocol}-${s.start}`} className="flex flex-wrap items-center gap-3 py-1.5">
-              <ProtocolTag protocol={s.protocol} />
-              <span className="font-mono text-text-secondary">{formatTimestampUTC(s.start)}</span>
-              <span className="text-text-muted">{formatDuration(timestampToMs(s.end) - timestampToMs(s.start))}</span>
-              <span className="text-text-muted">{s.failed_logins} failed · {s.successful_logins} ok</span>
-              {s.users.length > 0 && <span className="font-mono text-text-muted truncate max-w-[240px]">{s.users.join(', ')}</span>}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
-
-function RecentEvents({ events, ip, total }) {
-  const latest = useMemo(() => [...events].reverse().slice(0, 100), [events])
+function RecentEvents({ events, total, onSearch }) {
+  const latest = useMemo(() => [...events].reverse().slice(0, 200), [events])
   return (
     <Section
       title="Latest events"
-      subtitle={`${Math.min(100, latest.length)} most recent of ${formatNumber(total)}`}
-      actions={
-        <Link to={`/search?q=${encodeURIComponent(`ip:${ip}`)}&range=all`} className="text-[11px] font-semibold text-accent hover:text-accent-hover">
-          Open in Search →
-        </Link>
-      }
+      subtitle={`${formatNumber(latest.length)} most recent of ${formatNumber(total)}`}
+      actions={<button onClick={onSearch} className="text-[11px] font-semibold text-accent hover:text-accent-hover">Open in Search →</button>}
     >
-      <div className="overflow-x-auto panel-scroll h-[360px] -mx-5">
+      <div className="overflow-x-auto panel-scroll max-h-[640px] -mx-5">
         <table className="w-full text-xs">
+          <thead className="sticky top-0 bg-surface-secondary">
+            <tr className="text-[11px] text-text-muted border-b border-border">
+              <th className="px-5 py-2 text-left font-medium">Time (UTC)</th>
+              <th className="px-2 py-2 text-left font-medium">Protocol</th>
+              <th className="px-2 py-2 text-left font-medium">Sensor</th>
+              <th className="px-2 py-2 text-left font-medium">User</th>
+              <th className="px-2 py-2 pr-5 text-left font-medium">Action</th>
+            </tr>
+          </thead>
           <tbody>
             {latest.map((e, i) => (
               <tr key={i} className="border-b border-border/30">
@@ -584,16 +604,12 @@ function NoteEditor({ ip, initial, onSaved }) {
         className="w-full bg-surface-tertiary border border-border rounded-lg px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent/50 resize-y"
       />
       <div className="flex items-center justify-between mt-2 gap-3">
-        <span className="text-[10px] text-text-muted">
+        <span className="text-[11px] text-text-muted">
           {state !== 'idle' && state !== 'saving'
             ? <span className="text-verdict-malicious">{state}</span>
             : saved.updated_at ? `Saved ${timeAgo(saved.updated_at)}` : 'Ctrl+Enter to save'}
         </span>
-        <button
-          onClick={save}
-          disabled={!dirty || state === 'saving'}
-          className="px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-accent/15 text-accent-hover hover:bg-accent/25 disabled:opacity-40"
-        >
+        <button onClick={save} disabled={!dirty || state === 'saving'} className="btn py-1 disabled:opacity-40">
           {state === 'saving' ? 'Saving…' : !text.trim() && saved.text ? 'Delete note' : 'Save note'}
         </button>
       </div>
@@ -615,29 +631,30 @@ function AlertsPanel({ alerts, busy, onTriage }) {
           <TriageButton disabled={busy} onClick={() => onTriage(activeIds, 'resolved')}>Resolve all</TriageButton>
         </div>
       )}
-      bodyClass="h-[300px]"
     >
-      <div className="space-y-3.5">
-        {alerts.map(a => {
-          const status = a.new_ids.length ? 'new' : a.active_ids.length ? 'acknowledged' : 'resolved'
-          return (
-            <div key={a.rule_id} className="space-y-1.5">
-              <div className="flex items-start gap-2">
-                <SeverityTag severity={a.severity} />
-                <div className="text-[13px] text-text-primary min-w-0 flex-1" title={a.rule_id}>{a.rule_name}</div>
+      {alerts.length > 0 && (
+        <div className="panel-scroll max-h-[420px] -mr-3 pr-1 divide-y divide-border/40">
+          {alerts.map(a => {
+            const status = a.new_ids.length ? 'new' : a.active_ids.length ? 'acknowledged' : 'resolved'
+            return (
+              <div key={a.rule_id} className="py-2.5 first:pt-0 space-y-1.5">
+                <div className="flex items-start gap-2">
+                  <SeverityTag severity={a.severity} />
+                  <div className="text-[13px] text-text-primary min-w-0 flex-1" title={a.rule_id}>{a.rule_name}</div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <AlertStatusTag status={status} />
+                  <span className="text-[11px] text-text-muted tabular-nums flex-1 min-w-0 truncate">×{a.count} · last {timeAgo(a.last_seen)}</span>
+                  {a.new_ids.length > 0 && <TriageButton disabled={busy} onClick={() => onTriage(a.new_ids, 'acknowledged')}>Ack</TriageButton>}
+                  {a.active_ids.length > 0
+                    ? <TriageButton disabled={busy} onClick={() => onTriage(a.active_ids, 'resolved')}>Resolve</TriageButton>
+                    : <TriageButton disabled={busy} onClick={() => onTriage(a.resolved_ids, 'new')}>Reopen</TriageButton>}
+                </div>
               </div>
-              <div className="flex items-center gap-2 pl-0.5">
-                <AlertStatusTag status={status} />
-                <span className="text-[11px] text-text-muted tabular-nums flex-1 min-w-0 truncate">×{a.count} · last {timeAgo(a.last_seen)}</span>
-                {a.new_ids.length > 0 && <TriageButton disabled={busy} onClick={() => onTriage(a.new_ids, 'acknowledged')}>Ack</TriageButton>}
-                {a.active_ids.length > 0
-                  ? <TriageButton disabled={busy} onClick={() => onTriage(a.active_ids, 'resolved')}>Resolve</TriageButton>
-                  : <TriageButton disabled={busy} onClick={() => onTriage(a.resolved_ids, 'new')}>Reopen</TriageButton>}
-              </div>
-            </div>
-          )
-        })}
-      </div>
+            )
+          })}
+        </div>
+      )}
     </Section>
   )
 }
@@ -651,6 +668,21 @@ function TriageButton({ children, ...props }) {
 }
 
 
+function Indicators({ data }) {
+  const hasIocs = data.iocs.urls.length + data.iocs.domains.length + data.iocs.ips.length > 0
+  const other = otherActivityBlocks(data)
+  if (!hasIocs && data.credentials.length === 0 && other.length === 0) {
+    return <div className="glass-card"><Empty>No indicator extracted for this attacker.</Empty></div>
+  }
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+      {hasIocs && <IocPanel iocs={data.iocs} />}
+      {data.credentials.length > 0 && <CredentialsPanel credentials={data.credentials} />}
+      {other.length > 0 && <OtherActivity ip={data.ip} blocks={other} />}
+    </div>
+  )
+}
+
 function IocPanel({ iocs }) {
   const [copied, setCopied] = useState('')
   const copy = async (key, value) => {
@@ -663,25 +695,24 @@ function IocPanel({ iocs }) {
   const groups = [['URLs', iocs.urls], ['Domains', iocs.domains], ['IPs', iocs.ips]].filter(([, l]) => l.length > 0)
   return (
     <Section
-      title="Indicators extracted"
-      subtitle="From commands typed in the honeypot shells (defanged when copied)"
+      title="Network indicators"
+      subtitle="Extracted from shell commands, defanged when copied"
       actions={
         <button onClick={() => copy('__all', all.map(defang).join('\n'))} className="text-[11px] font-semibold text-accent hover:text-accent-hover whitespace-nowrap">
           {copied === '__all' ? '✓ Copied' : 'Copy all'}
         </button>
       }
-      bodyClass="h-[240px]"
     >
-      <div className="space-y-3">
+      <div className="panel-scroll max-h-[360px] -mr-3 pr-1 space-y-4">
         {groups.map(([label, list]) => (
           <div key={label}>
-            <div className="text-[11px] text-text-muted mb-1">{label}</div>
+            <div className="text-[11px] text-text-muted mb-1.5">{label}</div>
             <div className="space-y-1">
               {list.map(i => (
                 <div key={i.value} className="flex items-center gap-2">
                   <code className="flex-1 min-w-0 text-[11px] font-mono text-verdict-malicious break-all">{defang(i.value)}</code>
-                  {i.count > 1 && <span className="text-[10px] text-text-muted font-mono">×{i.count}</span>}
-                  <button onClick={() => copy(i.value, defang(i.value))} className="text-[10px] text-text-muted hover:text-text-primary shrink-0">
+                  {i.count > 1 && <span className="text-[11px] text-text-muted font-mono">×{i.count}</span>}
+                  <button onClick={() => copy(i.value, defang(i.value))} className="text-[11px] text-text-muted hover:text-text-primary shrink-0">
                     {copied === i.value ? '✓' : 'copy'}
                   </button>
                 </div>
@@ -700,10 +731,9 @@ function defang(value) {
 
 
 function CredentialsPanel({ credentials }) {
-  if (!credentials?.length) return null
   return (
-    <Section title="Credentials tried" subtitle={`${credentials.length} account${credentials.length > 1 ? 's' : ''}`} bodyClass="h-[240px]">
-      <div className="divide-y divide-border/40">
+    <Section title="Credentials tried" subtitle={plural(credentials.length, 'account')}>
+      <div className="panel-scroll max-h-[360px] -mr-3 pr-1 divide-y divide-border/40">
         {credentials.map(c => (
           <div key={`${c.protocol}-${c.user}`} className="flex items-center gap-2 py-1.5 text-xs">
             <ProtocolTag protocol={c.protocol} />
@@ -720,52 +750,35 @@ function CredentialsPanel({ credentials }) {
 }
 
 
-function OtherActivity({ data }) {
-  const navigate = useNavigate()
-  const ip = data.ip
-  const go = q => navigate(`/search?q=${encodeURIComponent(`ip:${ip} AND ${q}`)}&range=all`)
+function otherActivityBlocks(data) {
   const blocks = []
-  if (data.http.paths.length) {
-    blocks.push(
-      <div key="paths">
-        <div className="text-[11px] text-text-muted mb-1">HTTP paths</div>
-        <RankedList items={data.http.paths} accent="#8fa88f" onSelect={r => go(mqlTerm('path', r.value))} />
-      </div>,
-    )
-  }
-  if (data.http.user_agents.length) {
-    blocks.push(
-      <div key="ua">
-        <div className="text-[11px] text-text-muted mb-1">User agents</div>
-        <RankedList items={data.http.user_agents} accent="#8fa88f" onSelect={r => go(mqlTerm('user-agent', r.value))} />
-      </div>,
-    )
-  }
-  if (data.ftp_files.length) {
-    blocks.push(
-      <div key="ftp">
-        <div className="text-[11px] text-text-muted mb-1">FTP file operations</div>
-        <RankedList items={data.ftp_files} accent="#b18aa0" />
-      </div>,
-    )
-  }
-  if (data.mqtt.length) {
-    blocks.push(
-      <div key="mqtt">
-        <div className="text-[11px] text-text-muted mb-1">MQTT</div>
-        <RankedList items={data.mqtt} accent="#b59a75" />
-      </div>,
-    )
-  }
-  if (data.modbus_writes > 0) {
-    blocks.push(
-      <button key="modbus" onClick={() => go('protocol:modbus AND action:write')} className="text-xs text-verdict-suspicious hover:underline">
-        {formatNumber(data.modbus_writes)} Modbus write request{data.modbus_writes > 1 ? 's' : ''} →
-      </button>,
-    )
-  }
-  if (blocks.length === 0) return null
-  return <Section title="Other activity" bodyClass="h-[300px]"><div className="space-y-4">{blocks}</div></Section>
+  if (data.http.paths.length) blocks.push({ key: 'paths', label: 'HTTP paths', items: data.http.paths, accent: '#8fa88f', term: r => mqlTerm('path', r.value) })
+  if (data.http.user_agents.length) blocks.push({ key: 'ua', label: 'User agents', items: data.http.user_agents, accent: '#8fa88f', term: r => mqlTerm('user-agent', r.value) })
+  if (data.ftp_files.length) blocks.push({ key: 'ftp', label: 'FTP file operations', items: data.ftp_files, accent: '#b18aa0' })
+  if (data.mqtt.length) blocks.push({ key: 'mqtt', label: 'MQTT', items: data.mqtt, accent: '#b59a75' })
+  if (data.modbus_writes > 0) blocks.push({ key: 'modbus', modbusWrites: data.modbus_writes })
+  return blocks
+}
+
+function OtherActivity({ ip, blocks }) {
+  const navigate = useNavigate()
+  const go = q => navigate(`/search?q=${encodeURIComponent(`ip:${ip} AND ${q}`)}&range=all`)
+  return (
+    <Section title="Other activity">
+      <div className="panel-scroll max-h-[360px] -mr-3 pr-1 space-y-4">
+        {blocks.map(b => b.modbusWrites ? (
+          <button key={b.key} onClick={() => go('protocol:modbus AND action:write')} className="text-xs text-verdict-suspicious hover:underline">
+            {plural(b.modbusWrites, 'Modbus write request')} →
+          </button>
+        ) : (
+          <div key={b.key}>
+            <div className="text-[11px] text-text-muted mb-1">{b.label}</div>
+            <RankedList items={b.items} accent={b.accent} onSelect={b.term ? r => go(b.term(r)) : undefined} />
+          </div>
+        ))}
+      </div>
+    </Section>
+  )
 }
 
 
@@ -773,15 +786,16 @@ function ProfileSkeleton() {
   return (
     <div className="space-y-5 animate-fade-in">
       <div className="skeleton h-4 w-24" />
-      <div className="skeleton h-32 rounded-xl" />
+      <div className="skeleton h-28 rounded-xl" />
+      <div className="skeleton h-8 w-96 rounded-lg" />
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
         <div className="xl:col-span-2 space-y-5">
           <div className="skeleton h-48 rounded-xl" />
-          <div className="skeleton h-72 rounded-xl" />
+          <div className="skeleton h-40 rounded-xl" />
         </div>
         <div className="space-y-5">
-          <div className="skeleton h-40 rounded-xl" />
           <div className="skeleton h-56 rounded-xl" />
+          <div className="skeleton h-40 rounded-xl" />
         </div>
       </div>
     </div>

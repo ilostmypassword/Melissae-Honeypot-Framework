@@ -158,7 +158,7 @@ def _flatten(values) -> set:
 
 
 def _aggregate_alerts_by_ip(db) -> Dict[str, Dict]:
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=ALERTS_LOOKBACK_DAYS)).isoformat()
+    cutoff = _format_utc_iso(datetime.now(timezone.utc) - timedelta(days=ALERTS_LOOKBACK_DAYS))
     pipeline = [
         {"$match": {"created_at": {"$gte": cutoff}, "ip": {"$ne": None}}},
         {"$group": {

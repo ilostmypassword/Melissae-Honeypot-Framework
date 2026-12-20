@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import logging
 import os
 import threading
@@ -66,7 +67,7 @@ def _deep_merge(base: Dict, override: Dict) -> Dict:
 
 
 def load_config(path: str) -> Dict:
-    cfg = DEFAULT_CONFIG
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
     p = Path(path)
     if p.is_file():
         try:
@@ -121,7 +122,7 @@ def build_agent(cfg: Dict) -> AgentExecutor:
 
 
 def _format_utc_iso(dt: datetime) -> str:
-    return dt.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return dt.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 def _verdict_counts(threats: List[Dict]) -> Dict[str, int]:

@@ -40,7 +40,14 @@ RUN { \
       echo 'export REMOTE_IP=$(who -m 2>/dev/null | awk -F"[()]" "{print \$2}")'; \
       echo '[ -z "$REMOTE_IP" ] && export REMOTE_IP="unknown"'; \
       echo '_log_cmd() {'; \
-      echo '    local cmd=$(history 1 | sed '"'"'s/^[ ]*[0-9]*[ ]*//'"'"')'; \
+      echo '    HISTCONTROL=; HISTIGNORE='; \
+      echo '    local entry n cmd'; \
+      echo '    entry=$(HISTTIMEFORMAT= history 1)'; \
+      echo '    n=$(printf "%s\n" "$entry" | awk "NR==1{print \$1}")'; \
+      echo '    if [ -z "${_lc_ready:-}" ]; then _lc_ready=1; _lc_last=$n; return; fi'; \
+      echo '    [ -z "$n" ] || [ "$n" = "$_lc_last" ] && return'; \
+      echo '    _lc_last=$n'; \
+      echo '    cmd=$(printf "%s\n" "$entry" | sed '"'"'s/^[ ]*[0-9]*[ ]*//'"'"')'; \
       echo '    cmd=${cmd//$'"'"'\n'"'"'/ }'; \
       echo '    cmd=${cmd//$'"'"'\r'"'"'/ }'; \
       echo '    [ -n "$cmd" ] && echo "$(date +"%Y-%m-%d %H:%M:%S") | $REMOTE_IP | $(whoami) | $cmd" >> /host-logs/telnet/commands.log'; \

@@ -799,6 +799,11 @@ cmd_start() {
             return 1
         fi
 
+        if ! _mod_enabled "$target"; then
+            warn "Module '$target' is not enabled: it will run but its logs will not be collected."
+            echo -e "${DIM}  Run 'enable $target' to collect them${RESET}"
+        fi
+
         _ensure_shell_isolation "$service" || return 1
         info "Starting $target..."
         if [ "$target" = "http" ]; then
