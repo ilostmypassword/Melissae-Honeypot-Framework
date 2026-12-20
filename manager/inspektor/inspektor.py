@@ -276,11 +276,6 @@ def health():
     })
 
 
-@app.get("/skills")
-def http_skills():
-    return jsonify({"skills": tools.list_skills()})
-
-
 @app.post("/report")
 def http_report():
     if not _STATE["ready"]:

@@ -1,3 +1,4 @@
 *
 !api/api.py
 !scripts/mql.py
+!inspektor/skill_catalog.py

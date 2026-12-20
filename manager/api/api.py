@@ -12,8 +12,10 @@ import re
 import urllib.request
 import urllib.error
 from datetime import datetime, timezone, timedelta
+from pathlib import Path
 
 from mql import search_terms, to_mongo
+import skill_catalog
 
 app = Flask(__name__)
 _cors_origins = os.getenv("CORS_ORIGINS", "http://localhost:9999,http://127.0.0.1:9999,http://localhost:8080,http://127.0.0.1:8080")
@@ -38,6 +40,7 @@ def _csrf_protect():
 MONGO_URI = os.getenv("MONGO_URI", "mongodb://melissae_mongo:27017")
 DB_NAME = os.getenv("MONGO_DB", "melissae")
 INSPEKTOR_URL = os.getenv("INSPEKTOR_URL", "http://melissae_inspektor:8088")
+INSPEKTOR_DIR = Path(os.getenv("MELISSAE_INSPEKTOR_DIR", "/inspektor"))
 
 MAX_BATCH_SIZE = 500
 MAX_RESULTS_LOGS = 5000
@@ -1015,15 +1018,13 @@ def api_inspektor_report():
         })
     return jsonify(doc)
 
-def _proxy_inspektor(path, payload, timeout, method="POST"):
+def _proxy_inspektor(path, payload, timeout):
     url = f"{INSPEKTOR_URL.rstrip('/')}{path}"
-    if method == "GET":
-        req = urllib.request.Request(url, method="GET")
-    else:
-        req = urllib.request.Request(
-            url, data=json.dumps(payload or {}).encode("utf-8"), method="POST",
-            headers={"Content-Type": "application/json"},
-        )
+    data = json.dumps(payload or {}).encode("utf-8")
+    req = urllib.request.Request(
+        url, data=data, method="POST",
+        headers={"Content-Type": "application/json"},
+    )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = resp.read().decode("utf-8")
@@ -1053,9 +1054,16 @@ def api_inspektor_status():
     except Exception:
         return jsonify({"enabled": False, "ready": False, "configured": False})
 
-@app.route("/api/inspektor/skills", methods=["GET"])
-def api_inspektor_skills():
-    return _proxy_inspektor("/skills", None, timeout=10, method="GET")
+@app.route("/api/skills", methods=["GET"])
+def api_skills():
+    skills_dir = INSPEKTOR_DIR / "skills"
+    if not skills_dir.is_dir():
+        return jsonify({"error": "The Inspektor skills directory is not available"}), 503
+    try:
+        descriptions = skill_catalog.tool_descriptions_from_source(INSPEKTOR_DIR / "tools.py")
+    except (OSError, SyntaxError, ValueError):
+        descriptions = {}
+    return jsonify({"skills": skill_catalog.list_skills(skills_dir, descriptions)})
 
 @app.route("/api/inspektor/generate", methods=["POST"])
 def api_inspektor_generate():

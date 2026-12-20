@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, NavLink, useParams } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { fetchInspektorSkills } from '../api'
+import { fetchSkills } from '../api'
 import PageTabs from '../components/PageTabs'
 import { mdComponents } from '../components/InspektorMarkdown'
 
@@ -15,7 +15,7 @@ export default function Skills() {
   const load = useCallback(() => {
     let cancelled = false
     setState(s => ({ ...s, loading: true }))
-    fetchInspektorSkills()
+    fetchSkills()
       .then(skills => { if (!cancelled) setState({ skills, loading: false, error: null }) })
       .catch(err => { if (!cancelled) setState({ skills: null, loading: false, error: err.message }) })
     return () => { cancelled = true }
@@ -36,7 +36,7 @@ export default function Skills() {
     <div className="flex flex-col gap-6 animate-fade-in lg:h-[calc(100vh-3rem)]">
       <PageTabs
         title="Skills"
-        meta={state.skills ? `${skills.length} skill${skills.length === 1 ? '' : 's'} loaded by Inspektor` : null}
+        meta={state.skills ? `${skills.length} skill${skills.length === 1 ? '' : 's'}` : null}
       />
 
       {state.loading && !state.skills ? (
@@ -45,10 +45,10 @@ export default function Skills() {
           <div className="skeleton h-80 lg:h-full rounded-xl" />
         </div>
       ) : state.error && !state.skills ? (
-        <Unavailable onRetry={load} />
+        <Unavailable error={state.error} onRetry={load} />
       ) : skills.length === 0 ? (
         <div className="glass-card p-10 text-center text-sm text-text-muted">
-          No skill is loaded. Add Markdown files to <code className="font-mono text-xs">manager/inspektor/skills/</code> and rebuild Inspektor.
+          No skill found. Add Markdown files to <code className="font-mono text-xs">manager/inspektor/skills/</code>.
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[320px_minmax(0,1fr)] flex-1 min-h-0">
@@ -90,7 +90,7 @@ export default function Skills() {
             <div className="glass-card p-10 text-center">
               <div className="text-sm font-medium text-text-primary">Skill not found</div>
               <p className="mt-1 text-xs text-text-muted">
-                <code className="font-mono">{name}</code> is not loaded by Inspektor.
+                <code className="font-mono">{name}</code> is not a known skill.
               </p>
               <Link to="/skills" className="inline-block mt-3 text-xs font-semibold text-accent hover:text-accent-hover">
                 Show all skills
@@ -153,18 +153,11 @@ function SkillDetail({ skill }) {
 }
 
 
-function Unavailable({ onRetry }) {
+function Unavailable({ error, onRetry }) {
   return (
     <div className="glass-card p-8 sm:p-10 max-w-2xl mx-auto w-full text-center space-y-3">
       <div className="text-sm font-semibold text-text-primary">Skills are unavailable</div>
-      <p className="text-[13px] text-text-secondary">
-        Skills are served by Inspektor, which is not running or not reachable. Enable it from the
-        <code className="font-mono text-xs bg-surface-tertiary px-1.5 py-0.5 rounded mx-1">manager/</code>
-        directory on your host:
-      </p>
-      <pre className="inline-block text-left font-mono text-xs bg-surface-tertiary border border-border/50 rounded-lg px-3 py-2 text-text-primary">
-        ./melissae-manager.sh inspektor
-      </pre>
+      <p className="text-[13px] text-text-secondary">{error}</p>
       <div>
         <button onClick={onRetry} className="btn">Check again</button>
       </div>

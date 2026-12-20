@@ -21,9 +21,11 @@ services:
       - MONGO_DB=melissae
       - MELISSAE_RULES_DIR=/rules
       - INSPEKTOR_URL=http://melissae_inspektor:8088
+      - MELISSAE_INSPEKTOR_DIR=/inspektor
     volumes:
       - ./pki/ca/certs:/certs:ro
       - ../rules:/rules:ro
+      - ./inspektor:/inspektor:ro
     ports:
       - "127.0.0.1:5000:5000"
     depends_on:
