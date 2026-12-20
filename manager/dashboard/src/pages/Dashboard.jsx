@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
-  fetchLogs, fetchLogStats, fetchLogTimeline, fetchAlertGroups, fetchAlertCounts, fetchTrends,
+  fetchLogs, fetchLogStats, fetchLogTimeline, fetchAlertGroups, fetchCampaigns, fetchTrends,
 } from '../api'
 import StatCard from '../components/StatCard'
 import PageTabs from '../components/PageTabs'
@@ -27,7 +27,7 @@ export default function Dashboard() {
   const [recentLogs, setRecentLogs] = useState([])
   const sensors = useFleet()
   const [newAlertGroups, setNewAlertGroups] = useState({ total: 0, groups: [] })
-  const [alertCounts, setAlertCounts] = useState(null)
+  const [campaigns, setCampaigns] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [lastRefresh, setLastRefresh] = useState(null)
@@ -37,20 +37,20 @@ export default function Dashboard() {
   const loadData = useCallback(async (showLoading = false) => {
     if (showLoading) setLoading(true)
     try {
-      const [statsData, timelineData, trendData, logsData, groupsData, countsData] = await Promise.all([
+      const [statsData, timelineData, trendData, logsData, groupsData, campaignData] = await Promise.all([
         fetchLogStats(params),
         fetchLogTimeline(params).catch(() => []),
         fetchTrends(params).catch(() => null),
         fetchLogs({ sensor_id: params.sensor_id, limit: 200 }).catch(() => []),
         fetchAlertGroups({ ...params, status: 'new', limit: 50 }).catch(() => null),
-        fetchAlertCounts({ ...params, status: 'new,acknowledged' }).catch(() => null),
+        fetchCampaigns(params).catch(() => null),
       ])
       setStats(statsData)
       setTimeline(timelineData)
       setTrends(trendData)
       setRecentLogs(Array.isArray(logsData) ? logsData : [])
       if (groupsData && Array.isArray(groupsData.groups)) setNewAlertGroups(groupsData)
-      setAlertCounts(countsData)
+      setCampaigns(campaignData)
       setLastRefresh(Date.now())
       setError(null)
     } catch (err) {
@@ -84,7 +84,9 @@ export default function Dashboard() {
 
   const s = stats || { totalLogs: 0, uniqueIPs: 0, protocols: {}, cveLogs: 0 }
   const intrusions = (s.successSSH || 0) + (s.successFTP || 0) + (s.successTelnet || 0)
-  const activeAlerts = (alertCounts?.new || 0) + (alertCounts?.acknowledged || 0)
+  const campaignList = Array.isArray(campaigns?.campaigns) ? campaigns.campaigns : []
+  const campaignCount = campaigns?.total ?? campaignList.length
+  const advancedCampaigns = campaignList.filter(c => c.stage === 'payload' || c.stage === 'execution').length
   const healthySensors = sensors.filter(a => a.status === 'healthy').length
   const monitoredSensors = sensors.filter(a => a.status !== 'pending' && a.status !== 'enrolled').length
   const showTrends = range === 'all' || range === '24h'
@@ -100,8 +102,8 @@ export default function Dashboard() {
           onClick={() => navigate('/search')} />
         <StatCard value={s.uniqueIPs} label="Attackers" trend={showTrends ? trends?.attackers : null}
           onClick={() => navigate('/attackers')} />
-        <StatCard value={activeAlerts} label="Active alerts" variant={activeAlerts > 0 ? 'alert' : 'default'}
-          onClick={() => navigate('/alerts')} />
+        <StatCard value={campaignCount} label="Campaigns" variant={advancedCampaigns > 0 ? 'alert' : 'default'}
+          onClick={() => navigate('/campaigns')} />
         <StatCard value={intrusions} label="Intrusions" trend={showTrends ? trends?.logins : null}
           variant={intrusions > 0 ? 'warning' : 'default'} onClick={() => goSearch(INTRUSION_QUERY)} />
         <StatCard value={s.cveLogs} label="CVE exploits" variant={s.cveLogs > 0 ? 'alert' : 'default'}

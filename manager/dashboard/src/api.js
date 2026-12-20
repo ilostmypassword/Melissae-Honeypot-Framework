@@ -104,6 +104,14 @@ export function fetchInsights({ sensor_id, range } = {}) {
   return getJson('/insights', { sensor_id, range })
 }
 
+export function fetchCampaigns({ sensor_id, range } = {}) {
+  return getJson('/campaigns', { sensor_id, range })
+}
+
+export function fetchCampaign(id) {
+  return getJson(`/campaigns/${encodeURIComponent(id)}`)
+}
+
 export function fetchAttacker(ip) {
   return getJson(`/attackers/${encodeURIComponent(ip)}`)
 }

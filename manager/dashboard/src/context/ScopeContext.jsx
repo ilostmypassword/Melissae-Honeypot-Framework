@@ -14,7 +14,7 @@ const DEFAULT_SCOPE = { sensor: '', range: 'all' }
 
 // Pages whose data follows the sensor / period scope. Everywhere else the
 // scope stays remembered but is kept out of the URL.
-const SCOPED_PATHS = [/^\/$/, /^\/alerts\/?$/, /^\/attackers(\/(map|insights))?\/?$/, /^\/search\/?$/]
+const SCOPED_PATHS = [/^\/$/, /^\/alerts\/?$/, /^\/attackers(\/(map|insights))?\/?$/, /^\/campaigns\/?$/, /^\/search\/?$/]
 
 export function isScopedPath(pathname) {
   return SCOPED_PATHS.some(rx => rx.test(pathname))

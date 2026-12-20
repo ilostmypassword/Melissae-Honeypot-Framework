@@ -38,8 +38,9 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 - **Manager / sensor fleet** : Deploy lightweight sensors anywhere, manage them from a single hive.
 - **Zero-trust by default** : Every sensor talks to the manager over mTLS (ECDSA P-384), enrolled with one-time tokens.
 - **Rule-based scoring** : 18 YAML detection rules rate each IP from 0 to 100 (benign · suspicious · malicious).
+- **Campaign clustering** : Links IPs that share a payload host, a shell script, a toolkit fingerprint or a credential dictionary into campaigns, explains why they are linked, and raises the score of an IP whose campaign already counts a malicious member.
 - **Inspektor AI** : Optional threat analyst on AWS Bedrock + LangChain; chat with your hive, export PDF briefings. Enabled at install or later with the `inspektor` manager command.
-- **Investigation dashboard** : Attacker profiles with shell session replay and extracted IOCs, keyboard-driven alert triage, server-side search with logical operators, GeoIP map, fleet health, STIX 2.1 export and a `Ctrl/⌘+K` command palette.
+- **Investigation dashboard** : Attacker profiles with shell session replay and extracted IOCs, campaign pages, keyboard-driven alert triage, server-side search with logical operators, GeoIP map, fleet health, STIX 2.1 export and a `Ctrl/⌘+K` command palette.
 - **8 honeypot modules** : Web (Nginx/Apache), SSH, FTP, Telnet, Modbus/ICS, MQTT, plus CVE decoys: CVE-2026-24061 (Telnet auth bypass) and CVE-2021-41773 / CVE-2021-42013 (Apache path traversal to CGI command execution).
 
 <br>
@@ -48,7 +49,7 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 <summary><strong>📊 Overview</strong></summary>
 <br>
 <p align="center">
-  <img width="1920" height="935" alt="Overview: KPIs, new alerts, live topology, daily activity" src="docs/screenshots/overview.png" />
+  <img width="1920" height="935" alt="Overview: KPIs with campaigns, new alerts, live topology, daily activity" src="docs/screenshots/overview.png" />
 </p>
 </details>
 
@@ -85,6 +86,14 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 </p>
 <p align="center">
   <img width="1920" height="935" alt="Insights: logins, Modbus writes, most active attackers, countries" src="docs/screenshots/insights.png" />
+</p>
+</details>
+
+<details>
+<summary><strong>🕸️ Campaigns</strong></summary>
+<br>
+<p align="center">
+  <img width="1920" height="935" alt="Campaign page: why the IPs are linked, composition, activity, shared commands and indicators" src="docs/screenshots/campaign.png" />
 </p>
 </details>
 

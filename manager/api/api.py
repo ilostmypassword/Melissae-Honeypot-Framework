@@ -233,6 +233,8 @@ def _build_alert_query(args):
 
     return query
 
+_LOGIN_ACTION_PATTERN = r"^(login (successful|failed)|root login successful)"
+
 _RANGE_DELTAS = {"24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
 
 
@@ -532,6 +534,8 @@ def api_insights():
         {"$facet": {
             "ips": _top("ip", 10),
             "users": _top("user", 20, {"protocol": {"$in": ["ssh", "ftp", "telnet"]},
+                                       "kind": {"$ne": "command"},
+                                       "action": {"$regex": _LOGIN_ACTION_PATTERN, "$options": "i"},
                                        "user": {"$type": "string", "$ne": ""}}),
             "paths": _top("path", 10, {**http, "path": {"$type": "string", "$ne": ""}}),
             "user_agents": _top("user-agent", 10, {**http, "user-agent": {"$type": "string", "$ne": ""}}),
@@ -720,7 +724,8 @@ def _profile_activity(events):
     for ev in events:
         proto = ev.get("protocol")
         action = str(ev.get("action") or "")
-        if not _is_command(ev) and ev.get("user") and proto in ("ssh", "ftp", "telnet"):
+        if ev.get("user") and proto in ("ssh", "ftp", "telnet") and ev.get("kind") != "command" \
+                and _AUTH_ACTION_RE.match(action):
             c = credentials.setdefault((proto, ev["user"]),
                                        {"protocol": proto, "user": ev["user"], "attempts": 0, "success": False})
             c["attempts"] += 1
@@ -775,9 +780,12 @@ def api_attacker_profile(ip):
                        "country_code": cached.get("country") if cached.get("country") != "??" else "",
                        "city": cached.get("city") or ""}
         note = db["ip_notes"].find_one({"_id": ip}) or {}
+        campaign = db["campaigns"].find_one({"members": ip}, _CAMPAIGN_SUMMARY_FIELDS)
         return jsonify({
             "ip": ip,
             "threat": {k: v for k, v in threat.items() if k != "geo"},
+            "campaign": _campaign_summary(campaign, (threat.get("campaign") or {}).get("boost", 0))
+                        if campaign else None,
             "score_breakdown": _score_breakdown(threat),
             "geo": geo,
             "first_seen": stats.get("first_seen") or threat.get("first_seen")
@@ -795,6 +803,163 @@ def api_attacker_profile(ip):
             "note": {"text": note.get("text", ""), "updated_at": note.get("updated_at")},
             **activity,
         })
+    except PyMongoError:
+        return jsonify({"error": "Database error"}), 500
+
+
+MAX_CAMPAIGNS = 500
+MAX_CAMPAIGN_MEMBERS = 2000
+_CAMPAIGN_SUMMARY_FIELDS = {"name": 1, "size": 1, "stage": 1, "first_seen": 1, "last_seen": 1,
+                            "protocols": 1, "sensors": 1, "events": 1, "activity": 1, "evidence": 1,
+                            "updated_at": 1}
+
+
+def _campaign_summary(doc, boost=None):
+    out = {
+        "id": doc["_id"],
+        "name": doc.get("name") or f"Campaign #{doc['_id']}",
+        "size": int(doc.get("size") or 0),
+        "stage": doc.get("stage"),
+        "events": int(doc.get("events") or 0),
+        "first_seen": doc.get("first_seen"),
+        "last_seen": doc.get("last_seen"),
+        "protocols": doc.get("protocols") or [],
+        "sensors": doc.get("sensors") or [],
+        "activity": doc.get("activity") or {},
+        "evidence": (doc.get("evidence") or [])[:3],
+        "updated_at": doc.get("updated_at"),
+    }
+    if boost is not None:
+        out["boost"] = int(boost or 0)
+    return out
+
+
+def _campaign_meta(db):
+    meta = db["meta"].find_one({"_id": "campaigns"}) or {}
+    return {k: meta.get(k) for k in ("last_run_at", "started_at", "last_error", "lookback_days",
+                                       "profiled_ips", "clustered_ips", "campaigns", "duration_s")}
+
+
+def _campaign_threat_stats(db, ids):
+    stats = {cid: {"verdicts": {"malicious": 0, "suspicious": 0, "benign": 0}, "max_score": 0,
+                   "countries": {}} for cid in ids}
+    if not ids:
+        return stats
+    rows = db["threats"].aggregate([
+        {"$match": {"campaign.id": {"$in": list(ids)}}},
+        {"$group": {"_id": {"cid": "$campaign.id", "verdict": "$verdict", "cc": "$geo.country_code",
+                            "country": "$geo.country"},
+                    "count": {"$sum": 1}, "max_score": {"$max": "$protocol-score"}}},
+    ])
+    for row in rows:
+        key = row.get("_id") or {}
+        entry = stats.get(key.get("cid"))
+        if entry is None:
+            continue
+        count = int(row.get("count") or 0)
+        verdict = key.get("verdict")
+        if verdict in entry["verdicts"]:
+            entry["verdicts"][verdict] += count
+        entry["max_score"] = max(entry["max_score"], int(row.get("max_score") or 0))
+        cc = key.get("cc") if isinstance(key.get("cc"), str) else ""
+        if cc:
+            country = entry["countries"].setdefault(cc, {"code": cc, "name": key.get("country") or cc, "count": 0})
+            country["count"] += count
+    for entry in stats.values():
+        entry["countries"] = sorted(entry["countries"].values(), key=lambda c: (-c["count"], c["code"]))
+    return stats
+
+
+@app.route("/api/campaigns", methods=["GET"])
+def api_campaigns():
+    try:
+        db = get_db()
+        query = {}
+        if request.args.get("sensor_id"):
+            query["sensors"] = _sanitize_str(request.args["sensor_id"], 64)
+        from_dt = _range_start(request.args)
+        if from_dt:
+            query["last_seen"] = {"$gte": _format_utc_iso(from_dt)}
+        limit = _as_int(request.args.get("limit"), MAX_CAMPAIGNS, 1, MAX_CAMPAIGNS)
+        docs = list(db["campaigns"].find(query, _CAMPAIGN_SUMMARY_FIELDS)
+                    .sort([("last_seen", -1), ("_id", 1)]).limit(limit))
+        stats = _campaign_threat_stats(db, [d["_id"] for d in docs])
+        items = []
+        for doc in docs:
+            entry = stats.get(doc["_id"]) or {}
+            items.append({**_campaign_summary(doc), "verdicts": entry.get("verdicts", {}),
+                          "max_score": entry.get("max_score", 0),
+                          "countries": (entry.get("countries") or [])[:8],
+                          "country_count": len(entry.get("countries") or [])})
+        return jsonify({"campaigns": items, "total": db["campaigns"].count_documents(query),
+                        "meta": _campaign_meta(db)})
+    except PyMongoError:
+        return jsonify({"error": "Database error"}), 500
+
+
+@app.route("/api/campaigns/<int:cid>", methods=["GET"])
+def api_campaign(cid):
+    try:
+        db = get_db()
+        doc = db["campaigns"].find_one({"_id": cid})
+        if not doc:
+            return jsonify({"error": "Unknown campaign"}), 404
+        members = [ip for ip in (doc.get("members") or []) if isinstance(ip, str)]
+        threats = {t["ip"]: t for t in db["threats"].find(
+            {"ip": {"$in": members}},
+            {"_id": 0, "ip": 1, "protocol-score": 1, "base-score": 1, "verdict": 1, "geo.country": 1,
+             "geo.country_code": 1, "geo.isp": 1, "first_seen": 1, "last_seen": 1, "protocols": 1,
+             "sensors": 1, "alert_count": 1, "campaign.boost": 1})}
+        rows = []
+        for ip in members:
+            t = threats.get(ip) or {}
+            geo = t.get("geo") or {}
+            rows.append({
+                "ip": ip,
+                "score": int(t.get("protocol-score") or 0),
+                "base_score": int(t.get("base-score", t.get("protocol-score")) or 0),
+                "boost": int((t.get("campaign") or {}).get("boost") or 0),
+                "verdict": t.get("verdict") or "benign",
+                "country": geo.get("country") or "",
+                "country_code": geo.get("country_code") or "",
+                "isp": geo.get("isp") or "",
+                "first_seen": t.get("first_seen"),
+                "last_seen": t.get("last_seen"),
+                "protocols": t.get("protocols") or [],
+                "sensors": t.get("sensors") or [],
+                "alert_count": int(t.get("alert_count") or 0),
+                "tracked": bool(t),
+            })
+        rows.sort(key=lambda r: (-r["score"], r["ip"]))
+
+        timeline = []
+        if members and doc.get("first_seen"):
+            for row in db["logs"].aggregate([
+                {"$match": {"ip": {"$in": members[:MAX_CAMPAIGN_MEMBERS * 5]},
+                            "timestamp": {"$gte": doc["first_seen"]}}},
+                {"$group": {"_id": {"day": {"$substrBytes": ["$timestamp", 0, 10]}, "protocol": "$protocol"},
+                            "count": {"$sum": 1}, "ips": {"$addToSet": "$ip"}}},
+                {"$project": {"count": 1, "ips": {"$size": "$ips"}}},
+            ], allowDiskUse=True):
+                key = row.get("_id") or {}
+                timeline.append({"day": key.get("day"), "protocol": key.get("protocol") or "unknown",
+                                 "count": int(row.get("count") or 0), "ips": int(row.get("ips") or 0)})
+            timeline.sort(key=lambda r: (r["day"] or "", r["protocol"]))
+
+        stats = _campaign_threat_stats(db, [cid]).get(cid) or {}
+        payload = {k: v for k, v in doc.items() if k not in ("_id", "members")}
+        payload.update({
+            "id": cid,
+            "name": doc.get("name") or f"Campaign #{cid}",
+            "members": rows[:MAX_CAMPAIGN_MEMBERS],
+            "members_truncated": len(rows) > MAX_CAMPAIGN_MEMBERS,
+            "verdicts": stats.get("verdicts", {}),
+            "max_score": stats.get("max_score", 0),
+            "countries": stats.get("countries", []),
+            "timeline": timeline,
+            "meta": _campaign_meta(db),
+        })
+        return jsonify(payload)
     except PyMongoError:
         return jsonify({"error": "Database error"}), 500
 

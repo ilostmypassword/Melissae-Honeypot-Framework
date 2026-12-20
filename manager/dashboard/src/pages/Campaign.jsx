@@ -1,0 +1,399 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { fetchCampaign, fetchInspektorStatus } from '../api'
+import { useInspektor } from '../context/InspektorContext'
+import IpLink from '../components/IpLink'
+import RankedList from '../components/RankedList'
+import { ProtocolTag, VerdictTag } from '../components/Tags'
+import { Empty, IocPanel, Section } from '../components/Panels'
+import { StageTag, StrengthTag, VerdictBar } from '../components/CampaignBits'
+import { ProtocolTimelineChart } from '../components/charts'
+import { buildCampaignStixBundle, downloadJson } from '../stix'
+import { copyText, countryFlag, formatDuration, formatNumber, formatTimestampUTC, mqlTerm, timeAgo, timestampToMs } from '../utils'
+
+const MEMBER_PAGE = 50
+const MAX_MQL = 1900
+
+function plural(n, word) {
+  return `${formatNumber(n)} ${word}${n === 1 ? '' : 's'}`
+}
+
+
+export default function Campaign() {
+  const { id } = useParams()
+  const [data, setData] = useState(null)
+  const [error, setError] = useState(null)
+
+  useEffect(() => {
+    let cancelled = false
+    setData(null)
+    setError(null)
+    fetchCampaign(id)
+      .then(d => { if (!cancelled) setData(d) })
+      .catch(err => { if (!cancelled) setError(err) })
+    return () => { cancelled = true }
+  }, [id])
+
+  if (error) {
+    return (
+      <div className="space-y-4 animate-fade-in">
+        <BackLink />
+        <div className="glass-card p-8 text-center">
+          <div className="font-mono text-text-primary">Campaign #{id}</div>
+          <div className="text-sm text-text-muted mt-2">
+            {error.status === 404
+              ? 'This campaign no longer exists: its members stopped sharing evidence or left the clustering window.'
+              : `Unable to load campaign: ${error.message}`}
+          </div>
+        </div>
+      </div>
+    )
+  }
+  if (!data) return <CampaignSkeleton />
+
+  const iocs = data.iocs || { urls: [], domains: [], ips: [] }
+  const toCount = list => (list || []).map(i => ({ value: i.value, count: i.members }))
+  const network = { urls: toCount(iocs.urls), domains: toCount(iocs.domains), ips: toCount(iocs.ips) }
+  const hasIocs = network.urls.length + network.domains.length + network.ips.length > 0
+  const http = [['User-agents', data.user_agents], ['Paths', data.paths]].filter(([, l]) => l?.length > 0)
+
+  return (
+    <div className="space-y-5 animate-fade-in">
+      <BackLink />
+      <Header data={data} />
+
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5 items-start">
+        <div className="xl:col-span-2 space-y-5 min-w-0">
+          <Evidence evidence={data.evidence || []} size={data.size} />
+          <Section title="Activity" subtitle="Events per day from every member, by protocol">
+            <div className="h-56">
+              <ProtocolTimelineChart logs={(data.timeline || []).map(r => ({ date: r.day, protocol: r.protocol, count: r.count }))} />
+            </div>
+          </Section>
+          {data.commands?.length > 0 && <Commands commands={data.commands} size={data.size} />}
+          <Members data={data} />
+        </div>
+        <div className="space-y-5 min-w-0">
+          <Composition data={data} />
+          {hasIocs && (
+            <IocPanel
+              iocs={network}
+              subtitle="Extracted from member commands, defanged when copied"
+              renderCount={i => plural(i.count, 'IP')}
+            />
+          )}
+          {data.users?.length > 0 && (
+            <Section title="Usernames tried" subtitle="Number of members that tried each account">
+              <div className="panel-scroll max-h-[300px] -mr-3 pr-1">
+                <RankedList items={data.users.map(u => ({ value: u.value, count: u.members }))} accent="#b18aa0" />
+              </div>
+            </Section>
+          )}
+          {http.length > 0 && (
+            <Section title="HTTP fingerprint" subtitle="Number of members sending each value">
+              <div className="space-y-4">
+                {http.map(([label, list]) => (
+                  <div key={label}>
+                    <div className="text-[11px] text-text-muted mb-1">{label}</div>
+                    <RankedList items={list.map(i => ({ value: i.value, count: i.members }))} accent="#8fa88f" limit={8} />
+                  </div>
+                ))}
+              </div>
+            </Section>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+
+function BackLink() {
+  return (
+    <Link to="/campaigns" className="inline-flex items-center gap-1 text-xs text-text-muted hover:text-text-primary transition-colors">
+      ← Campaigns
+    </Link>
+  )
+}
+
+
+function Header({ data }) {
+  const navigate = useNavigate()
+  const { send, busy: inspektorBusy } = useInspektor()
+  const [inspektorReady, setInspektorReady] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const members = data.members || []
+  const duration = (timestampToMs(data.last_seen) || 0) - (timestampToMs(data.first_seen) || 0)
+  const mql = members.map(m => mqlTerm('ip', m.ip)).join(' OR ')
+  const canSearch = members.length > 0 && !data.members_truncated && mql.length <= MAX_MQL
+
+  useEffect(() => {
+    let cancelled = false
+    fetchInspektorStatus().then(s => { if (!cancelled) setInspektorReady(Boolean(s?.enabled && s?.ready)) })
+    return () => { cancelled = true }
+  }, [])
+
+  const copyIps = async () => {
+    if (await copyText(members.map(m => m.ip).join('\n'))) {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1200)
+    }
+  }
+
+  const askInspektor = () => {
+    send(`Investigate campaign #${data.id}: explain what links its members, what they tried to achieve, how far they got on the honeypots and what I should do about it.`)
+    navigate('/inspektor')
+  }
+
+  const exportStix = () => downloadJson(buildCampaignStixBundle(data), `melissae-campaign-${data.id}_stix.json`)
+
+  return (
+    <div className="glass-card p-5 flex flex-col md:flex-row md:items-center gap-5">
+      <div className="flex items-center gap-5 min-w-0 flex-1">
+        <div className="shrink-0 w-20 text-center">
+          <div className="text-4xl font-semibold font-mono leading-none text-text-primary">{formatNumber(data.size)}</div>
+          <div className="text-[11px] text-text-muted mt-1.5">linked IPs</div>
+        </div>
+        <div className="min-w-0 space-y-1.5">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <span className="text-sm font-mono text-text-muted">#{data.id}</span>
+            <h1 className="text-lg font-semibold text-text-primary break-words min-w-0">{data.name}</h1>
+            <StageTag stage={data.stage} />
+          </div>
+          <div className="flex items-center gap-x-3 gap-y-1 flex-wrap text-[11px] text-text-muted">
+            <span title={formatTimestampUTC(data.first_seen)}>First seen {timeAgo(data.first_seen)}</span>
+            <span title={formatTimestampUTC(data.last_seen)}>Last seen {timeAgo(data.last_seen)}</span>
+            {duration > 0 && <span>active over {duration >= 172800000 ? `${Math.round(duration / 86400000)} days` : formatDuration(duration)}</span>}
+            <span>{plural(data.events || 0, 'event')}</span>
+            {data.sensors?.length > 0 && <span title={data.sensors.join(', ')}>{plural(data.sensors.length, 'sensor')}</span>}
+            <span className="flex gap-1">{(data.protocols || []).map(p => <ProtocolTag key={p} protocol={p} />)}</span>
+          </div>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 md:justify-end">
+        {inspektorReady && <button onClick={askInspektor} disabled={inspektorBusy} className="btn-primary">Ask Inspektor</button>}
+        {canSearch && (
+          <button onClick={() => navigate(`/search?q=${encodeURIComponent(mql)}&range=all`)} className="btn">All logs</button>
+        )}
+        <button onClick={copyIps} className="btn">{copied ? '✓ Copied' : 'Copy IPs'}</button>
+        <button onClick={exportStix} className="btn">Export STIX</button>
+      </div>
+    </div>
+  )
+}
+
+
+function groupEvidence(evidence) {
+  const rows = []
+  const weak = {}
+  for (const e of evidence) {
+    if (e.strength !== 'weak') {
+      rows.push({ ...e, key: `${e.kind}:${e.value}`, text: e.display || e.value })
+      continue
+    }
+    const group = weak[e.kind]
+    if (group) {
+      group.values.push(e.display || e.value)
+      group.members = Math.max(group.members, e.members)
+      group.seen_outside = Math.min(group.seen_outside, e.seen_outside)
+    } else {
+      weak[e.kind] = { ...e, key: `weak:${e.kind}`, values: [e.display || e.value] }
+      rows.push(weak[e.kind])
+    }
+  }
+  return rows.map(r => (r.values ? { ...r, text: r.values.join(r.kind === 'tempo' ? ' · ' : ', ') } : r))
+}
+
+function Evidence({ evidence, size }) {
+  const rows = useMemo(() => groupEvidence(evidence), [evidence])
+  if (rows.length === 0) {
+    return <Section title="Why these IPs are linked"><Empty>No shared evidence recorded.</Empty></Section>
+  }
+  return (
+    <Section
+      title="Why these IPs are linked"
+      subtitle="Behaviour shared by several members. A strong link groups IPs on its own; supporting evidence only counts when several rare traits add up."
+    >
+      <div className="panel-scroll max-h-[420px] -mr-3 pr-1 divide-y divide-border/40">
+        {rows.map(e => (
+          <div key={e.key} className="flex items-start gap-3 py-2.5 first:pt-0 last:pb-0">
+            <div className="w-28 shrink-0 pt-0.5"><StrengthTag strength={e.strength} /></div>
+            <div className="min-w-0 flex-1">
+              <div className="text-[11px] text-text-muted">{e.values?.length > 1 ? `${e.label} ×${e.values.length}` : e.label}</div>
+              <div className="text-xs font-mono text-text-primary break-all">{e.text}</div>
+            </div>
+            <div className="text-right shrink-0">
+              <div className="text-xs font-mono text-text-secondary">{formatNumber(e.members)}/{formatNumber(size)}</div>
+              {e.seen_outside > 0 && <div className="text-[10px] text-text-muted">+{formatNumber(e.seen_outside)} outside</div>}
+            </div>
+          </div>
+        ))}
+      </div>
+    </Section>
+  )
+}
+
+
+function Commands({ commands, size }) {
+  return (
+    <Section title="Typical commands" subtitle="Most shared shell commands, one real example each">
+      <div className="space-y-1.5 panel-scroll max-h-[360px] -mr-3 pr-1">
+        {commands.map(c => (
+          <div key={c.normalized} className="flex items-start gap-3 rounded-lg bg-surface-tertiary/40 px-3 py-2">
+            <code className="flex-1 min-w-0 text-[11px] font-mono text-text-primary break-all whitespace-pre-wrap" title={c.normalized}>{c.command}</code>
+            <span className="text-[11px] font-mono text-text-muted shrink-0 whitespace-nowrap">{formatNumber(c.members)}/{formatNumber(size)}</span>
+          </div>
+        ))}
+      </div>
+    </Section>
+  )
+}
+
+
+function Composition({ data }) {
+  const v = data.verdicts || {}
+  const boosted = (data.members || []).filter(m => m.boost > 0).length
+  const activity = data.activity || {}
+  const rows = [
+    ['Ran shell commands', activity.shell],
+    ['Downloaded a payload', activity.downloads],
+    ['Logged in successfully', activity.logins],
+  ].filter(([, n]) => n > 0)
+  return (
+    <Section title="Composition" subtitle={`Top score ${data.max_score || 0}${boosted ? ` · ${plural(boosted, 'IP')} boosted by membership` : ''}`}>
+      <VerdictBar verdicts={v} total={data.size} className="w-full h-2" />
+      <div className="grid grid-cols-3 gap-2 mt-3 text-center">
+        {['malicious', 'suspicious', 'benign'].map(k => (
+          <div key={k}>
+            <div className="text-lg font-semibold font-mono text-text-primary">{formatNumber(v[k] || 0)}</div>
+            <div className="text-[11px] text-text-muted capitalize">{k}</div>
+          </div>
+        ))}
+      </div>
+      {rows.length > 0 && (
+        <div className="mt-4 pt-4 border-t border-border/50 space-y-1.5">
+          {rows.map(([label, n]) => (
+            <div key={label} className="flex items-center justify-between text-xs">
+              <span className="text-text-secondary">{label}</span>
+              <span className="font-mono text-text-primary">{formatNumber(n)}/{formatNumber(data.size)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {data.countries?.length > 0 && (
+        <div className="mt-4 pt-4 border-t border-border/50">
+          <div className="text-[11px] text-text-muted mb-1">Countries</div>
+          <div className="panel-scroll max-h-[220px] -mr-3 pr-1">
+            <RankedList
+              items={data.countries.map(c => ({ value: c.code, count: c.count, name: c.name }))}
+              renderLabel={r => `${countryFlag(r.value) || r.value} ${r.name}`}
+            />
+          </div>
+        </div>
+      )}
+    </Section>
+  )
+}
+
+
+function Members({ data }) {
+  const [filter, setFilter] = useState('')
+  const [shown, setShown] = useState(MEMBER_PAGE)
+  const members = useMemo(() => data.members || [], [data.members])
+  const rows = useMemo(() => {
+    const needle = filter.trim().toLowerCase()
+    if (!needle) return members
+    return members.filter(m => [m.ip, m.country, m.isp, m.verdict, ...(m.protocols || []), ...(m.sensors || [])]
+      .filter(Boolean).join(' ').toLowerCase().includes(needle))
+  }, [members, filter])
+
+  return (
+    <Section
+      title="Member IPs"
+      subtitle={data.members_truncated ? `Showing the ${formatNumber(members.length)} highest scores of ${formatNumber(data.size)}` : plural(members.length, 'IP')}
+      actions={members.length > 10 && (
+        <input
+          type="search"
+          value={filter}
+          onChange={e => { setFilter(e.target.value); setShown(MEMBER_PAGE) }}
+          placeholder="Filter…"
+          className="w-40 bg-surface-tertiary border border-border rounded-lg px-2.5 py-1 text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:border-border-light"
+        />
+      )}
+    >
+      {rows.length === 0 ? (
+        <Empty>No member matches.</Empty>
+      ) : (
+        <div className="panel-scroll overflow-x-auto max-h-[560px] -mx-5 border-t border-border">
+          <table className="w-full text-sm">
+            <thead className="sticky top-0 z-10 bg-surface-secondary">
+              <tr className="border-b border-border bg-surface-tertiary/50 text-[11px] text-text-muted">
+                <th className="px-5 py-2 text-left">IP</th>
+                <th className="px-3 py-2 text-left">Threat</th>
+                <th className="px-3 py-2 text-left">Origin</th>
+                <th className="px-3 py-2 text-left">Protocols</th>
+                <th className="px-5 py-2 text-right">Last seen</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.slice(0, shown).map(m => (
+                <tr key={m.ip} className="border-b border-border/40 last:border-0">
+                  <td className="px-5 py-2"><IpLink ip={m.ip} /></td>
+                  <td className="px-3 py-2">
+                    <div className="flex items-center gap-2">
+                      <VerdictTag verdict={m.verdict} />
+                      <span className="text-xs font-mono text-text-secondary tabular-nums">{m.score}</span>
+                      {m.boost > 0 && (
+                        <span className="text-[10px] font-mono text-accent-hover" title={`Base score ${m.base_score}, +${m.boost} for campaign membership`}>
+                          +{m.boost}
+                        </span>
+                      )}
+                    </div>
+                  </td>
+                  <td className="px-3 py-2 text-xs text-text-secondary whitespace-nowrap max-w-[180px] truncate" title={m.isp || ''}>
+                    {countryFlag(m.country_code) && <span className="mr-1.5">{countryFlag(m.country_code)}</span>}
+                    {m.country || <span className="text-text-muted">private / unknown</span>}
+                  </td>
+                  <td className="px-3 py-2">
+                    <div className="flex flex-wrap gap-1">{(m.protocols || []).slice(0, 4).map(p => <ProtocolTag key={p} protocol={p} />)}</div>
+                  </td>
+                  <td className="px-5 py-2 text-right text-xs text-text-muted whitespace-nowrap" title={formatTimestampUTC(m.last_seen)}>
+                    {m.last_seen ? timeAgo(m.last_seen) : '—'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {rows.length > shown && (
+            <button
+              onClick={() => setShown(n => n + MEMBER_PAGE * 2)}
+              className="w-full py-2.5 text-xs font-semibold text-accent hover:bg-surface-hover/30 border-t border-border/50"
+            >
+              Show more ({formatNumber(rows.length - shown)} remaining)
+            </button>
+          )}
+        </div>
+      )}
+    </Section>
+  )
+}
+
+
+function CampaignSkeleton() {
+  return (
+    <div className="space-y-5 animate-fade-in">
+      <div className="skeleton h-4 w-24" />
+      <div className="skeleton h-28 rounded-xl" />
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+        <div className="xl:col-span-2 space-y-5">
+          <div className="skeleton h-56 rounded-xl" />
+          <div className="skeleton h-64 rounded-xl" />
+        </div>
+        <div className="space-y-5">
+          <div className="skeleton h-48 rounded-xl" />
+          <div className="skeleton h-40 rounded-xl" />
+        </div>
+      </div>
+    </div>
+  )
+}

@@ -338,6 +338,8 @@ _FTP_CMD_LABELS = {
     'MDTM': 'MDTM',
 }
 
+_FTP_TRANSFER_VERBS = {'RETR': 'GET', 'STOR': 'PUT', 'STOU': 'PUT', 'APPE': 'PUT'}
+_FTP_PENDING_TTL = timedelta(seconds=60)
 _FTP_CLIENT_MARKER = 'Client "'
 _FTP_PID_RE = re.compile(r'\w{3} \w{3} \s?\d{1,2} \d{2}:\d{2}:\d{2} \d{4} \[pid (?P<pid>\d+)\] ')
 _FTP_CLIENT_IP_RE = re.compile(rf'Client "({_IPV4})"')
@@ -352,11 +354,26 @@ def _resolve_ambiguous_ftp_ip(line: str, pid_to_ip: Dict[str, str]) -> Optional[
     return known.pop() if len(known) == 1 else None
 
 
+def _flush_ftp_pending(pending: Dict[str, Dict], logs: List[Dict], pid: Optional[str] = None) -> None:
+    if pid is not None:
+        entry = pending.pop(pid, None)
+        if entry:
+            logs.append(entry)
+        return
+    cutoff = datetime.now(timezone.utc) - _FTP_PENDING_TTL
+    for key in [k for k, e in pending.items()
+                if datetime.fromisoformat(e['timestamp'].replace('Z', '+00:00')) < cutoff]:
+        logs.append(pending.pop(key))
+
+
 def parse_ftp(logs_dir: str, file_states: Dict,
-              pid_to_ip: Optional[Dict[str, str]] = None) -> List[Dict]:
+              pid_to_ip: Optional[Dict[str, str]] = None,
+              pending: Optional[Dict[str, Dict]] = None) -> List[Dict]:
     logs = []
     if pid_to_ip is None:
         pid_to_ip = {}
+    if pending is None:
+        pending = {}
     p = PATTERNS['ftp']['patterns']
     source = os.path.join(logs_dir, PATTERNS['ftp']['source'])
     for line in read_new_lines(source, file_states):
@@ -380,14 +397,22 @@ def parse_ftp(logs_dir: str, file_states: Dict,
                 continue
             ip = resolved_ip or match.group('ip')
             dt = datetime.strptime(match.group(1), '%a %b %d %H:%M:%S %Y')
+            pid = match.group('pid')
             if pattern_name == 'command':
+                _flush_ftp_pending(pending, logs, pid)
                 cmd = match.group('cmd')
                 arg = (match.group('arg') or '').strip()
+                user = match.group('user') or None
+                if cmd in _FTP_TRANSFER_VERBS:
+                    action = f"{_FTP_TRANSFER_VERBS[cmd]} {arg or '-'} (refused)"
+                    remember(pending, pid, create_entry('ftp', dt, ip, action, user=user))
+                    break
                 label = _FTP_CMD_LABELS.get(cmd, cmd)
                 action = f"{label} {arg}" if arg else label
-                user = match.group('user') or None
                 logs.append(create_entry('ftp', dt, ip, action, user=user))
-            elif pattern_name == 'transfer':
+            elif pattern_name in ('transfer', 'transfer_fail'):
+                pending.pop(pid, None)
+            if pattern_name == 'transfer':
                 verb = 'PUT' if match.group('type') == 'UPLOAD' else 'GET'
                 logs.append(create_entry('ftp', dt, ip,
                                          f"{verb} {match.group('file')} ({match.group('size')} bytes)",
@@ -398,11 +423,13 @@ def parse_ftp(logs_dir: str, file_states: Dict,
                                          f"{verb} {match.group('file')} (failed)",
                                          user=match.group('user')))
             elif pattern_name == 'connect':
+                _flush_ftp_pending(pending, logs, pid)
                 logs.append(create_entry('ftp', dt, ip, 'Connection established'))
             elif pattern_name == 'login':
                 status = 'Login successful' if match.group('status') == 'OK' else 'Login failed'
                 logs.append(create_entry('ftp', dt, ip, status, user=match.group('user')))
             break
+    _flush_ftp_pending(pending, logs)
     return logs
 
 def parse_http(logs_dir: str, file_states: Dict) -> List[Dict]:
@@ -676,6 +703,7 @@ def parse_all_modules(logs_dir: str, enabled_modules: Dict[str, str],
     pid_to_ip = state.setdefault('telnet_pid_to_ip', {})
     mqtt_client_ip_map = state.setdefault('mqtt_client_ip_map', {})
     ftp_pid_to_ip = state.setdefault('ftp_pid_to_ip', {})
+    ftp_pending = state.setdefault('ftp_pending_transfers', {})
     logins = state.setdefault('shell_logins', {})
     extra_args = {
         parse_ssh_auth: (logins,),
@@ -685,7 +713,7 @@ def parse_all_modules(logs_dir: str, enabled_modules: Dict[str, str],
         parse_telnet_cve: (pid_to_ip, logins),
         parse_telnet_cve_commands: (logins,),
         parse_mqtt: (mqtt_client_ip_map,),
-        parse_ftp: (ftp_pid_to_ip,),
+        parse_ftp: (ftp_pid_to_ip, ftp_pending),
     }
     all_logs: List[Dict] = []
     for module_name in enabled_modules:

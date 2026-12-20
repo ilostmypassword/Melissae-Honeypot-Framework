@@ -130,8 +130,9 @@ def list_threats(verdict: str = "", limit: int = 20) -> str:
 def get_threat(ip: str) -> str:
     """Return the full threat record for a single attacker IP: score, verdict,
     geolocation, matched detection rules (id, name, severity, score, count),
-    MITRE techniques, tags, sensors that saw it, first/last seen, and the
-    analyst's note on this IP when the operator wrote one. Use this for a deep
+    MITRE techniques, tags, sensors that saw it, first/last seen, the campaign
+    it belongs to with any score boost, and the analyst's note on this IP when
+    the operator wrote one. Use this for a deep
     dive on a specific IP."""
     if DB is None:
         return "Database unavailable."
@@ -368,6 +369,141 @@ def get_log_overview(top_ips: int = 15) -> str:
     }))
 
 
+_CAMPAIGN_REF_RE = re.compile(r"^#?\s*(\d{1,9})$")
+
+
+def _campaign_verdicts(ids: List[int]) -> Dict[int, Dict]:
+    out: Dict[int, Dict] = {cid: {"malicious": 0, "suspicious": 0, "benign": 0, "max_score": 0} for cid in ids}
+    if not ids or DB is None:
+        return out
+    for row in DB["threats"].aggregate([
+        {"$match": {"campaign.id": {"$in": ids}}},
+        {"$group": {"_id": {"cid": "$campaign.id", "verdict": "$verdict"},
+                    "count": {"$sum": 1}, "max_score": {"$max": "$protocol-score"}}},
+    ]):
+        key = row.get("_id") or {}
+        entry = out.get(key.get("cid"))
+        if entry is None:
+            continue
+        if key.get("verdict") in ("malicious", "suspicious", "benign"):
+            entry[key["verdict"]] += int(row.get("count") or 0)
+        entry["max_score"] = max(entry["max_score"], int(row.get("max_score") or 0))
+    return out
+
+
+@tool
+def list_campaigns(limit: int = 20) -> str:
+    """List attacker campaigns: groups of IPs that Melissae linked automatically
+    because they shared strong behaviour (same payload host or URL, identical
+    shell script, same credential dictionary, same tooling). Returns, newest
+    activity first: campaign id, name, member count, kill-chain stage, verdict
+    counts and top score of the members, first/last seen, protocols and the
+    main evidence. Use this for "is there a botnet / a coordinated campaign"."""
+    if DB is None:
+        return "Database unavailable."
+    try:
+        n = max(1, min(int(limit), _MAX_LIST))
+    except (TypeError, ValueError):
+        n = 20
+    try:
+        docs = list(DB["campaigns"].find(
+            {}, {"name": 1, "size": 1, "stage": 1, "first_seen": 1, "last_seen": 1,
+                 "protocols": 1, "sensors": 1, "evidence": {"$slice": 3}},
+        ).sort([("last_seen", -1), ("_id", 1)]).limit(n))
+        total = DB["campaigns"].count_documents({})
+        meta = DB["meta"].find_one({"_id": "campaigns"}) or {}
+        verdicts = _campaign_verdicts([d["_id"] for d in docs])
+    except PyMongoError as e:
+        return f"Database error: {e}"
+    if not docs:
+        return _untrusted(_as_json({
+            "campaigns": [], "total": 0, "last_clustering": meta.get("last_run_at"),
+            "note": "No campaign: no group of attackers shares enough distinctive behaviour yet.",
+        }))
+    return _untrusted(_as_json({
+        "total": total,
+        "shown": len(docs),
+        "last_clustering": meta.get("last_run_at"),
+        "window_days": meta.get("lookback_days"),
+        "campaigns": [{
+            "id": d["_id"],
+            "name": d.get("name"),
+            "members": d.get("size"),
+            "stage": d.get("stage"),
+            "first_seen": d.get("first_seen"),
+            "last_seen": d.get("last_seen"),
+            "protocols": d.get("protocols") or [],
+            "sensors": d.get("sensors") or [],
+            "verdicts": verdicts.get(d["_id"]),
+            "evidence": [f"{e.get('label')}: {e.get('display') or e.get('value')} "
+                         f"({e.get('members')} members, {e.get('strength')})" for e in (d.get("evidence") or [])],
+        } for d in docs],
+    }))
+
+
+@tool
+def get_campaign(campaign: str) -> str:
+    """Return the full record of one attacker campaign, given its id (e.g. "12"
+    or "#12") or the IP of any member. Includes why the members are linked
+    (each shared trait with its strength and how many members share it), the
+    typical commands, payload URLs/domains/IPs, usernames tried, HTTP
+    user-agents and paths, timeline bounds, and the members with their verdict,
+    score (and campaign score boost) and country. Use this to explain a
+    campaign or to check whether an IP belongs to one."""
+    if DB is None:
+        return "Database unavailable."
+    ref = str(campaign or "").strip()
+    match = _CAMPAIGN_REF_RE.match(ref)
+    query = {"_id": int(match.group(1))} if match else {"members": ref}
+    try:
+        doc = DB["campaigns"].find_one(query)
+        if not doc:
+            return _untrusted(f"No campaign found for {ref!r}." if ref else "Provide a campaign id or member IP.")
+        members = [ip for ip in (doc.get("members") or []) if isinstance(ip, str)]
+        threats = list(DB["threats"].find(
+            {"ip": {"$in": members}},
+            {"_id": 0, "ip": 1, "protocol-score": 1, "base-score": 1, "verdict": 1,
+             "geo.country": 1, "campaign.boost": 1, "last_seen": 1},
+        ).sort([("protocol-score", -1), ("ip", 1)]).limit(50))
+        verdicts = _campaign_verdicts([doc["_id"]]).get(doc["_id"])
+    except PyMongoError as e:
+        return f"Database error: {e}"
+    return _untrusted(_as_json({
+        "id": doc["_id"],
+        "name": doc.get("name"),
+        "members": len(members),
+        "stage": doc.get("stage"),
+        "first_seen": doc.get("first_seen"),
+        "last_seen": doc.get("last_seen"),
+        "events": doc.get("events"),
+        "protocols": doc.get("protocols") or [],
+        "sensors": doc.get("sensors") or [],
+        "activity": doc.get("activity") or {},
+        "verdicts": verdicts,
+        "evidence": [{"trait": e.get("label"), "value": e.get("display") or e.get("value"),
+                      "strength": e.get("strength"), "members_sharing": e.get("members"),
+                      "seen_outside_campaign": e.get("seen_outside")}
+                     for e in (doc.get("evidence") or [])[:15]],
+        "typical_commands": [{"command": c.get("command"), "members": c.get("members")}
+                             for c in (doc.get("commands") or [])[:10]],
+        "iocs": {k: [i.get("value") for i in ((doc.get("iocs") or {}).get(k) or [])[:20]]
+                 for k in ("urls", "domains", "ips")},
+        "usernames": [u.get("value") for u in (doc.get("users") or [])[:15]],
+        "user_agents": [u.get("value") for u in (doc.get("user_agents") or [])[:5]],
+        "http_paths": [p.get("value") for p in (doc.get("paths") or [])[:10]],
+        "top_members": [{
+            "ip": t.get("ip"),
+            "verdict": t.get("verdict"),
+            "score": t.get("protocol-score"),
+            "base_score": t.get("base-score", t.get("protocol-score")),
+            "campaign_boost": (t.get("campaign") or {}).get("boost", 0),
+            "country": (t.get("geo") or {}).get("country"),
+            "last_seen": t.get("last_seen"),
+        } for t in threats],
+        "members_listed": f"{len(threats)} of {len(members)} (highest scores first)",
+    }))
+
+
 # Skills are loaded on demand so the system prompt only carries a short index
 SKILLS_DIR = Path(__file__).resolve().parent / "skills"
 
@@ -452,6 +588,8 @@ TOOLS = [
     search_logs,
     get_sensors,
     get_log_overview,
+    list_campaigns,
+    get_campaign,
     get_skill,
 ]
 

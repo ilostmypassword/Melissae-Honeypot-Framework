@@ -18,6 +18,8 @@ import Dashboard from './pages/Dashboard'
 import Search from './pages/Search'
 import Attackers from './pages/Attackers'
 import AttackerProfile from './pages/AttackerProfile'
+import Campaign from './pages/Campaign'
+import Campaigns from './pages/Campaigns'
 import Sensors from './pages/Sensors'
 import Alerts from './pages/Alerts'
 import Inspektor from './pages/Inspektor'
@@ -42,6 +44,8 @@ export default function App() {
             <Route path="/attackers/map" element={<Attackers view="map" />} />
             <Route path="/attackers/insights" element={<Attackers view="insights" />} />
             <Route path="/attackers/:ip" element={<AttackerProfile />} />
+            <Route path="/campaigns" element={<Campaigns />} />
+            <Route path="/campaigns/:id" element={<Campaign />} />
             <Route path="/search" element={<Search />} />
             <Route path="/inspektor" element={<Inspektor />} />
             <Route path="/sensors" element={<Sensors />} />

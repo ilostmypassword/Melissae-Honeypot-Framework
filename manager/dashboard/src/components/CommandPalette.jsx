@@ -7,6 +7,7 @@ const ENTRIES = [
   { group: 'Go to', label: 'Alerts', hint: 'Triage queue', to: '/alerts', keywords: 'incidents triage queue' },
   { group: 'Go to', label: 'Detection rules', hint: 'Alerts › Rules', to: '/alerts/rules', keywords: 'rules mql mitre detection' },
   { group: 'Go to', label: 'Attackers', hint: 'Verdicts and profiles', to: '/attackers', keywords: 'threats threat intelligence verdict stix ip' },
+  { group: 'Go to', label: 'Campaigns', hint: 'Linked attackers', to: '/campaigns', keywords: 'campaign botnet cluster linked related actors correlation' },
   { group: 'Go to', label: 'Attack map', hint: 'Attackers › Map', to: '/attackers/map', keywords: 'world map geoip countries' },
   { group: 'Go to', label: 'Attacker insights', hint: 'Attackers › Insights', to: '/attackers/insights', keywords: 'credentials usernames http paths user agents top' },
   { group: 'Go to', label: 'Search', hint: 'Query logs', to: '/search', keywords: 'logs query find mql export' },
@@ -50,6 +51,15 @@ export default function CommandPalette({ open, onClose }) {
         label: `Open profile of ${query.trim()}`,
         hint: '',
         to: `/attackers/${encodeURIComponent(query.trim())}`,
+      })
+    }
+    const campaignId = /^#\s*(\d{1,9})$/.exec(query.trim())
+    if (campaignId) {
+      matches.unshift({
+        group: 'Campaign',
+        label: `Open campaign #${Number(campaignId[1])}`,
+        hint: '',
+        to: `/campaigns/${Number(campaignId[1])}`,
       })
     }
     if (q) {

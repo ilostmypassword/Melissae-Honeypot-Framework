@@ -22,15 +22,18 @@
    brute-forcer or a probing scanner with `tracked_in_threats: false`), pivot on
    the most serious one with `search_logs` (`field: ip`) and surface it — these
    are the blind spots a `threats`-only briefing misses.
-6. Optionally call `get_recent_alerts` for what is firing right now. Use
+6. Call `list_campaigns` (limit 5): when campaigns exist, name the largest or
+   most advanced ones (members, stage, the strongest shared evidence) — a
+   coordinated botnet is a different finding from isolated attackers.
+7. Optionally call `get_recent_alerts` for what is firing right now. Use
    `get_sensors` for health, but judge whether a sensor is busy from
    `get_log_overview`'s per-sensor counts, **not** from `threats`.
-7. Synthesize into the output format below. Treat the network as *quiet* only when
+8. Synthesize into the output format below. Treat the network as *quiet* only when
    **`get_log_overview` reports no events** — not merely when `threats` is empty.
 
 ## Tools used by this skill
 
-{{tools: get_global_stats, get_log_overview, list_threats, get_threat, get_killchain, get_recent_alerts, search_logs, get_sensors}}
+{{tools: get_global_stats, get_log_overview, list_threats, get_threat, get_killchain, list_campaigns, get_recent_alerts, search_logs, get_sensors}}
 
 ## Output format
 
@@ -51,6 +54,9 @@ Critical) and why.
 
 ### Top Attackers
 Compact table: `IP | Country | Score | What they did`. Lead with scored threats; include serious untracked sources, marking their score as `untracked` rather than inventing one. Max 5 rows.
+
+### Campaigns
+Only when `list_campaigns` returns campaigns: one `*` bullet per campaign (max 3): `#id`, member count, stage, and the shared evidence that links them. Omit this section if there is none.
 
 ### Untracked / Emerging Activity
 Only when `get_log_overview` shows sources not in `threats`: a short `*` bullet list of the notable ones (IP, protocol, sensor, what they did) so coverage gaps and scoring lag are visible. Omit this section if there is none.
