@@ -20,6 +20,7 @@ import Attackers from './pages/Attackers'
 import AttackerProfile from './pages/AttackerProfile'
 import Campaign from './pages/Campaign'
 import Campaigns from './pages/Campaigns'
+import Skills from './pages/Skills'
 import Sensors from './pages/Sensors'
 import Alerts from './pages/Alerts'
 import Inspektor from './pages/Inspektor'
@@ -48,6 +49,8 @@ export default function App() {
             <Route path="/campaigns/:id" element={<Campaign />} />
             <Route path="/search" element={<Search />} />
             <Route path="/inspektor" element={<Inspektor />} />
+            <Route path="/skills" element={<Skills />} />
+            <Route path="/skills/:name" element={<Skills />} />
             <Route path="/sensors" element={<Sensors />} />
             <Route path="/rules" element={<Navigate to="/alerts/rules" replace />} />
             <Route path="/threats" element={<Navigate to="/attackers" replace />} />

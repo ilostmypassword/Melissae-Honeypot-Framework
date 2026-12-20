@@ -90,7 +90,7 @@ export default function Inspektor() {
             </div>
             <span className="text-[11px] text-text-muted">
               {busy
-                ? 'Reading the hive…'
+                ? 'Analyzing…'
                 : lastMeta?.generated_at
                   ? `Last briefing ${timeAgo(lastMeta.generated_at)}`
                   : 'AI threat analyst — on demand'}
@@ -138,7 +138,7 @@ export default function Inspektor() {
               <span className="w-1.5 h-1.5 rounded-full bg-accent animate-bounce" style={{ animationDelay: '150ms' }} />
               <span className="w-1.5 h-1.5 rounded-full bg-accent animate-bounce" style={{ animationDelay: '300ms' }} />
             </span>
-            <span className="text-xs">Inspektor is reading the hive… you can keep browsing.</span>
+            <span className="text-xs">Inspektor is analyzing the data. You can keep browsing.</span>
           </div>
         )}
 
@@ -194,7 +194,7 @@ function InspektorLoadingState() {
   )
 }
 
-// Shown instead of the chat when Inspektor has no Bedrock credentials
+// Shown instead of the chat when Inspektor has no Bedrock API key
 // configured yet — walks the user through enabling it via the manager CLI.
 function InspektorSetupGuide({ onRetry }) {
   const [checking, setChecking] = useState(false)
@@ -245,7 +245,7 @@ function InspektorSetupGuide({ onRetry }) {
             </div>
             <h2 className="text-lg font-semibold text-text-primary">Inspektor isn't set up yet</h2>
             <p className="text-sm text-text-secondary max-w-md mx-auto">
-              Inspektor needs AWS Bedrock credentials. Setup takes about a minute.
+              Inspektor needs an Amazon Bedrock API key. Setup takes about a minute.
             </p>
           </div>
 
@@ -254,9 +254,10 @@ function InspektorSetupGuide({ onRetry }) {
               <p>In the <code className="font-mono text-xs bg-surface-tertiary px-1.5 py-0.5 rounded">manager/</code> directory on your host:</p>
               <CodeBlock>./melissae-manager.sh inspektor</CodeBlock>
             </Step>
-            <Step n={2} title="Enter your AWS Bedrock credentials">
+            <Step n={2} title="Enter your Bedrock API key">
               <p>
-                Access key, secret key, region and model ID. Make sure the model is enabled in
+                Create one in <strong>AWS Console → Bedrock → API keys</strong>, then enter it with the
+                region and model ID. Make sure the model is enabled in
                 <strong> AWS Console → Bedrock → Model access</strong>.
               </p>
             </Step>
@@ -266,7 +267,7 @@ function InspektorSetupGuide({ onRetry }) {
           </ol>
 
           <p className="text-[11px] text-text-muted text-center pt-2 border-t border-border/40">
-            Re-run the same command at any time to change credentials or disable Inspektor.
+            Re-run the same command at any time to change the API key or disable Inspektor.
           </p>
         </div>
       </div>

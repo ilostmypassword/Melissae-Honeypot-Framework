@@ -25,7 +25,13 @@ const navSections = [
       { to: '/attackers', label: 'Attackers', icon: AttackerIcon },
       { to: '/campaigns', label: 'Campaigns', icon: CampaignIcon },
       { to: '/search', label: 'Search', icon: SearchIcon },
+    ],
+  },
+  {
+    label: 'AI',
+    items: [
       { to: '/inspektor', label: 'Inspektor', icon: InspektorIcon, badge: 'inspektor' },
+      { to: '/skills', label: 'Skills', icon: SkillsIcon },
     ],
   },
 ]
@@ -279,6 +285,17 @@ function InspektorIcon({ active }) {
       <circle cx="11" cy="11" r="7" />
       <line x1="21" y1="21" x2="16.65" y2="16.65" />
       <path d="M8.5 11.5l2 2 3-3.5" />
+    </svg>
+  )
+}
+
+
+function SkillsIcon({ active }) {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 transition-colors ${active ? 'text-text-primary' : 'text-text-muted group-hover:text-text-secondary'}`}>
+      <path d="M4 19.5V5a2 2 0 0 1 2-2h13v15H6.5A2.5 2.5 0 0 0 4 20.5 2.5 2.5 0 0 0 6.5 23H19v-5" />
+      <line x1="8" y1="7.5" x2="15" y2="7.5" />
+      <line x1="8" y1="11" x2="13" y2="11" />
     </svg>
   )
 }

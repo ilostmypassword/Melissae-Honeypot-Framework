@@ -144,6 +144,13 @@ export async function fetchInspektorStatus() {
   return res.json()
 }
 
+export async function fetchInspektorSkills() {
+  const res = await apiGet(`${API_BASE}/inspektor/skills`)
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error || `API error ${res.status}`)
+  return Array.isArray(data?.skills) ? data.skills : []
+}
+
 export async function generateInspektorReport() {
   const res = await fetch(`${API_BASE}/inspektor/generate`, {
     method: 'POST',

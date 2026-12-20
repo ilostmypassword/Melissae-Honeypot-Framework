@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import logging
 import os
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -39,8 +40,8 @@ IDLE_BRIEFING = (
     "## Threat Briefing\n\n"
     "**Posture:** Calm — no threats are currently tracked across the honeypot "
     "network.\n\n"
-    "### Key Findings\n- No attacker activity has been recorded yet.\n\n"
-    "### Recommended Actions\n- Keep the honeypots exposed and monitor for the "
+    "### Key Findings\n* No attacker activity has been recorded yet.\n\n"
+    "### Recommended Actions\n1. Keep the honeypots exposed and monitor for the "
     "first probes."
 )
 
@@ -149,6 +150,21 @@ def store_report(db, markdown: str, threats: List[Dict]) -> Dict:
     return {k: v for k, v in doc.items() if k != "_id"}
 
 
+_FENCED_RE = re.compile(r"^```[\w-]*\n(?P<body>.*)\n```$", re.S)
+_HEADING_RE = re.compile(r"^##\s", re.M)
+
+
+def clean_briefing(markdown: str) -> str:
+    text = markdown.strip()
+    fenced = _FENCED_RE.match(text)
+    if fenced:
+        text = fenced.group("body").strip()
+    heading = _HEADING_RE.search(text)
+    if heading:
+        text = text[heading.start():]
+    return text
+
+
 def _extract_text(result) -> str:
     body = result.get("output", "") if isinstance(result, dict) else str(result)
     if isinstance(body, list):
@@ -243,8 +259,8 @@ def generate_report() -> Dict:
         return store_report(db, IDLE_BRIEFING, threats)
 
     with _LOCK:
-        markdown = _extract_text(_STATE["agent"].invoke({"input": KICKOFF}))
-    if not markdown.strip():
+        markdown = clean_briefing(_extract_text(_STATE["agent"].invoke({"input": KICKOFF})))
+    if not markdown:
         raise RuntimeError("Model returned an empty briefing")
 
     report = store_report(db, markdown, threats)
@@ -258,6 +274,11 @@ def health():
         "status": "ok" if _STATE["ready"] else "starting",
         "configured": bool(_STATE.get("configured")),
     })
+
+
+@app.get("/skills")
+def http_skills():
+    return jsonify({"skills": tools.list_skills()})
 
 
 @app.post("/report")
@@ -297,11 +318,11 @@ def init() -> None:
     cfg = load_config(os.getenv("INSPEKTOR_CONFIG", str(BASE_DIR / "config.yml")))
     tools.KILLCHAIN_LIMIT = int(cfg["inspektor"].get("killchain_limit", 200))
 
-    _STATE["configured"] = bool(os.getenv("AWS_ACCESS_KEY_ID") and os.getenv("AWS_SECRET_ACCESS_KEY"))
+    _STATE["configured"] = bool(os.getenv("AWS_BEARER_TOKEN_BEDROCK", "").strip())
     if not _STATE["configured"]:
         log.warning(
-            "AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY are not set — "
-            "Bedrock calls will fail until credentials are provided."
+            "AWS_BEARER_TOKEN_BEDROCK is not set — "
+            "Bedrock calls will fail until an API key is provided."
         )
 
     log.info(
