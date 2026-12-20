@@ -137,7 +137,7 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 | `modbus` | 502 | Modbus/TCP PLC | Register and coil writes |
 | `mqtt` | 1883 | MQTT broker | Subscriptions, publishes |
 | `cve-2026-24061` | 23 | Telnet `-f root` authentication bypass, root shell | Exploitation, root commands |
-| `cve-2021-41773` | 8080 | Apache 2.4.49 path traversal and CGI command execution (CVE-2021-41773 / CVE-2021-42013, from [vulhub](https://github.com/vulhub/vulhub/tree/master/httpd/CVE-2021-41773)) | Traversal attempts (MLS016), file disclosure (MLS017), command execution (MLS018) |
+| `cve-2021-41773` | 8080 | Apache 2.4.49 path traversal and CGI command execution (CVE-2021-41773 / CVE-2021-42013) | Traversal attempts, file disclosure, command execution |
 
 `telnet` and `cve-2026-24061` both listen on port 23: enable one or the other. Modules that hand out a shell (`ssh`, `telnet`, both CVE decoys) run on an isolated network without outbound access.
 
@@ -186,23 +186,6 @@ https://<manager-ip>
 ```
 
 📚 Need more? See the [**full installation guide**](https://melissae-documentation.readthedocs.io/en/latest/getting-started.html).
-
-### Upgrading to 2.9
-
-2.9 updates in place from 2.8:
-
-- **Run `update` on the manager, then on every sensor.** It pulls the code and rebuilds the containers. The sensors need it for the fixed FTP module and the new log parser.
-- **Inspektor now uses an Amazon Bedrock API key.** The AWS access keys are no longer used and are removed from `.env` on the next `start`. Run the `inspektor` manager command to enter the API key.
-- **Campaigns appear on their own.** The first clustering starts within a minute of the update, over the last 30 days of logs, then runs every ten minutes.
-
-Coming from 2.7 or older, install 2.9 from scratch: 2.8 renamed agents to sensors and does not read 2.7 data.
-
-### Log integrity
-
-Shell modules write their logs out of the session user's reach: the authentication log and `/dev/log` cannot be written by the attacker, and the IP comes from the connection itself, never from reverse DNS. The sensor only accepts a shell command from an IP that logged in to the same module within the last 24 hours.
-
-> [!WARNING]
-> `cve-2026-24061` hands out a real root shell inside its container, so nothing inside the container is safe from the attacker. Its events show what the attacker did, but they are not tamper-proof: an attacker can still replay commands under an IP that has logged in.
 
 ---
 
