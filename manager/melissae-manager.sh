@@ -532,6 +532,7 @@ cmd_start() {
         error "MongoDB authentication setup failed — services not started"
         return 1
     fi
+    _migrate_inspektor_env
     info "Starting manager services..."
     if "${compose_cmd[@]}" up --detach --quiet-pull 2>&1; then
         [ "$crl_refreshed" = 1 ] && _reload_nginx
@@ -1254,7 +1255,19 @@ cmd_destroy() {
     success "Manager stack destroyed"
 }
 
-INSPEKTOR_ENV_KEYS="COMPOSE_PROFILES|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|AWS_REGION|BEDROCK_MODEL_ID"
+INSPEKTOR_LEGACY_ENV_KEYS="AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN"
+INSPEKTOR_ENV_KEYS="COMPOSE_PROFILES|AWS_BEARER_TOKEN_BEDROCK|AWS_REGION|BEDROCK_MODEL_ID|${INSPEKTOR_LEGACY_ENV_KEYS}"
+
+_migrate_inspektor_env() {
+    [ -f "$ENV_FILE" ] || return 0
+    if grep -q -E "^(${INSPEKTOR_LEGACY_ENV_KEYS})=" "$ENV_FILE"; then
+        _env_unset "$INSPEKTOR_LEGACY_ENV_KEYS"
+        info "Removed the AWS access keys from .env: Inspektor now uses a Bedrock API key"
+    fi
+    if grep -q "^COMPOSE_PROFILES=inspektor" "$ENV_FILE" && ! grep -q -E "^AWS_BEARER_TOKEN_BEDROCK=.+" "$ENV_FILE"; then
+        warn "Inspektor has no Bedrock API key: run the 'inspektor' command to set one"
+    fi
+}
 
 _disable_inspektor_env() {
     printf '%s\n' "COMPOSE_PROFILES=" | _env_write_filtered "$INSPEKTOR_ENV_KEYS"
@@ -1265,8 +1278,8 @@ _configure_inspektor() {
     info "Inspektor - AI Threat Analyst (optional)"
     echo -e "  ${DIM}Inspektor is a LangChain agent backed by AWS Bedrock. It powers the"
     echo -e "  Inspektor page on the dashboard: chat with it and generate on-demand"
-    echo -e "  threat briefings (exportable to PDF). It requires AWS Bedrock"
-    echo -e "  credentials with model access.${RESET}"
+    echo -e "  threat briefings (exportable to PDF). It requires an Amazon Bedrock"
+    echo -e "  API key (AWS Console > Bedrock > API keys) with access to the model.${RESET}"
     echo
     local enable_inspektor
     read -r -p "$(echo -e "${YELLOW}[?]${RESET} Enable Inspektor AI analyst? [y/N] ")" enable_inspektor
@@ -1279,18 +1292,13 @@ _configure_inspektor() {
             ;;
     esac
 
-    local aws_key aws_secret aws_token aws_region aws_model
+    local api_key aws_region aws_model
     while true; do
-        read -r -p "AWS Access Key ID: " aws_key
-        [ -n "$aws_key" ] && break
-        warn "Access Key ID cannot be empty"
+        read -r -s -p "Bedrock API key: " api_key; echo
+        api_key=$(printf '%s' "$api_key" | tr -d '[:space:]')
+        [ -n "$api_key" ] && break
+        warn "API key cannot be empty"
     done
-    while true; do
-        read -r -s -p "AWS Secret Access Key: " aws_secret; echo
-        [ -n "$aws_secret" ] && break
-        warn "Secret Access Key cannot be empty"
-    done
-    read -r -s -p "AWS Session Token (optional, press Enter to skip): " aws_token; echo
     read -r -p "AWS Region [us-east-1]: " aws_region
     aws_region=${aws_region:-us-east-1}
     read -r -p "Bedrock Model ID [anthropic.claude-3-5-sonnet-20240620-v1:0]: " aws_model
@@ -1298,12 +1306,10 @@ _configure_inspektor() {
 
     printf '%s\n' \
         "COMPOSE_PROFILES=inspektor" \
-        "AWS_ACCESS_KEY_ID=${aws_key}" \
-        "AWS_SECRET_ACCESS_KEY=${aws_secret}" \
-        "AWS_SESSION_TOKEN=${aws_token}" \
+        "AWS_BEARER_TOKEN_BEDROCK=${api_key}" \
         "AWS_REGION=${aws_region}" \
         "BEDROCK_MODEL_ID=${aws_model}" | _env_write_filtered "$INSPEKTOR_ENV_KEYS"
-    success "Inspektor enabled. Credentials saved to .env (chmod 600)."
+    success "Inspektor enabled. API key saved to .env (chmod 600)."
 }
 
 cmd_inspektor() {

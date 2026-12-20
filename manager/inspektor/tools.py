@@ -307,7 +307,7 @@ def get_log_overview(top_ips: int = 15) -> str:
     Returns total events, the number of DISTINCT source IPs actually seen, a
     per-protocol breakdown, a per-sensor breakdown, and the busiest source IPs
     (each flagged `tracked_in_threats` true/false). Use this in briefings and
-    whenever you need to know what the hive has truly seen — never rely on
+    whenever you need to know what the sensors have truly seen — never rely on
     `threats` or `total_tracked_ips` alone to judge how much activity exists or
     whether a sensor is silent."""
     if DB is None:
@@ -549,6 +549,39 @@ def skill_names() -> List[str]:
     if not SKILLS_DIR.is_dir():
         return []
     return [p.stem for p in sorted(SKILLS_DIR.glob("*.md"))]
+
+
+_TOOL_REFS_RE = re.compile(r"\{\{tools:([^}]*)\}\}")
+
+
+def list_skills() -> List[Dict]:
+    skills: List[Dict] = []
+    if not SKILLS_DIR.is_dir():
+        return skills
+    for path in sorted(SKILLS_DIR.glob("*.md")):
+        if not _SKILL_NAME_RE.match(path.stem):
+            continue
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        names: List[str] = []
+        for group in _TOOL_REFS_RE.findall(raw):
+            for name in group.split(","):
+                name = name.strip()
+                if name and name not in names:
+                    names.append(name)
+        skills.append({
+            **_skill_meta(path),
+            "tools": [{
+                "name": name,
+                "known": name in TOOLS_BY_NAME,
+                "description": " ".join((TOOLS_BY_NAME[name].description or "").split())
+                if name in TOOLS_BY_NAME else "",
+            } for name in names],
+            "markdown": _expand_tool_refs(raw).strip(),
+        })
+    return skills
 
 
 def skills_index() -> str:

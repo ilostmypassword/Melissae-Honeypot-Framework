@@ -1015,13 +1015,15 @@ def api_inspektor_report():
         })
     return jsonify(doc)
 
-def _proxy_inspektor(path, payload, timeout):
+def _proxy_inspektor(path, payload, timeout, method="POST"):
     url = f"{INSPEKTOR_URL.rstrip('/')}{path}"
-    data = json.dumps(payload or {}).encode("utf-8")
-    req = urllib.request.Request(
-        url, data=data, method="POST",
-        headers={"Content-Type": "application/json"},
-    )
+    if method == "GET":
+        req = urllib.request.Request(url, method="GET")
+    else:
+        req = urllib.request.Request(
+            url, data=json.dumps(payload or {}).encode("utf-8"), method="POST",
+            headers={"Content-Type": "application/json"},
+        )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = resp.read().decode("utf-8")
@@ -1050,6 +1052,10 @@ def api_inspektor_status():
             })
     except Exception:
         return jsonify({"enabled": False, "ready": False, "configured": False})
+
+@app.route("/api/inspektor/skills", methods=["GET"])
+def api_inspektor_skills():
+    return _proxy_inspektor("/skills", None, timeout=10, method="GET")
 
 @app.route("/api/inspektor/generate", methods=["POST"])
 def api_inspektor_generate():

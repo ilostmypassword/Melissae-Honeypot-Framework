@@ -37,17 +37,26 @@
 
 ## Output format
 
-GitHub-flavored Markdown, no preamble before the first `##` heading, no code
-fence around it. This briefing is exported to PDF: **plain text only — no emoji,
-no country flags, no icon glyphs** (they render as garbage). Name countries in
-words. Do **not** narrate your process (no "composing the briefing", "I have the
-data"); the only allowed lead-in is the single atmospheric line.
+GitHub-flavored Markdown that starts directly with the `## Threat Briefing`
+heading: nothing before it, no code fence around it, nothing after the last
+section. This briefing is exported to PDF: follow the output rules of the system
+prompt (plain text only, `*` bullets, no nested lists, no `####` headings). Do
+**not** narrate your process (no "composing the briefing", "I have the data").
+Keep the section headings and their order exactly as below.
+
+Posture levels:
+
+* **Critical:** at least one attacker progressed in the window: successful
+  login, post-compromise command, CVE exploitation or ICS write.
+* **Elevated:** malicious or suspicious activity without such progression
+  (brute force, targeted probing, campaigns at the recon or access stage).
+* **Calm:** no activity, or only low-score scanning.
 
 ```
 ## Threat Briefing
 
-**Posture:** one line stating the overall risk level (Calm, Elevated, or
-Critical) and why.
+**Posture:** Calm, Elevated or Critical, followed by one sentence giving the
+deciding evidence.
 
 ### Key Findings
 * 3 to 5 bullets, one sentence each, highest-impact first. Use `*` markers. Wrap IPs, rule ids and verdicts in `code`. State both the tracked threats and the wider log picture (distinct sources seen, untracked activity) when they differ.
