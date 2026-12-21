@@ -1,11 +1,16 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { Link } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useInspektor } from '../context/InspektorContext'
 import { mdComponents } from '../components/InspektorMarkdown'
-import { timeAgo } from '../utils'
+import { timeAgo, copyText } from '../utils'
 import { exportReportToPdf } from '../inspektorPdf'
-import { fetchInspektorStatus } from '../api'
+import { STATUS_STALE_RECHECK_MS, cachedInspektorStatus, fetchInspektorStatus } from '../api'
+
+const SETUP_COMMAND = './melissae-manager.sh inspektor'
+const POLL_STARTING_MS = 5000
+const POLL_IDLE_MS = 30000
 
 export default function Inspektor() {
   const { messages, busy, error, lastMeta, send, runReport, clearChat, markActive } = useInspektor()
@@ -13,18 +18,36 @@ export default function Inspektor() {
   const scrollRef = useRef(null)
   const inputRef = useRef(null)
 
-  const [status, setStatus] = useState(null)
-  const [statusLoading, setStatusLoading] = useState(true)
+  const [status, setStatus] = useState(() => cachedInspektorStatus())
+  const [checking, setChecking] = useState(false)
 
-  const checkStatus = useCallback(() => {
-    setStatusLoading(true)
-    return fetchInspektorStatus()
-      .then(setStatus)
-      .catch(() => setStatus({ enabled: false, ready: false, configured: false }))
-      .finally(() => setStatusLoading(false))
+  const checkStatus = useCallback(async (refresh = false) => {
+    setChecking(true)
+    try {
+      setStatus(await fetchInspektorStatus({ refresh }))
+    } finally {
+      setChecking(false)
+    }
   }, [])
 
   useEffect(() => { checkStatus() }, [checkStatus])
+
+  useEffect(() => {
+    if (!status?.stale) return undefined
+    const id = setTimeout(() => checkStatus(), STATUS_STALE_RECHECK_MS)
+    return () => clearTimeout(id)
+  }, [status, checkStatus])
+
+  const usable = Boolean(status?.enabled && status?.configured && status?.ready)
+  const starting = Boolean(status?.enabled && status?.configured && !status?.ready)
+
+  useEffect(() => {
+    if (!status || usable) return undefined
+    const id = setInterval(() => {
+      if (!document.hidden) checkStatus(starting)
+    }, starting ? POLL_STARTING_MS : POLL_IDLE_MS)
+    return () => clearInterval(id)
+  }, [status, usable, starting, checkStatus])
 
   // Mark the conversation as actively watched while this page is mounted and
   // the tab is visible — this resets the unread badge and suppresses notifs.
@@ -61,12 +84,12 @@ export default function Inspektor() {
 
   const isEmpty = messages.length <= 1 && messages[0]?.id === 'intro'
 
-  if (statusLoading) {
+  if (!status) {
     return <InspektorLoadingState />
   }
 
-  if (!status?.configured) {
-    return <InspektorSetupGuide onRetry={checkStatus} />
+  if (!usable) {
+    return <InspektorSetupGuide status={status} checking={checking} onRetry={() => checkStatus(true)} />
   }
 
   return (
@@ -194,40 +217,30 @@ function InspektorLoadingState() {
   )
 }
 
-// Shown instead of the chat when Inspektor has no Bedrock API key
-// configured yet — walks the user through enabling it via the manager CLI.
-function InspektorSetupGuide({ onRetry }) {
-  const [checking, setChecking] = useState(false)
-
-  const handleRetry = async () => {
-    setChecking(true)
-    try {
-      await onRetry()
-    } finally {
-      setChecking(false)
-    }
-  }
+function InspektorSetupGuide({ status, checking, onRetry }) {
+  const phase = !status.enabled ? 'disabled' : !status.configured ? 'nokey' : 'starting'
+  const copy = PHASES[phase]
 
   return (
-    <div className="flex flex-col h-[calc(100vh-2rem)] sm:h-[calc(100vh-3rem)] animate-fade-in">
-      <div className="flex items-center justify-between gap-3 mb-4 shrink-0">
+    <div className="flex flex-col gap-6 animate-fade-in">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <div className="relative flex items-center justify-center w-11 h-11 rounded-xl bg-gradient-to-br from-accent/25 to-accent/5 ring-1 ring-accent/30 text-accent shrink-0">
             <InspektorGlyph />
-            <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full ring-2 ring-surface bg-text-muted" />
+            <span className={`absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full ring-2 ring-surface ${copy.dot}`} />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-semibold text-text-primary tracking-tight">Inspektor</h1>
-              <span className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-surface-tertiary text-text-muted">
-                Not configured
-              </span>
+              <span className={`text-[11px] font-medium px-1.5 py-0.5 rounded ${copy.badgeTone}`}>{copy.badge}</span>
             </div>
-            <span className="text-[11px] text-text-muted">AI threat analyst — setup required</span>
+            <span className="text-[11px] text-text-muted">
+              AI threat analyst{status.checkedAt ? ` · checked ${checkedLabel(status.checkedAt)}` : ''}
+            </span>
           </div>
         </div>
         <button
-          onClick={handleRetry}
+          onClick={onRetry}
           disabled={checking}
           className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-surface-tertiary hover:bg-surface-hover text-text-secondary hover:text-text-primary text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
         >
@@ -236,41 +249,165 @@ function InspektorSetupGuide({ onRetry }) {
         </button>
       </div>
 
-
-      <div className="glass-card flex-1 overflow-y-auto p-5 sm:p-8">
-        <div className="max-w-2xl mx-auto space-y-6">
-          <div className="text-center space-y-2">
-            <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-accent/25 to-accent/5 ring-1 ring-accent/30 text-accent mb-1">
-              <KeyIcon />
-            </div>
-            <h2 className="text-lg font-semibold text-text-primary">Inspektor isn't set up yet</h2>
-            <p className="text-sm text-text-secondary max-w-md mx-auto">
-              Inspektor needs an Amazon Bedrock API key. Setup takes about a minute.
-            </p>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_340px] items-start">
+        <section className="glass-card p-5 sm:p-6 space-y-6" aria-labelledby="inspektor-setup-title">
+          <div className="space-y-1.5">
+            <h2 id="inspektor-setup-title" className="text-base font-semibold text-text-primary">{copy.title}</h2>
+            <p className="text-sm text-text-secondary leading-relaxed max-w-2xl">{copy.lead}</p>
           </div>
 
-          <ol className="space-y-4">
-            <Step n={1} title="Run the setup wizard">
-              <p>In the <code className="font-mono text-xs bg-surface-tertiary px-1.5 py-0.5 rounded">manager/</code> directory on your host:</p>
-              <CodeBlock>./melissae-manager.sh inspektor</CodeBlock>
-            </Step>
-            <Step n={2} title="Enter your Bedrock API key">
-              <p>
-                Create one in <strong>AWS Console → Bedrock → API keys</strong>, then enter it with the
-                region and model ID. Make sure the model is enabled in
-                <strong> AWS Console → Bedrock → Model access</strong>.
-              </p>
-            </Step>
-            <Step n={3} title="Check again" last>
-              <p>Once the container is up, click <strong>Check again</strong> above.</p>
-            </Step>
-          </ol>
+          <ul className="grid grid-cols-1 sm:grid-cols-3 gap-2" aria-label="Setup status">
+            <Check label="Container" state={status.enabled ? 'ok' : 'todo'} value={status.enabled ? 'Running' : 'Not running'} />
+            <Check
+              label="Bedrock API key"
+              state={!status.enabled ? 'unknown' : status.configured ? 'ok' : 'todo'}
+              value={!status.enabled ? 'Unknown' : status.configured ? 'Configured' : 'Missing'}
+            />
+            <Check
+              label="Agent"
+              state={phase === 'starting' ? 'wait' : 'unknown'}
+              value={phase === 'starting' ? 'Starting…' : 'Waiting for setup'}
+            />
+          </ul>
 
-          <p className="text-[11px] text-text-muted text-center pt-2 border-t border-border/40">
-            Re-run the same command at any time to change the API key or disable Inspektor.
+          {phase === 'starting' ? (
+            <div className="flex items-start gap-3 rounded-lg border border-border/60 bg-surface-tertiary/40 px-4 py-3 text-[13px] text-text-secondary">
+              <RefreshIcon spinning />
+              <p>
+                The container is up and the key is set: Inspektor is connecting to MongoDB and loading its
+                tools. This page opens the chat by itself as soon as it is ready.
+              </p>
+            </div>
+          ) : (
+            <ol className="space-y-5">
+              <Step n={1} title="Run the setup wizard on the manager host">
+                <p>From the <code className="font-mono text-xs bg-surface-tertiary px-1.5 py-0.5 rounded">manager/</code> directory:</p>
+                <CommandLine command={SETUP_COMMAND} />
+              </Step>
+              <Step n={2} title="Enable it and paste a Bedrock API key">
+                <p>
+                  Answer <kbd className="font-mono text-xs bg-surface-tertiary px-1.5 py-0.5 rounded">y</kbd>, then
+                  give the API key, the region and the model ID. Create the key in{' '}
+                  <strong className="text-text-primary font-medium">AWS Console → Amazon Bedrock → API keys</strong> and
+                  check that the model is granted in <strong className="text-text-primary font-medium">Model access</strong>.
+                </p>
+              </Step>
+              <Step n={3} title="Come back here" last>
+                <p>The wizard builds and starts the container. This page checks on its own; use <strong className="text-text-primary font-medium">Check again</strong> to skip the wait.</p>
+              </Step>
+            </ol>
+          )}
+
+          <p className="text-[11px] text-text-muted pt-4 border-t border-border/40 leading-relaxed">
+            The key stays in <code className="font-mono">manager/.env</code> (mode 600) and never reaches the browser.
+            Run the same command again to change it or to turn Inspektor off.
           </p>
-        </div>
+        </section>
+
+        <aside className="glass-card p-5 space-y-4" aria-labelledby="inspektor-about-title">
+          <h2 id="inspektor-about-title" className="section-title">What Inspektor does</h2>
+          <ul className="space-y-4">
+            <Feature icon={<ChatIcon />} title="Answers questions about your hive">
+              Attackers, alerts, campaigns and sensors, in plain language, with the queries it ran.
+            </Feature>
+            <Feature icon={<ReportIcon />} title="Writes threat briefings">
+              One click for a full report of current threats, exportable to PDF.
+            </Feature>
+            <Feature icon={<BookIcon />} title="Follows written procedures">
+              Investigation skills you can read and edit, available even before setup.
+            </Feature>
+          </ul>
+          <Link
+            to="/skills"
+            className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-accent hover:text-accent-hover"
+          >
+            Browse the skills <span aria-hidden="true">→</span>
+          </Link>
+          <p className="text-[11px] text-text-muted leading-relaxed pt-3 border-t border-border/40">
+            Runs only when you ask: nothing is sent to Amazon Bedrock until you chat or request a briefing.
+          </p>
+        </aside>
       </div>
+    </div>
+  )
+}
+
+function checkedLabel(iso) {
+  return Date.now() - Date.parse(iso) < 10000 ? 'just now' : timeAgo(iso)
+}
+
+const PHASES = {
+  disabled: {
+    badge: 'Not set up', badgeTone: 'bg-surface-tertiary text-text-muted', dot: 'bg-text-muted',
+    title: 'Turn on the AI analyst',
+    lead: 'Inspektor is optional and off on this manager. It needs an Amazon Bedrock API key; setup takes about a minute.',
+  },
+  nokey: {
+    badge: 'API key missing', badgeTone: 'bg-verdict-suspicious/15 text-verdict-suspicious', dot: 'bg-verdict-suspicious',
+    title: 'Add a Bedrock API key',
+    lead: 'The Inspektor container is running but has no Amazon Bedrock API key, so it cannot answer yet.',
+  },
+  starting: {
+    badge: 'Starting', badgeTone: 'bg-accent/15 text-accent', dot: 'bg-verdict-suspicious animate-pulse',
+    title: 'Inspektor is starting',
+    lead: 'Almost there.',
+  },
+}
+
+const CHECK_TONES = {
+  ok: { dot: 'bg-verdict-benign', text: 'text-verdict-benign', icon: '✓' },
+  todo: { dot: 'bg-verdict-suspicious', text: 'text-verdict-suspicious', icon: '!' },
+  wait: { dot: 'bg-accent animate-pulse', text: 'text-accent', icon: '…' },
+  unknown: { dot: 'bg-text-muted/60', text: 'text-text-muted', icon: '–' },
+}
+
+function Check({ label, state, value }) {
+  const tone = CHECK_TONES[state] || CHECK_TONES.unknown
+  return (
+    <li className="flex items-center gap-3 rounded-lg border border-border/60 bg-surface-tertiary/40 px-3 py-2.5">
+      <span className={`flex items-center justify-center w-5 h-5 rounded-full text-[11px] font-bold text-surface ${tone.dot}`} aria-hidden="true">
+        {tone.icon}
+      </span>
+      <div className="min-w-0">
+        <div className="text-[11px] text-text-muted">{label}</div>
+        <div className={`text-[13px] font-medium ${tone.text}`}>{value}</div>
+      </div>
+    </li>
+  )
+}
+
+function Feature({ icon, title, children }) {
+  return (
+    <li className="flex gap-3">
+      <span className="flex items-center justify-center w-8 h-8 rounded-lg bg-accent/15 text-accent shrink-0">{icon}</span>
+      <div className="min-w-0">
+        <div className="text-[13px] font-semibold text-text-primary">{title}</div>
+        <p className="text-[12px] leading-relaxed text-text-secondary">{children}</p>
+      </div>
+    </li>
+  )
+}
+
+function CommandLine({ command }) {
+  const [copied, setCopied] = useState(false)
+  const onCopy = async () => {
+    if (await copyText(command)) {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    }
+  }
+  return (
+    <div className="flex items-stretch rounded-lg border border-border/60 bg-surface-tertiary/80 overflow-hidden">
+      <pre className="flex-1 min-w-0 text-[12.5px] font-mono px-3 py-2 whitespace-pre-wrap break-all text-text-primary">
+        <span className="text-text-muted select-none">$ </span>{command}
+      </pre>
+      <button
+        onClick={onCopy}
+        className="shrink-0 px-3 text-[11px] font-semibold border-l border-border/60 text-text-secondary hover:text-text-primary hover:bg-surface-hover transition-colors"
+        aria-label="Copy the command"
+      >
+        {copied ? '✓ Copied' : 'Copy'}
+      </button>
     </div>
   )
 }
@@ -284,27 +421,27 @@ function Step({ n, title, children, last }) {
         </span>
         {!last && <span className="w-px flex-1 bg-border/50 mt-1" />}
       </div>
-      <div className="min-w-0 pb-1 space-y-1.5">
+      <div className="min-w-0 flex-1 pb-1 space-y-2">
         <div className="text-sm font-semibold text-text-primary">{title}</div>
-        <div className="text-[13px] leading-relaxed text-text-secondary space-y-1.5">{children}</div>
+        <div className="text-[13px] leading-relaxed text-text-secondary space-y-2">{children}</div>
       </div>
     </li>
   )
 }
 
-function CodeBlock({ children }) {
+function ChatIcon() {
   return (
-    <pre className="text-[12.5px] font-mono bg-surface-tertiary/80 border border-border/50 rounded-lg px-3 py-2 overflow-x-auto text-accent">
-      {children}
-    </pre>
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+    </svg>
   )
 }
 
-function KeyIcon() {
+function BookIcon() {
   return (
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="7.5" cy="15.5" r="5.5" />
-      <path d="m21 2-9.6 9.6M15.5 7.5 18 10M18 10l2.5-2.5M15.5 7.5 13 5" />
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z" />
+      <path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5" />
     </svg>
   )
 }

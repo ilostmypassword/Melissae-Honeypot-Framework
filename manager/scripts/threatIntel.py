@@ -18,6 +18,7 @@ from pymongo.errors import PyMongoError
 
 import campaigns
 import ip_stats
+import migrations
 from melissae_config import mongo_uri, setting
 
 from rule_engine import run_due_rules
@@ -414,13 +415,14 @@ def _maybe_start_campaigns(db) -> None:
 
 
 def main() -> None:
-    summary = run_due_rules(mongo_uri=MONGO_URI, db_name=DB_NAME)
     try:
         client = MongoClient(MONGO_URI)
         db = client[DB_NAME]
     except PyMongoError as e:
         print(f"[threatIntel] mongo connect failed: {e}")
         return
+    migrations.run(db)
+    summary = run_due_rules(mongo_uri=MONGO_URI, db_name=DB_NAME)
     _maybe_start_campaigns(db)
     touched = recompute_threats(db)
     print(f"[threatIntel] rules_due={summary['due']} "

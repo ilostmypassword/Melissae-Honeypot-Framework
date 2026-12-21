@@ -43,8 +43,8 @@ modules:
     log_path: "telnet/auth.log"
   cve-2026-24061:
     enabled: false
-    log_path: "cve/CVE-2026-24061/auth.log"
+    log_path: "telnetd/auth.log"
   cve-2021-41773:
     enabled: false
-    log_path: "cve/CVE-2021-41773/access.log"
+    log_path: "httpd/access.log"
 

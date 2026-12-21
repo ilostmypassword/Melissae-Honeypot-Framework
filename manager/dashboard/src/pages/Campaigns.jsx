@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { fetchCampaigns } from '../api'
 import PageTabs from '../components/PageTabs'
 import { ProtocolTag } from '../components/Tags'
-import { StageTag, VerdictBar } from '../components/CampaignBits'
+import { CampaignTitle, StageTag, VerdictBar } from '../components/CampaignBits'
 import { useScope } from '../context/ScopeContext'
 import { countryFlag, formatNumber, formatTimestampUTC, timeAgo, timestampToMs } from '../utils'
 
@@ -157,7 +157,7 @@ function CampaignList() {
                     <td className="px-3 py-3 max-w-[460px]">
                       <div className="flex items-baseline gap-2 min-w-0">
                         <span className="text-[11px] font-mono text-text-muted shrink-0">#{c.id}</span>
-                        <span className="text-[13px] text-text-primary truncate" title={c.name}>{c.name}</span>
+                        <CampaignTitle campaign={c} className="text-[13px]" focusClass="font-mono text-[12px] text-text-secondary" />
                       </div>
                       {c.evidence?.length > 0 && (
                         <div className="text-[11px] text-text-muted truncate mt-1" title={c.evidence.map(e => `${e.label}: ${e.display || e.value}`).join('\n')}>

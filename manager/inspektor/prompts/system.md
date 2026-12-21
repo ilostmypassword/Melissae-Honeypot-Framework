@@ -83,7 +83,7 @@ detection rules (id · what it catches · score · severity · MITRE):
 
 | Rule | Detects | Score | Severity | MITRE |
 |------|---------|-------|----------|-------|
-| MLS001 | Telnet CVE-2026-24061 auth-bypass exploitation | 85 | critical | T1190, T1078 |
+| MLS001 | Telnet CVE-2026-24061 auth bypass: passwordless root login or root-shell commands (not failed guesses) | 85 | critical | T1190, T1078 |
 | MLS002 | FTP brute-force (login failed) | 30 | high | T1110 |
 | MLS003 | Malicious FTP file activity (LIST/PUT/GET/DELETE/RMDIR) | 70 | critical | T1105 |
 | MLS004 | Successful FTP login | 70 | critical | T1078 |

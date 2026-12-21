@@ -138,10 +138,48 @@ export async function fetchInspektorReport() {
   return res.json()
 }
 
-export async function fetchInspektorStatus() {
-  const res = await apiGet(`${API_BASE}/inspektor/status`)
-  if (!res.ok) return { enabled: false, ready: false, configured: false }
-  return res.json()
+const INSPEKTOR_DOWN = { enabled: false, ready: false, configured: false }
+const STATUS_TIMEOUT_MS = 6000
+const STATUS_FRESH_MS = 15000
+export const STATUS_STALE_RECHECK_MS = 1500
+let inspektorStatusCache = null
+let inspektorStatusInflight = null
+
+function normalizeStatus(data) {
+  if (!data || typeof data !== 'object') return { ...INSPEKTOR_DOWN }
+  return {
+    enabled: Boolean(data.enabled),
+    ready: Boolean(data.ready),
+    configured: Boolean(data.configured),
+    stale: data.stale === true,
+  }
+}
+
+export function cachedInspektorStatus() {
+  return inspektorStatusCache ? { ...inspektorStatusCache.value, checkedAt: inspektorStatusCache.checkedAt } : null
+}
+
+export function fetchInspektorStatus({ refresh = false } = {}) {
+  const fresh = inspektorStatusCache && Date.now() - inspektorStatusCache.at < STATUS_FRESH_MS
+  if (!refresh && fresh) return Promise.resolve(cachedInspektorStatus())
+  if (!refresh && inspektorStatusInflight) return inspektorStatusInflight
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), STATUS_TIMEOUT_MS)
+  const request = fetch(`${API_BASE}/inspektor/status${refresh ? '?refresh=1' : ''}`, { signal: ctrl.signal })
+    .then(res => (res.ok ? res.json() : null))
+    .catch(() => null)
+    .then(data => {
+      const value = normalizeStatus(data)
+      const at = value.stale ? Date.now() - STATUS_FRESH_MS + STATUS_STALE_RECHECK_MS - 500 : Date.now()
+      inspektorStatusCache = { value, at, checkedAt: new Date().toISOString() }
+      return cachedInspektorStatus()
+    })
+    .finally(() => {
+      clearTimeout(timer)
+      if (inspektorStatusInflight === request) inspektorStatusInflight = null
+    })
+  inspektorStatusInflight = request
+  return request
 }
 
 export async function fetchSkills() {

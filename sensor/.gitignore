@@ -7,3 +7,6 @@ daemon/.venv/
 daemon/sensor.pid
 daemon/sensor.log
 __pycache__/
+.env
+.env.*
+persona/

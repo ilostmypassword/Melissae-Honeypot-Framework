@@ -9,6 +9,10 @@ import json
 import math
 import os
 import re
+import socket
+import time
+import threading
+import urllib.parse
 import urllib.request
 import urllib.error
 from datetime import datetime, timezone, timedelta
@@ -812,15 +816,25 @@ def api_attacker_profile(ip):
 
 MAX_CAMPAIGNS = 500
 MAX_CAMPAIGN_MEMBERS = 2000
-_CAMPAIGN_SUMMARY_FIELDS = {"name": 1, "size": 1, "stage": 1, "first_seen": 1, "last_seen": 1,
+_CAMPAIGN_SUMMARY_FIELDS = {"name": 1, "title": 1, "size": 1, "stage": 1, "first_seen": 1, "last_seen": 1,
                             "protocols": 1, "sensors": 1, "events": 1, "activity": 1, "evidence": 1,
                             "updated_at": 1}
+
+
+def _campaign_title(doc):
+    title = doc.get("title")
+    if isinstance(title, dict) and isinstance(title.get("kind"), str) and title["kind"]:
+        focus = title.get("focus")
+        return {"kind": title["kind"], "focus": focus if isinstance(focus, str) else ""}
+    kind, _, focus = str(doc.get("name") or "Linked activity").partition(" · ")
+    return {"kind": kind.strip() or "Linked activity", "focus": focus.strip()}
 
 
 def _campaign_summary(doc, boost=None):
     out = {
         "id": doc["_id"],
         "name": doc.get("name") or f"Campaign #{doc['_id']}",
+        "title": _campaign_title(doc),
         "size": int(doc.get("size") or 0),
         "stage": doc.get("stage"),
         "events": int(doc.get("events") or 0),
@@ -954,6 +968,7 @@ def api_campaign(cid):
         payload.update({
             "id": cid,
             "name": doc.get("name") or f"Campaign #{cid}",
+            "title": _campaign_title(doc),
             "members": rows[:MAX_CAMPAIGN_MEMBERS],
             "members_truncated": len(rows) > MAX_CAMPAIGN_MEMBERS,
             "verdicts": stats.get("verdicts", {}),
@@ -1018,7 +1033,121 @@ def api_inspektor_report():
         })
     return jsonify(doc)
 
+INSPEKTOR_DNS_TIMEOUT = 1.0
+INSPEKTOR_HEALTH_TIMEOUT = 2.0
+INSPEKTOR_STATUS_TTL_UP = 10.0
+INSPEKTOR_STATUS_TTL_DOWN = 30.0
+_INSPEKTOR_DOWN = {"enabled": False, "ready": False, "configured": False}
+INSPEKTOR_DNS_SLOTS = 4
+_inspektor_dns_slots = threading.BoundedSemaphore(INSPEKTOR_DNS_SLOTS)
+_inspektor_probe_lock = threading.Lock()
+_inspektor_status_cache = {"value": None, "expires": 0.0}
+
+
+def _resolve_bounded(host, port):
+    if not _inspektor_dns_slots.acquire(blocking=False):
+        return None
+    result = {}
+    done = threading.Event()
+
+    def lookup():
+        try:
+            result["infos"] = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+        except Exception:
+            pass
+        finally:
+            done.set()
+            _inspektor_dns_slots.release()
+
+    threading.Thread(target=lookup, daemon=True, name="inspektor-dns").start()
+    return result.get("infos") if done.wait(INSPEKTOR_DNS_TIMEOUT) else None
+
+
+def _inspektor_endpoint():
+    parsed = urllib.parse.urlsplit(INSPEKTOR_URL)
+    host = parsed.hostname
+    if not host:
+        return None
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        return None
+    infos = _resolve_bounded(host, port)
+    addrs = list(dict.fromkeys(info[4][0] for info in infos or []))
+    return (addrs, port) if addrs else None
+
+
+def _probe_inspektor():
+    endpoint = _inspektor_endpoint()
+    if endpoint is None:
+        return dict(_INSPEKTOR_DOWN)
+    addrs, port = endpoint
+    body = None
+    for addr in addrs[:4]:
+        host = f"[{addr}]" if ":" in addr else addr
+        req = urllib.request.Request(f"http://{host}:{port}/health", method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=INSPEKTOR_HEALTH_TIMEOUT) as resp:
+                body = json.loads(resp.read(65536).decode("utf-8"))
+            break
+        except Exception:
+            continue
+    if not isinstance(body, dict):
+        return dict(_INSPEKTOR_DOWN)
+    return {
+        "enabled": True,
+        "ready": body.get("status") == "ok",
+        "configured": bool(body.get("configured")),
+    }
+
+
+def _store_inspektor_status(value):
+    up = value["enabled"] and value["ready"] and value["configured"]
+    ttl = INSPEKTOR_STATUS_TTL_UP if up else INSPEKTOR_STATUS_TTL_DOWN
+    _inspektor_status_cache.update(value=value, expires=time.monotonic() + ttl)
+
+
+def _refresh_inspektor_status():
+    if not _inspektor_probe_lock.acquire(blocking=False):
+        return
+    try:
+        _store_inspektor_status(_probe_inspektor())
+    finally:
+        _inspektor_probe_lock.release()
+
+
+def _inspektor_status(refresh=False):
+    cached = _inspektor_status_cache["value"]
+    if cached is not None and not refresh:
+        if time.monotonic() >= _inspektor_status_cache["expires"]:
+            threading.Thread(target=_refresh_inspektor_status, daemon=True).start()
+            return dict(cached, stale=True)
+        return dict(cached)
+    if not _inspektor_probe_lock.acquire(timeout=INSPEKTOR_DNS_TIMEOUT + INSPEKTOR_HEALTH_TIMEOUT + 0.5):
+        cached = _inspektor_status_cache["value"]
+        return dict(cached if cached is not None else _INSPEKTOR_DOWN, stale=True)
+    try:
+        cached = _inspektor_status_cache["value"]
+        if cached is not None and not refresh:
+            return dict(cached)
+        value = _probe_inspektor()
+        _store_inspektor_status(value)
+        return dict(value)
+    finally:
+        _inspektor_probe_lock.release()
+
+
+def _forget_inspektor_status():
+    _inspektor_status_cache.update(value=None, expires=0.0)
+
+
+threading.Thread(target=_refresh_inspektor_status, daemon=True).start()
+
+
 def _proxy_inspektor(path, payload, timeout):
+    if _inspektor_endpoint() is None:
+        _store_inspektor_status(dict(_INSPEKTOR_DOWN))
+        return jsonify({"error": "Inspektor is not enabled or unreachable"}), 503
     url = f"{INSPEKTOR_URL.rstrip('/')}{path}"
     data = json.dumps(payload or {}).encode("utf-8")
     req = urllib.request.Request(
@@ -1035,24 +1164,15 @@ def _proxy_inspektor(path, payload, timeout):
         except Exception:
             return jsonify({"error": f"Inspektor error {e.code}"}), e.code
     except urllib.error.URLError:
+        _forget_inspektor_status()
         return jsonify({"error": "Inspektor is not enabled or unreachable"}), 503
     except Exception:
         return jsonify({"error": "Inspektor request failed"}), 502
 
 @app.route("/api/inspektor/status", methods=["GET"])
 def api_inspektor_status():
-    url = f"{INSPEKTOR_URL.rstrip('/')}/health"
-    req = urllib.request.Request(url, method="GET")
-    try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-            return jsonify({
-                "enabled": True,
-                "ready": body.get("status") == "ok",
-                "configured": bool(body.get("configured")),
-            })
-    except Exception:
-        return jsonify({"enabled": False, "ready": False, "configured": False})
+    refresh = request.args.get("refresh") in ("1", "true")
+    return jsonify(_inspektor_status(refresh=refresh))
 
 @app.route("/api/skills", methods=["GET"])
 def api_skills():
