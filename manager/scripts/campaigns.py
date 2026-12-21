@@ -626,6 +626,7 @@ _UA_TOOLS = (
     ("go-http-client", None), ("curl/", None), ("wget/", None), ("libwww-perl", None),
     ("okhttp", None), ("java/", None), ("apache-httpclient", None), ("hello, world", "Mirai-style scanner"),
 )
+_UA_COMPATIBLE_RE = re.compile(r"\(compatible;\s*([A-Za-z][\w.\-]*)")
 _UA_OS = (("windows", "Windows"), ("android", "Android"), ("iphone", "iPhone"), ("mac os", "macOS"),
           ("linux", "Linux"))
 
@@ -696,6 +697,9 @@ def ua_label(ua: str) -> str:
             token = next((t for t in text.split() if t.lower().startswith(needle.rstrip("/"))), text.split()[0])
             return _short(token.strip("();,"), 32)
     if low.startswith("mozilla/"):
+        bot = _UA_COMPATIBLE_RE.search(text)
+        if bot and bot.group(1).lower() != "msie":
+            return _short(bot.group(1), 32)
         os_name = next((name for needle, name in _UA_OS if needle in low), "")
         return f"Browser UA ({os_name})" if os_name else "Browser UA"
     return _short(text.split(" ")[0] if text else "unknown", 32)
