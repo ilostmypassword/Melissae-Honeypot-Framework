@@ -99,7 +99,7 @@ detection rules (id · what it catches · score · severity · MITRE):
 | MLS014 | MQTT publish or wildcard subscription | 40 | high | T1565, T1046 |
 | MLS015 | Post-compromise Telnet command execution | 70 | critical | T1059, T1083, T1105 |
 | MLS016 | Apache path traversal attempt (CVE-2021-41773 / CVE-2021-42013) | 50 | high | T1190 |
-| MLS017 | Apache path traversal file disclosure (HTTP 200) | 30 | high | T1190, T1083, T1005 |
+| MLS017 | Apache path traversal file disclosure (HTTP 200) | 70 | critical | T1190, T1083, T1005 |
 | MLS018 | Command execution through Apache CGI traversal | 85 | critical | T1190, T1059 |
 
 **Campaign boost:** when another member of an IP's campaign scored malicious

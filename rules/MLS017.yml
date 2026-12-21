@@ -4,7 +4,7 @@ description: >
   A CVE-2021-41773 / CVE-2021-42013 traversal outside cgi-bin was answered
   with HTTP 200: the attacker read a file outside the document root
   (typically /etc/passwd).
-severity: high
+severity: critical
 enabled: true
 schedule: "*/1 * * * *"
 lookback: 1m
@@ -13,6 +13,6 @@ mql: >
   AND NOT kind:command AND NOT path:/cgi-bin/ AND status:200
 group_by: ip
 threshold: 1
-score: 30
+score: 70
 tags: [exploitation, cve, http, path-traversal, collection]
 mitre: [T1190, T1083, T1005]
