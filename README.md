@@ -37,6 +37,7 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 
 - **Manager / sensor fleet** : Deploy lightweight sensors anywhere, manage them from a single hive.
 - **Zero-trust by default** : Every sensor talks to the manager over mTLS (ECDSA P-384), enrolled with one-time tokens.
+- **Unique decoys** : Each sensor draws its own accounts, hostname, web page and FTP ports, so no two sensors share a fingerprint.
 - **Rule-based scoring** : 18 YAML detection rules rate each IP from 0 to 100 (benign · suspicious · malicious).
 - **Campaign clustering** : Links IPs that share a payload host, a shell script, a toolkit fingerprint or a credential dictionary into campaigns, explains why they are linked, and raises the score of an IP whose campaign already counts a malicious member.
 - **Inspektor AI** : Optional threat analyst on Amazon Bedrock + LangChain; chat with your hive, export PDF briefings, browse the skills it follows. Enabled at install or later with the `inspektor` manager command, using a Bedrock API key.
@@ -141,10 +142,6 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 
 `telnet` and `cve-2026-24061` both listen on port 23: enable one or the other. Modules that hand out a shell (`ssh`, `telnet`, both CVE decoys) run on an isolated network without outbound access.
 
-Each sensor draws its own persona on first `start`: hostname, the weak SSH/Telnet and FTP accounts left for attackers, the FTP passive port range, the web landing page and where container logs are kept. No two sensors share the defaults a scanner could fingerprint. It is stored in `sensor/.env` (mode 600); `persona show` prints it, `persona rotate` draws a new one (restart the modules afterwards). Open the FTP passive range shown by `persona show` in the sensor's firewall, and set `FTP_PASV_ADDRESS` to the public address when the sensor sits behind NAT.
-
-`cve-2026-24061` alerts (MLS001) fire on exploitation only: the passwordless root login and the commands of its shell. Plain root password guessing on the decoy is brute force (MLS013). Alerts raised by older versions on failed logins are cleared by a one-time migration.
-
 ---
 
 ## Quick Start
@@ -181,7 +178,7 @@ sensor:my-sensor [0 active] > start
 ```
 
 > [!NOTE]
-> Copy the `install` line printed by `enroll` on the manager: `<pin>` (`sha256//…`) is the fingerprint of the manager's public key, checked before the sensor trusts anything it receives. The SSH, Telnet and CVE honeypots run on an isolated network and cannot open outbound connections (`firewall status`).
+> Copy the `install` line printed by `enroll` on the manager: `<pin>` (`sha256//…`) is the fingerprint of the manager's public key, checked before the sensor trusts anything it receives. The SSH, Telnet and CVE honeypots run on an isolated network and cannot open outbound connections (`firewall status`). Open the FTP passive range shown by `persona show` in the sensor's firewall.
 
 ### 3. Open the dashboard
 
