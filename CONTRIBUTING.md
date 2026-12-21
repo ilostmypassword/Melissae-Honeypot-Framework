@@ -76,7 +76,7 @@ Keep the logs out of the attacker's reach: the session user must not be able to 
 Add `rules/MLSxxx.yml` using the next free id. Follow the existing rules:
 
 ```yaml
-id: MLS019
+id: MLS024
 name: Short human-readable name
 description: >
   What the rule detects and why it matters.

@@ -64,9 +64,19 @@ The collections:
   over the last 30 days of logs. IPs are linked when they share a **strong**
   trait (same payload host or URL, identical shell command sequence) or several
   rare **supporting** traits (same normalized command, user-agent, credential
-  dictionary, HTTP path set, FTP upload, MQTT topic). Each campaign keeps its
-  `members`, the shared `evidence`, typical commands, IOCs and a kill-chain
-  `stage` (recon, access, execution, payload).
+  dictionary, HTTP path set, FTP upload, MQTT topic, same /24 network). A
+  single IP that is the only bridge between two groups is left out, so two
+  unrelated groups are not chained together. Each campaign keeps its
+  `members`, the shared `evidence`, typical commands, IOCs, a kill-chain
+  `stage` (recon, access, execution, payload) with the members per stage, a
+  link confidence (`cohesion.level`: high, medium, low; low means most members
+  hang on a single supporting link), the `detections` and MITRE `techniques`
+  of its members, an `attribution` (`ARTEX` when a member triggered an ARTEX
+  rule; `Agentic tradecraft` when members only used techniques documented for
+  agentic frameworks, which is not proof of ARTEX), the shell command `pace`
+  (scripted, machine-paced, irregular: a heuristic), and its evolution
+  (`lineage` of merges and splits, size `history`, members joined in the last
+  24 hours).
 
 # Scoring & verdicts
 
@@ -101,10 +111,15 @@ detection rules (id · what it catches · score · severity · MITRE):
 | MLS016 | Apache path traversal attempt (CVE-2021-41773 / CVE-2021-42013) | 50 | high | T1190 |
 | MLS017 | Apache path traversal file disclosure (HTTP 200) | 70 | critical | T1190, T1083, T1005 |
 | MLS018 | Command execution through Apache CGI traversal | 85 | critical | T1190, T1059 |
+| MLS019 | ARTEX artifact: artex-probe files, ArtexProbe accounts, artx5v folder, "artex" in a command, path or username | 85 | critical | T1059, T1136, T1105 |
+| MLS020 | Out-of-band callback or exfiltration endpoint (webhook.site, interactsh/oast, Burp Collaborator, DNS loggers) | 50 | high | T1567, T1048, T1190 |
+| MLS021 | Offensive framework tooling dropped (AdaptixC2, vshell, Sliver, beacons, fscan, GodPotato, Chisel, Ligolo, frp, Stowaway) | 85 | critical | T1105, T1219, T1572, T1046 |
+| MLS022 | LLM API reached from a honeypot shell (DeepSeek, Zhipu, xAI, Anthropic, OpenAI, Gemini, OpenRouter, xcai.pro) | 50 | high | T1102, T1496 |
+| MLS023 | SQL injection towards command execution (general_log poisoning, OUTFILE, xp_cmdshell, sys_exec, WAITFOR DELAY) | 45 | high | T1190, T1505.003 |
 
 **Campaign boost:** when another member of an IP's campaign scored malicious
 (≥ 70 from rules alone), the IP gets a fixed boost (20 by default) on top of its
-own `base-score`. A scanner with a low base score can therefore be suspicious
+own `base-score`, unless the campaign's link confidence is low. A scanner with a low base score can therefore be suspicious
 or malicious because of the company it keeps: say so when you explain its
 verdict.
 

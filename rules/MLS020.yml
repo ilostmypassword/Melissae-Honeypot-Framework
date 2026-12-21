@@ -1,0 +1,22 @@
+id: MLS020
+name: Out-of-band callback or exfiltration endpoint
+description: >
+  A command or a web request carries an out-of-band interaction endpoint:
+  webhook.site (ARTEX posts command results to rotating webhook.site URLs),
+  interactsh and Burp Collaborator hosts, DNS loggers or request bins.
+  Autonomous pentest agents use them to prove a blind injection or a remote
+  command execution, and to send data out. On a honeypot, no legitimate
+  traffic contains them.
+severity: high
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  webhook.site OR interact.sh OR oast.pro OR oast.live OR oast.site OR oast.online
+  OR oast.fun OR oast.me OR oastify.com OR burpcollaborator.net OR dnslog.cn
+  OR ceye.io OR requestbin OR pipedream.net OR canarytokens.com
+group_by: ip
+threshold: 1
+score: 50
+tags: [agentic-framework, exfiltration, exploitation]
+mitre: [T1567, T1048, T1190]

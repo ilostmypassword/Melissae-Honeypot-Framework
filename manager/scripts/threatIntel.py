@@ -259,7 +259,7 @@ def _base_score(bucket: Dict) -> int:
 
 def _load_campaigns(db) -> List[Dict]:
     try:
-        return list(db[campaigns.COLLECTION].find({}, {"name": 1, "members": 1, "updated_at": 1})
+        return list(db[campaigns.COLLECTION].find({}, {"name": 1, "members": 1, "updated_at": 1, "cohesion": 1})
                     .sort([("updated_at", -1), ("_id", 1)]))
     except PyMongoError as e:
         print(f"[threatIntel] campaigns read error: {e}")
@@ -276,6 +276,7 @@ def _campaign_links(docs: List[Dict], base_scores: Dict[str, int], boost: int) -
         top_score, top_ip = ranked[0]
         runner_up = ranked[1][0] if len(ranked) > 1 else 0
         size = len(doc.get("members") or [])
+        loose = (doc.get("cohesion") or {}).get("level") == "low"
         for ip in members:
             peer_max = runner_up if ip == top_ip else top_score
             links[ip] = {
@@ -283,7 +284,7 @@ def _campaign_links(docs: List[Dict], base_scores: Dict[str, int], boost: int) -
                 "name": str(doc.get("name") or "")[:200],
                 "size": size,
                 "peer_max_score": peer_max,
-                "boost": boost if peer_max >= VERDICT_MALICIOUS else 0,
+                "boost": boost if peer_max >= VERDICT_MALICIOUS and not loose else 0,
             }
     return links
 

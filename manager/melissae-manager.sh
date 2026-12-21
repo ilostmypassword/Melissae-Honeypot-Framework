@@ -1475,7 +1475,7 @@ $cmd"
     success "Manager installation complete!"
     echo
     echo -e "${CYAN}Next steps:${RESET}"
-    echo -e "  1. ${WHITE}sudo usermod -aG docker $USER${RESET}"
+    echo -e "  1. ${WHITE}sudo usermod -aG docker $(id -un)${RESET}"
     echo -e "     then run ${WHITE}newgrp docker${RESET} (or re-login) for group changes to take effect"
     echo -e "  2. ${WHITE}start${RESET} to launch manager services"
     echo -e "  3. ${WHITE}enroll <sensor-name> <sensor-ip>${RESET} to add sensors"

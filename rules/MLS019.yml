@@ -1,0 +1,21 @@
+id: MLS019
+name: ARTEX artifact on the honeypot
+description: >
+  Name left by the ARTEX framework on its targets: "artex-probe-NNNNN" test
+  files, "ArtexProbe" accounts created to prove write access, the
+  "artx5v" staging folder, or the framework name in a command, an HTTP path
+  or a username (Google GTIG, CrowdStrike). Direct evidence that an ARTEX
+  agent drives the session.
+severity: critical
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  (kind:command AND (action:artex OR action:artx5v))
+  OR (protocol:http AND (path:artex OR user-agent:artex))
+  OR user:artex
+group_by: ip
+threshold: 1
+score: 85
+tags: [artex, agentic-framework, execution]
+mitre: [T1059, T1136, T1105]
