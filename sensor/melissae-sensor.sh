@@ -172,6 +172,13 @@ UNITEOF
         || warn "Could not enable the systemd units"
 }
 
+ensure_persona() {
+    local py
+    py=$(command -v python3) || { error "python3 is required to draw the sensor persona"; return 1; }
+    "$py" "$WORKING_DIRECTORY/persona.py" ensure \
+        --env "$WORKING_DIRECTORY/.env" --web "$WORKING_DIRECTORY/persona/web" --log-gid "$(id -g)"
+}
+
 ensure_compose_cmd() {
     if [ ${#compose_cmd[@]} -gt 0 ]; then return 0; fi
     if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
@@ -182,6 +189,162 @@ ensure_compose_cmd() {
         error "Docker Compose not found. Run 'install' first."
         return 1
     fi
+    if ! ensure_persona; then
+        compose_cmd=()
+        error "Sensor persona invalid: fix .env, then retry"
+        return 1
+    fi
+}
+
+_env_value() {
+    local v
+    v=$(grep -E "^$1=" "$WORKING_DIRECTORY/.env" 2>/dev/null | tail -1 | cut -d= -f2-)
+    v="${v%\"}"; v="${v#\"}"
+    printf '%s' "$v"
+}
+
+LEGACY_LOG_DIRS=("cve/CVE-2026-24061:telnetd" "cve/CVE-2021-41773:httpd")
+
+_rekey_parser_state() {
+    local state="$DATA_DIR/parser_state.json" moves=() out
+    [ -f "$state" ] || return 0
+    while [ $# -gt 0 ]; do moves+=(--move "$1"); shift; done
+    if ! out=$(python3 "$WORKING_DIRECTORY/daemon/rekey_state.py" "$state" "${moves[@]}" 2>&1); then
+        warn "Parser offsets not carried over ($out): moved logs will be read again, the manager drops the duplicates"
+    fi
+}
+
+rename_legacy_log_dirs() {
+    local pair old new moved=0 rekey=()
+    for pair in "${LEGACY_LOG_DIRS[@]}"; do
+        old="${pair%%:*}"; new="${pair##*:}"
+        [ -d "$LOGS_DIR/$old" ] || continue
+        if [ -e "$LOGS_DIR/$new" ]; then
+            warn "Both logs/$old and logs/$new exist: merge them by hand"
+            continue
+        fi
+        if [ "$moved" -eq 0 ]; then
+            if ensure_compose_cmd 2>/dev/null && [ "$(get_running_count)" -gt 0 ]; then
+                info "Stopping the modules while the CVE decoy logs are renamed..."
+                "${compose_cmd[@]}" stop 2>/dev/null
+            fi
+            daemon_running && stop_daemon
+        fi
+        sudo mv "$LOGS_DIR/$old" "$LOGS_DIR/$new" || return 1
+        rekey+=("$LOGS_DIR/$old:$LOGS_DIR/$new")
+        moved=1
+    done
+    [ "$moved" -eq 1 ] && _rekey_parser_state "${rekey[@]}"
+    [ -d "$LOGS_DIR/cve" ] && rmdir "$LOGS_DIR/cve" 2>/dev/null
+    if [ -f "$CONFIG_FILE" ]; then
+        sed -i.bak -e 's#"cve/CVE-2026-24061/auth.log"#"telnetd/auth.log"#' \
+                   -e 's#"cve/CVE-2021-41773/access.log"#"httpd/access.log"#' "$CONFIG_FILE" \
+            && rm -f "$CONFIG_FILE.bak"
+    fi
+    [ "$moved" -eq 1 ] && success "CVE decoy logs renamed (logs/telnetd, logs/httpd)"
+    return 0
+}
+
+IMAGES_STAMP="$DATA_DIR/.images-rev"
+
+_code_rev() {
+    git -C "$WORKING_DIRECTORY" rev-parse HEAD 2>/dev/null
+}
+
+mark_images_current() {
+    local rev
+    rev=$(_code_rev) || return 0
+    mkdir -p "$DATA_DIR" && printf '%s\n' "$rev" > "$IMAGES_STAMP"
+}
+
+ensure_images_current() {
+    local rev
+    rev=$(_code_rev) || return 0
+    [ -n "$rev" ] || return 0
+    [ "$(cat "$IMAGES_STAMP" 2>/dev/null)" = "$rev" ] && return 0
+    info "Code changed since the decoy images were built: rebuilding them..."
+    if ! "${compose_cmd[@]}" build; then
+        error "Build failed: modules not started"
+        return 1
+    fi
+    mark_images_current
+}
+
+ensure_logs_location() {
+    local root
+    root=$(_env_value LOGS_ROOT)
+    if [ -z "$root" ]; then
+        error "LOGS_ROOT missing from .env"
+        return 1
+    fi
+    if [ -L "$LOGS_DIR" ]; then
+        local target
+        target=$(readlink "$LOGS_DIR")
+        if [ "$target" != "$root" ]; then
+            warn "logs links to $target, not LOGS_ROOT ($root): keeping $target"
+        fi
+        [ -d "$target" ] || sudo install -d -m 755 -o "$(id -u)" -g "$(id -g)" "$target" || return 1
+        rename_legacy_log_dirs
+        return
+    fi
+    info "Moving the decoy logs out of the repository path ($root)..."
+    sudo install -d -m 755 -o "$(id -u)" -g "$(id -g)" "$root" || return 1
+    if [ -d "$LOGS_DIR" ]; then
+        if [ -n "$(ls -A "$LOGS_DIR" 2>/dev/null)" ]; then
+            if ensure_compose_cmd 2>/dev/null && [ "$(get_running_count)" -gt 0 ]; then
+                info "Stopping the modules while their logs move..."
+                "${compose_cmd[@]}" stop 2>/dev/null
+            fi
+            if daemon_running; then
+                stop_daemon
+            fi
+            local entry
+            for entry in "$LOGS_DIR"/* "$LOGS_DIR"/.[!.]*; do
+                [ -e "$entry" ] || continue
+                if [ -e "$root/$(basename "$entry")" ]; then
+                    error "$root/$(basename "$entry") already exists: move the logs by hand"
+                    return 1
+                fi
+                sudo mv "$entry" "$root/" || return 1
+            done
+        fi
+        rmdir "$LOGS_DIR" || { error "Could not replace $LOGS_DIR with a link"; return 1; }
+    fi
+    ln -s "$root" "$LOGS_DIR" || return 1
+    _rekey_parser_state
+    success "Decoy logs now in $root (sensor/logs links there)"
+    rename_legacy_log_dirs
+}
+
+cmd_persona() {
+    local action="${1:-show}"
+    case "$action" in
+        show)
+            ensure_persona >/dev/null || return 1
+            echo
+            echo -e "${BOLD}${WHITE}   DECOY PERSONA${RESET}  ${DIM}(.env, unique to this sensor)${RESET}"
+            echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
+            python3 "$WORKING_DIRECTORY/persona.py" show --env "$WORKING_DIRECTORY/.env" \
+                --web "$WORKING_DIRECTORY/persona/web" | sed 's/^/   /'
+            echo
+            echo -e "${DIM}   FTP passive ports must be reachable from the internet (cloud firewall / security group).${RESET}"
+            echo -e "${DIM}   Edit .env to pin a value, then 'restart'.${RESET}"
+            echo
+            ;;
+        rotate)
+            warn "This draws new accounts, hostname, web page and FTP ports for every decoy."
+            local confirm
+            read -r -p "Rotate the persona? (yes/no): " confirm
+            [ "$confirm" = "yes" ] || { info "Cancelled"; return 0; }
+            python3 "$WORKING_DIRECTORY/persona.py" rotate --env "$WORKING_DIRECTORY/.env" \
+                --web "$WORKING_DIRECTORY/persona/web" --log-gid "$(id -g)" || return 1
+            success "New persona drawn: run 'restart' to apply it"
+            ;;
+        *)
+            warn "Usage: persona [show|rotate]"
+            return 1
+            ;;
+    esac
 }
 
 get_running_count() {
@@ -296,6 +459,7 @@ cmd_help() {
     echo -e "${BOLD}${WHITE}MANAGEMENT${RESET}"
     echo -e "  ${CYAN}install${RESET} <url> <token> <pin>   Install sensor and enroll with manager"
     echo -e "  ${CYAN}firewall${RESET} [status|apply]       Egress firewall of the shell honeypots"
+    echo -e "  ${CYAN}persona${RESET} [show|rotate]         Decoy accounts, hostname, web page and FTP ports"
     echo
     echo -e "${BOLD}${WHITE}SHELL${RESET}"
     echo -e "  ${CYAN}clear${RESET}                        Clear screen"
@@ -485,10 +649,10 @@ modules:
     log_path: "telnet/auth.log"
   cve-2026-24061:
     enabled: false
-    log_path: "cve/CVE-2026-24061/auth.log"
+    log_path: "telnetd/auth.log"
   cve-2021-41773:
     enabled: false
-    log_path: "cve/CVE-2021-41773/access.log"
+    log_path: "httpd/access.log"
 CFGEOF
     success "Config written: $CONFIG_FILE"
 
@@ -512,6 +676,14 @@ CFGEOF
         success "Egress firewall active (shell honeypots cannot open outbound connections)"
     fi
     install_systemd_units
+
+    echo
+    info "Drawing the decoy persona (accounts, hostname, web page, FTP passive ports)..."
+    if ensure_persona; then
+        success "Persona saved to .env (chmod 600): see it with 'persona'"
+    else
+        warn "Persona not drawn: fix .env, then run 'persona'"
+    fi
 
     echo
     configure_admin_ssh_port
@@ -766,7 +938,9 @@ cmd_start() {
             return 1
         fi
 
-        mkdir -p "$LOGS_DIR"/{ssh,ftp,web,modbus,mqtt,telnet,cve/CVE-2026-24061,cve/CVE-2021-41773}
+        ensure_logs_location || return 1
+        ensure_images_current || return 1
+        mkdir -p "$LOGS_DIR"/{ssh,ftp,web,modbus,mqtt,telnet,telnetd,httpd}
 
         local services=()
         for entry in "${MODULE_REGISTRY[@]}"; do
@@ -805,6 +979,9 @@ cmd_start() {
         fi
 
         _ensure_shell_isolation "$service" || return 1
+        ensure_logs_location || return 1
+        ensure_images_current || return 1
+        mkdir -p "$LOGS_DIR"/{ssh,ftp,web,modbus,mqtt,telnet,telnetd,httpd}
         info "Starting $target..."
         if [ "$target" = "http" ]; then
             "${compose_cmd[@]}" up --detach --quiet-pull melissae_apache1 melissae_apache2 melissae_proxy 2>&1
@@ -862,7 +1039,11 @@ cmd_restart() {
 cmd_build() {
     if ! ensure_compose_cmd; then return 1; fi
     info "Rebuilding honeypot containers..."
-    "${compose_cmd[@]}" build --no-cache
+    if ! "${compose_cmd[@]}" build --no-cache; then
+        error "Build failed."
+        return 1
+    fi
+    mark_images_current
     success "Containers rebuilt"
 }
 
@@ -895,6 +1076,7 @@ cmd_update() {
         error "Build failed."
         return 1
     fi
+    mark_images_current
     success "Containers rebuilt"
 
     echo
@@ -1014,8 +1196,8 @@ cmd_logs() {
         modbus)           log_file="modbus/modbus.log" ;;
         mqtt)             log_file="mqtt/mosquitto.log" ;;
         telnet)           log_file="telnet/auth.log" ;;
-        cve-2026-24061)   log_file="cve/CVE-2026-24061/auth.log" ;;
-        cve-2021-41773)   log_file="cve/CVE-2021-41773/access.log" ;;
+        cve-2026-24061)   log_file="telnetd/auth.log" ;;
+        cve-2021-41773)   log_file="httpd/access.log" ;;
         *)                error "Unknown module: $module"; echo -e "${DIM}  Use 'list' to see available modules${RESET}"; return 1 ;;
     esac
 
@@ -1113,6 +1295,7 @@ main_loop() {
             daemon-log)      cmd_daemon_log "${params[@]}" ;;
             install)         cmd_install "${params[@]}" ;;
             firewall)        cmd_firewall "${params[@]}" ;;
+            persona)         cmd_persona "${params[@]}" ;;
             clear|cls)       clear ;;
             banner)          print_banner ;;
             version|ver)     echo -e "${DIM}Melissae Sensor v${VERSION}${RESET}" ;;

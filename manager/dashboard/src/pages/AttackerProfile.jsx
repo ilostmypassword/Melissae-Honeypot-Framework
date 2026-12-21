@@ -4,6 +4,7 @@ import { fetchAttacker, fetchInspektorStatus, saveNote, updateAlertsBulk } from 
 import { useInspektor } from '../context/InspektorContext'
 import { AlertStatusTag, ProtocolTag, SeverityTag, VerdictTag } from '../components/Tags'
 import RankedList from '../components/RankedList'
+import { CampaignTitle } from '../components/CampaignBits'
 import { Empty, IocPanel, Section } from '../components/Panels'
 import { buildStixBundle, downloadJson } from '../stix'
 import {
@@ -176,7 +177,7 @@ function Header({ data, threat, onSearch }) {
 
   useEffect(() => {
     let cancelled = false
-    fetchInspektorStatus().then(s => { if (!cancelled) setInspektorReady(Boolean(s?.enabled && s?.ready)) })
+    fetchInspektorStatus().then(s => { if (!cancelled) setInspektorReady(Boolean(s?.enabled && s?.configured && s?.ready)) })
     return () => { cancelled = true }
   }, [])
 
@@ -225,7 +226,7 @@ function Header({ data, threat, onSearch }) {
               title="Open the campaign this address was linked to"
             >
               <span className="font-semibold shrink-0">Campaign #{data.campaign.id}</span>
-              <span className="truncate">{data.campaign.name}</span>
+              <CampaignTitle campaign={data.campaign} kindClass="text-accent-hover" focusClass="font-mono text-text-secondary" />
               <span className="text-text-muted shrink-0">· {plural(data.campaign.size, 'IP')}</span>
             </Link>
           )}

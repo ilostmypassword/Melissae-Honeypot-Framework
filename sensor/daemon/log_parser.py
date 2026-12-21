@@ -80,6 +80,11 @@ PATTERNS = {
             'root_login': re.compile(
                 r'^(?P<datetime>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+\+\d{2}:\d{2})\s+\S+\s+login\[\d+\]:\s+ROOT LOGIN.*?from\s+\'(?P<ip>\d+\.\d+\.\d+\.\d+)\''
             ),
+            'session_opened': re.compile(
+                r'^(?P<datetime>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+\+\d{2}:\d{2})\s+\S+\s+login\[\d+\]:\s+'
+                r'pam_warn\(login:session\):\s+function=\[pam_sm_open_session\].*?\buser=\[(?P<user>[^\]]+)\]'
+                r'.*?\brhost=\[(?P<ip>\d+\.\d+\.\d+\.\d+)\]'
+            ),
         }
     },
     'telnet_commands': {
@@ -87,7 +92,7 @@ PATTERNS = {
         'pattern': re.compile(r'(?P<date>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \| (?P<ip>\d+\.\d+\.\d+\.\d+) \| (?P<user>\S+) \| (?P<command>.+)')
     },
     'telnet_cve_2026_24061': {
-        'source': 'cve/CVE-2026-24061/auth.log',
+        'source': 'telnetd/auth.log',
         'patterns': {
             'failed_login': re.compile(
                 r'^(?P<datetime>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+\+\d{2}:\d{2})\s+\S+\s+login\[\d+\]:\s+FAILED LOGIN.*?from\s+\'(?P<ip>\d+\.\d+\.\d+\.\d+)\'(?:\s+FOR\s+\'(?P<user>[^\']+)\')?'
@@ -101,17 +106,22 @@ PATTERNS = {
         }
     },
     'http_cve_2021_41773': {
-        'source': 'cve/CVE-2021-41773/access.log',
+        'source': 'httpd/access.log',
         'pattern': re.compile(
             r'^(?P<ts>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+[+-]\d{4}) (?P<ip>\S+) (?P<status>\d{3}) \S+'
             r' "(?P<request>(?:[^"\\]|\\.)*)" "(?P<ua>(?:[^"\\]|\\.)*)" "(?P<body>(?:[^"\\]|\\.)*)"$'
         )
     },
     'telnet_cve_2026_24061_commands': {
-        'source': 'cve/CVE-2026-24061/commands.log',
+        'source': 'telnetd/commands.log',
         'pattern': re.compile(r'(?P<date>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \| (?P<ip>\d+\.\d+\.\d+\.\d+) \| (?P<user>\S+) \| (?P<command>.+)')
     }
 }
+
+SHELL_AUDIT_RE = re.compile(
+    rf'^(?P<ts>\d{{4}}-\d{{2}}-\d{{2}}T\d{{2}}:\d{{2}}:\d{{2}}(?:\.\d+)?(?:Z|[+-]\d{{2}}:\d{{2}})) \| ?'
+    rf'(?P<ip>{_IPV4}) \| (?P<user>[^|\s]+) \| (?P<command>.+)$'
+)
 
 TELNET_PID_RE = re.compile(r'^\S+\s+\S+\s+login\[(?P<pid>\d+)\]:')
 TELNET_RHOST_RE = re.compile(
@@ -303,19 +313,38 @@ def _parse_syslog_ts(raw: str) -> Optional[datetime]:
     except ValueError:
         return None
 
+def _shell_command(line: str, legacy: "re.Pattern") -> Optional[tuple]:
+    line = line.strip()
+    match = SHELL_AUDIT_RE.match(line)
+    if match:
+        try:
+            dt = parse_iso8601_ts(match.group('ts'))
+        except ValueError:
+            return None
+        return dt, match.group('ip'), match.group('user'), match.group('command').strip()
+    match = legacy.match(line)
+    if not match:
+        return None
+    try:
+        dt = datetime.strptime(match.group('date'), "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+    user = match.group('user') if 'user' in match.groupdict() else None
+    return dt, match.group('ip'), user, re.sub(r'^\d+\s+', '', match.group('command').strip())
+
+
 def parse_ssh_commands(logs_dir: str, file_states: Dict,
                        logins: Optional[Dict[str, str]] = None) -> List[Dict]:
     logs = []
     source = os.path.join(logs_dir, PATTERNS['ssh_commands']['source'])
     for line in read_new_lines(source, file_states):
-        match = PATTERNS['ssh_commands']['pattern'].match(line.strip())
-        if match:
-            dt = datetime.strptime(match.group('date'), "%Y-%m-%d %H:%M:%S")
-            if not shell_login_trusted(logins, 'ssh', match.group('ip'), dt):
-                continue
-            raw_command = match.group('command').strip()
-            cleaned_command = re.sub(r'^\d+\s+', '', raw_command)
-            logs.append(create_entry('ssh', dt, match.group('ip'), cleaned_command, kind='command'))
+        parsed = _shell_command(line, PATTERNS['ssh_commands']['pattern'])
+        if not parsed:
+            continue
+        dt, ip, user, command = parsed
+        if not command or not shell_login_trusted(logins, 'ssh', ip, dt):
+            continue
+        logs.append(create_entry('ssh', dt, ip, command, user=user, kind='command'))
     return logs
 
 _FTP_CMD_LABELS = {
@@ -555,6 +584,16 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
                 logs.append(create_entry('telnet', dt, ip, 'Root login successful', user='root', cve=cve))
                 continue
 
+        if 'session_opened' in p:
+            m = p['session_opened'].match(line)
+            if m:
+                if m.group('user') != 'root':
+                    dt = parse_iso8601_ts(m.group('datetime'))
+                    note_shell_login(logins, module, m.group('ip'), dt)
+                    logs.append(create_entry('telnet', dt, m.group('ip'), 'Login successful',
+                                             user=m.group('user'), cve=cve))
+                continue
+
         if 'logged_in' in p:
             m = p['logged_in'].match(line)
             if m:
@@ -568,7 +607,7 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
         if m:
             dt = parse_iso8601_ts(m.group('datetime'))
             user = m.group('user') if 'user' in m.groupdict() and m.group('user') else None
-            logs.append(create_entry('telnet', dt, m.group('ip'), 'Login failed', user=user, cve=cve))
+            logs.append(create_entry('telnet', dt, m.group('ip'), 'Login failed', user=user))
             continue
 
         if 'pam_failure' in p:
@@ -589,14 +628,13 @@ def parse_telnet_commands(logs_dir: str, file_states: Dict,
     logs = []
     source = os.path.join(logs_dir, PATTERNS['telnet_commands']['source'])
     for line in read_new_lines(source, file_states):
-        match = PATTERNS['telnet_commands']['pattern'].match(line.strip())
-        if match:
-            dt = datetime.strptime(match.group('date'), "%Y-%m-%d %H:%M:%S")
-            if not shell_login_trusted(logins, 'telnet', match.group('ip'), dt):
-                continue
-            cleaned = re.sub(r'^\d+\s+', '', match.group('command').strip())
-            logs.append(create_entry('telnet', dt, match.group('ip'), cleaned, user=match.group('user'),
-                                     kind='command'))
+        parsed = _shell_command(line, PATTERNS['telnet_commands']['pattern'])
+        if not parsed:
+            continue
+        dt, ip, user, command = parsed
+        if not command or not shell_login_trusted(logins, 'telnet', ip, dt):
+            continue
+        logs.append(create_entry('telnet', dt, ip, command, user=user, kind='command'))
     return logs
 
 def parse_telnet_cve(logs_dir: str, file_states: Dict, pid_to_ip: Dict[str, str],
@@ -611,14 +649,14 @@ def parse_telnet_cve_commands(logs_dir: str, file_states: Dict,
     logs = []
     source = os.path.join(logs_dir, PATTERNS['telnet_cve_2026_24061_commands']['source'])
     for line in read_new_lines(source, file_states):
-        match = PATTERNS['telnet_cve_2026_24061_commands']['pattern'].match(line.strip())
-        if match:
-            dt = datetime.strptime(match.group('date'), "%Y-%m-%d %H:%M:%S")
-            if not shell_login_trusted(logins, 'cve-2026-24061', match.group('ip'), dt):
-                continue
-            cleaned = re.sub(r'^\d+\s+', '', match.group('command').strip())
-            logs.append(create_entry('telnet', dt, match.group('ip'), cleaned, user=match.group('user'),
-                                     kind='command', cve='CVE-2026-24061'))
+        parsed = _shell_command(line, PATTERNS['telnet_cve_2026_24061_commands']['pattern'])
+        if not parsed:
+            continue
+        dt, ip, user, command = parsed
+        if not command or not shell_login_trusted(logins, 'cve-2026-24061', ip, dt):
+            continue
+        logs.append(create_entry('telnet', dt, ip, command, user=user,
+                                 kind='command', cve='CVE-2026-24061'))
     return logs
 
 _APACHE_ESCAPES = {'"': '"', '\\': '\\', 'n': '\n', 'r': '\r', 't': '\t', 'b': '\b', 'v': '\v'}

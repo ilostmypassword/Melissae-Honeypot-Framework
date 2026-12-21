@@ -6,7 +6,7 @@ import IpLink from '../components/IpLink'
 import RankedList from '../components/RankedList'
 import { ProtocolTag, VerdictTag } from '../components/Tags'
 import { Empty, IocPanel, Section } from '../components/Panels'
-import { StageTag, StrengthTag, VerdictBar } from '../components/CampaignBits'
+import { CampaignTitle, StageTag, StrengthTag, VerdictBar } from '../components/CampaignBits'
 import { ProtocolTimelineChart } from '../components/charts'
 import { buildCampaignStixBundle, downloadJson } from '../stix'
 import { copyText, countryFlag, formatDuration, formatNumber, formatTimestampUTC, mqlTerm, timeAgo, timestampToMs } from '../utils'
@@ -129,7 +129,7 @@ function Header({ data }) {
 
   useEffect(() => {
     let cancelled = false
-    fetchInspektorStatus().then(s => { if (!cancelled) setInspektorReady(Boolean(s?.enabled && s?.ready)) })
+    fetchInspektorStatus().then(s => { if (!cancelled) setInspektorReady(Boolean(s?.enabled && s?.configured && s?.ready)) })
     return () => { cancelled = true }
   }, [])
 
@@ -157,7 +157,13 @@ function Header({ data }) {
         <div className="min-w-0 space-y-1.5">
           <div className="flex items-center gap-2.5 flex-wrap">
             <span className="text-sm font-mono text-text-muted">#{data.id}</span>
-            <h1 className="text-lg font-semibold text-text-primary break-words min-w-0">{data.name}</h1>
+            <CampaignTitle
+              campaign={data}
+              as="h1"
+              className="text-lg"
+              kindClass="font-semibold text-text-primary"
+              focusClass="font-mono text-[15px] font-medium text-text-secondary"
+            />
             <StageTag stage={data.stage} />
           </div>
           <div className="flex items-center gap-x-3 gap-y-1 flex-wrap text-[11px] text-text-muted">

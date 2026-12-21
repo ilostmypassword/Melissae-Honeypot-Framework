@@ -1,14 +1,17 @@
 id: MLS001
-name: Telnet CVE-2026-24061 authentication bypass attempt
+name: Telnet authentication bypass (CVE-2026-24061)
 description: >
-  Activity hitting the CVE-2026-24061 Telnet authentication-bypass honeypot
-  module. Any connection or command on this module is treated as targeted
-  exploitation of the vulnerable Telnet authentication path.
+  Root shell obtained on the CVE-2026-24061 Telnet decoy: the client passed
+  "-f root" through the NEW-ENVIRON USER variable and inetutils telnetd
+  handed it to login, which skipped authentication. Root has no password on
+  the decoy, so a root login there is always the bypass; the commands run in
+  that shell are flagged too. Failed password guesses on the same port are
+  brute force and fall under MLS013, not under this rule.
 severity: critical
 enabled: true
 schedule: "*/1 * * * *"
 lookback: 1m
-mql: 'cve:CVE-2026-24061'
+mql: 'cve:CVE-2026-24061 AND (kind:command OR action:"Root login successful")'
 group_by: ip
 threshold: 1
 score: 85

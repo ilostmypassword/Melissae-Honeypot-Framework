@@ -13,6 +13,25 @@ const STRENGTH = {
   weak: { label: 'Weak', tone: 'text-text-muted', dot: 'bg-text-muted' },
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
+export function campaignTitle(campaign) {
+  const t = campaign?.title
+  if (t && typeof t.kind === 'string' && t.kind) return { kind: t.kind, focus: typeof t.focus === 'string' ? t.focus : '' }
+  const name = String(campaign?.name || 'Linked activity')
+  const at = name.indexOf(' · ')
+  return at < 0 ? { kind: name, focus: '' } : { kind: name.slice(0, at), focus: name.slice(at + 3) }
+}
+
+export function CampaignTitle({ campaign, as: Tag = 'span', className = '', kindClass = 'font-semibold text-text-primary', focusClass = 'font-mono text-text-secondary' }) {
+  const { kind, focus } = campaignTitle(campaign)
+  return (
+    <Tag className={`flex items-baseline gap-2 min-w-0 ${className}`} title={focus ? `${kind} · ${focus}` : kind}>
+      <span className={`shrink-0 ${kindClass}`}>{kind}</span>
+      {focus && <span className={`truncate min-w-0 ${focusClass}`}>{focus}</span>}
+    </Tag>
+  )
+}
+
 export function StageTag({ stage }) {
   const s = STAGES[stage] || STAGES.recon
   return <span className={`inline-block px-2 py-0.5 rounded-md text-[11px] font-medium whitespace-nowrap ${s.tone}`}>{s.label}</span>

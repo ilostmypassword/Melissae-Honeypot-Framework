@@ -132,7 +132,7 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 |---|---|---|---|
 | `http` | 80 | Nginx reverse proxy in front of two Apache sites | Scanners, path probing |
 | `ssh` | 22 | OpenSSH, isolated shell | Brute force, logins, commands, post-compromise |
-| `ftp` | 21 | vsftpd | Brute force, anonymous access, uploads |
+| `ftp` | 21 + passive range | vsftpd | Brute force, anonymous access, uploads |
 | `telnet` | 23 | Telnet login, isolated shell | Brute force, logins, commands, post-compromise |
 | `modbus` | 502 | Modbus/TCP PLC | Register and coil writes |
 | `mqtt` | 1883 | MQTT broker | Subscriptions, publishes |
@@ -140,6 +140,10 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 | `cve-2021-41773` | 8080 | Apache 2.4.49 path traversal and CGI command execution | Traversal attempts, file disclosure, command execution |
 
 `telnet` and `cve-2026-24061` both listen on port 23: enable one or the other. Modules that hand out a shell (`ssh`, `telnet`, both CVE decoys) run on an isolated network without outbound access.
+
+Each sensor draws its own persona on first `start`: hostname, the weak SSH/Telnet and FTP accounts left for attackers, the FTP passive port range, the web landing page and where container logs are kept. No two sensors share the defaults a scanner could fingerprint. It is stored in `sensor/.env` (mode 600); `persona show` prints it, `persona rotate` draws a new one (restart the modules afterwards). Open the FTP passive range shown by `persona show` in the sensor's firewall, and set `FTP_PASV_ADDRESS` to the public address when the sensor sits behind NAT.
+
+`cve-2026-24061` alerts (MLS001) fire on exploitation only: the passwordless root login and the commands of its shell. Plain root password guessing on the decoy is brute force (MLS013). Alerts raised by older versions on failed logins are cleared by a one-time migration.
 
 ---
 

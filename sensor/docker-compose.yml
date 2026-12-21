@@ -6,6 +6,8 @@ services:
       dockerfile: modules/web/Dockerfile
     container_name: melissae_apache1
     restart: unless-stopped
+    volumes:
+      - ./persona/web:/usr/local/apache2/htdocs:ro
 
   melissae_apache2:
     build:
@@ -13,6 +15,8 @@ services:
       dockerfile: modules/web/Dockerfile
     container_name: melissae_apache2
     restart: unless-stopped
+    volumes:
+      - ./persona/web:/usr/local/apache2/htdocs:ro
 
   melissae_proxy:
     image: nginx:1
@@ -33,8 +37,15 @@ services:
       dockerfile: modules/ftp/Dockerfile
     container_name: melissae_ftp
     restart: unless-stopped
+    environment:
+      - ACCOUNT_NAME=${FTP_USER:?no sensor persona: start the modules from ./melissae-sensor.sh, which draws it}
+      - ACCOUNT_SECRET=${FTP_PASSWORD:?no sensor persona: start the modules from ./melissae-sensor.sh, which draws it}
+      - PASV_MIN=${FTP_PASV_MIN:?no sensor persona: start the modules from ./melissae-sensor.sh, which draws it}
+      - PASV_MAX=${FTP_PASV_MAX:?no sensor persona: start the modules from ./melissae-sensor.sh, which draws it}
+      - PASV_ADDRESS=${FTP_PASV_ADDRESS:-}
     ports:
       - "21:21"
+      - "${FTP_PASV_MIN}-${FTP_PASV_MAX}:${FTP_PASV_MIN}-${FTP_PASV_MAX}"
     volumes:
       - ../modules/ftp/server:/home/vsftpd
       - ./logs/ftp:/var/log
@@ -45,11 +56,15 @@ services:
       dockerfile: modules/ssh/Dockerfile
     container_name: melissae_ssh
     restart: unless-stopped
-    hostname: ubuntu-server
+    hostname: ${SHELL_HOSTNAME:?no sensor persona: start the modules from ./melissae-sensor.sh, which draws it}
+    environment:
+      - ACCOUNT_NAME=${SHELL_USER:?no sensor persona: start the modules from ./melissae-sensor.sh, which draws it}
+      - ACCOUNT_SECRET=${SHELL_PASSWORD:?no sensor persona: start the modules from ./melissae-sensor.sh, which draws it}
+      - LOG_GID=${LOG_GID:-0}
     ports:
       - "22:22"
     volumes:
-      - ./logs/ssh:/host-logs/ssh
+      - ./logs/ssh:/var/log
     networks:
       - melissae_shells
     security_opt:
@@ -94,15 +109,19 @@ services:
 
   melissae_telnet:
     build:
-      context: ../modules/telnet
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: modules/telnet/Dockerfile
     container_name: melissae_telnet
     restart: unless-stopped
-    hostname: ubuntu-server
+    hostname: ${SHELL_HOSTNAME:?no sensor persona: start the modules from ./melissae-sensor.sh, which draws it}
+    environment:
+      - ACCOUNT_NAME=${SHELL_USER:?no sensor persona: start the modules from ./melissae-sensor.sh, which draws it}
+      - ACCOUNT_SECRET=${SHELL_PASSWORD:?no sensor persona: start the modules from ./melissae-sensor.sh, which draws it}
+      - LOG_GID=${LOG_GID:-0}
     ports:
       - "23:23"
     volumes:
-      - ./logs/telnet:/host-logs/telnet
+      - ./logs/telnet:/var/log
     networks:
       - melissae_shells
     security_opt:
@@ -118,14 +137,17 @@ services:
 
   melissae_cve_2026_24061:
     build:
-      context: ../modules/cve/CVE-2026-24061
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: modules/cve/CVE-2026-24061/Dockerfile
     container_name: melissae_cve_2026_24061
     restart: unless-stopped
+    hostname: ${SHELL_HOSTNAME:?no sensor persona: start the modules from ./melissae-sensor.sh, which draws it}
+    environment:
+      - LOG_GID=${LOG_GID:-0}
     ports:
       - "23:23"
     volumes:
-      - ./logs/cve/CVE-2026-24061:/host-logs/telnet
+      - ./logs/telnetd:/var/log
     cap_drop:
       - ALL
     cap_add:
@@ -141,7 +163,6 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=16m
       - /run:rw,noexec,nosuid,size=16m
-      - /var/log:rw,noexec,nosuid,size=32m
       - /var/run:rw,noexec,nosuid,size=8m
       - /var/spool/rsyslog:rw,noexec,nosuid,size=8m
       - /var/lib/rsyslog:rw,noexec,nosuid,size=8m
@@ -164,7 +185,7 @@ services:
     ports:
       - "8080:80"
     volumes:
-      - ./logs/cve/CVE-2021-41773:/host-logs/http
+      - ./logs/httpd:/var/log/apache2
     cap_drop:
       - ALL
     cap_add:

@@ -610,36 +610,147 @@ def _display_value(row: Dict, group: List[Profile]) -> str:
     return detail or value
 
 
-def campaign_name(evidence: List[Dict], profiles: List[Profile], sample_commands: List[Dict]) -> str:
+TITLE_FOCUS_MAX = 42
+_NOT_A_TOOL = {
+    "cd", "echo", "printf", "export", "unset", "set", "history", "exit", "logout", "clear", "true", "false",
+    "sleep", "source", ".", "[", "[[", "test", "if", "then", "else", "fi", "do", "done", "for", "while",
+    "sudo", "nohup", "env", "exec", "time", "command", "busybox",
+}
+_SEGMENT_SPLIT_RE = re.compile(r"\s*(?:;|&&|\|\||\||&|\n)\s*")
+_UA_TOOLS = (
+    ("zgrab", "zgrab"), ("masscan", "masscan"), ("nmap", "Nmap"), ("nuclei", "Nuclei"), ("sqlmap", "sqlmap"),
+    ("nikto", "Nikto"), ("gobuster", "gobuster"), ("dirbuster", "DirBuster"), ("ffuf", "ffuf"),
+    ("wpscan", "WPScan"), ("censys", "Censys"), ("shodan", "Shodan"), ("expanse", "Expanse"),
+    ("l9explore", "LeakIX"), ("l9tcpid", "LeakIX"), ("internet-measurement", "Internet measurement"),
+    ("python-requests", None), ("python-urllib", None), ("aiohttp", None), ("httpx", None),
+    ("go-http-client", None), ("curl/", None), ("wget/", None), ("libwww-perl", None),
+    ("okhttp", None), ("java/", None), ("apache-httpclient", None), ("hello, world", "Mirai-style scanner"),
+)
+_UA_OS = (("windows", "Windows"), ("android", "Android"), ("iphone", "iPhone"), ("mac os", "macOS"),
+          ("linux", "Linux"))
+
+
+def _short(text: str, limit: int = TITLE_FOCUS_MAX) -> str:
+    text = _SPACE_RE.sub(" ", str(text or "")).strip()
+    if len(text) <= limit:
+        return text
+    cut = text[:limit - 1]
+    for sep in (" ", "/", ";", ",", "?"):
+        pos = cut.rfind(sep)
+        if pos >= limit // 2:
+            cut = cut[:pos]
+            break
+    return cut.rstrip(" /;,?.-") + "…"
+
+
+def _short_host(host: str, limit: int = TITLE_FOCUS_MAX) -> str:
+    host = str(host or "").strip()
+    if len(host) <= limit:
+        return host
+    tail = host[-(limit - 1):]
+    dot = tail.find(".")
+    return "…" + (tail[dot + 1:] if 0 <= dot < len(tail) - 4 else tail)
+
+
+def _listing(values: List[str], shown: int = 3, limit: int = TITLE_FOCUS_MAX) -> str:
+    values = [v for v in values if v]
+    if not values:
+        return ""
+    head = values[:shown]
+    while len(head) > 1 and len(", ".join(head)) > limit - 4:
+        head = head[:-1]
+    text = ", ".join(_short(v, limit) for v in head)
+    rest = len(values) - len(head)
+    return f"{text} +{rest}" if rest > 0 else text
+
+
+def command_tools(commands: Iterable[str]) -> List[str]:
+    tools: List[str] = []
+    for command in commands:
+        for segment in _SEGMENT_SPLIT_RE.split(str(command or "")):
+            words = segment.strip().split()
+            while words and ("=" in words[0] and not words[0].startswith(("/", "."))):
+                words = words[1:]
+            if not words:
+                continue
+            word = words[0].strip("'\"()`{}")
+            if word in ("sudo", "nohup", "busybox", "exec", "env", "command") and len(words) > 1:
+                word = words[1].strip("'\"()`{}")
+            if not word or word.startswith(("<", "-", "$")):
+                continue
+            name = word if word.startswith("./") else (word.rsplit("/", 1)[-1] or word)
+            if name.lower() in _NOT_A_TOOL or name == "./" or len(name) > 32:
+                continue
+            if name not in tools:
+                tools.append(name)
+    return tools
+
+
+def ua_label(ua: str) -> str:
+    text = str(ua or "").strip()
+    low = text.lower()
+    for needle, label in _UA_TOOLS:
+        if needle in low:
+            if label:
+                return label
+            token = next((t for t in text.split() if t.lower().startswith(needle.rstrip("/"))), text.split()[0])
+            return _short(token.strip("();,"), 32)
+    if low.startswith("mozilla/"):
+        os_name = next((name for needle, name in _UA_OS if needle in low), "")
+        return f"Browser UA ({os_name})" if os_name else "Browser UA"
+    return _short(text.split(" ")[0] if text else "unknown", 32)
+
+
+def campaign_title(evidence: List[Dict], profiles: List[Profile], users: List[Dict],
+                   paths: List[Dict]) -> Dict[str, str]:
     def first(kind):
         return next((e for e in evidence if e["kind"] == kind), None)
 
+    def detail(row):
+        return next((p.details[(row["kind"], row["value"])] for p in profiles
+                     if (row["kind"], row["value"]) in p.details), "")
+
     shell = any(p.raw_commands for p in profiles)
-    for kind, label in (("dl_host", "payloads from"), ("dl_url", "payload")):
-        row = first(kind)
-        if row:
-            return f"{'Shell dropper' if shell else 'Downloader'} · {label} {row['value'][:60]}"
-    if first("cmdseq"):
-        lead = next((c["command"] for c in sample_commands), "")
-        return f"Shell script · {lead[:60]}" if lead else "Shell script"
+    row = first("dl_host")
+    if row:
+        return {"kind": "Shell dropper" if shell else "Downloader", "focus": _short_host(row["value"])}
+    row = first("dl_url")
+    if row:
+        return {"kind": "Shell dropper" if shell else "Downloader", "focus": _short_host(_url_host(row["value"]))}
+    row = first("cmdseq")
+    if row:
+        steps = [c for c in detail(row).split(" ; ") if c and not c.startswith("(+")]
+        raw = [next((p.commands[c] for p in profiles if c in p.commands), c) for c in steps]
+        return {"kind": "Shell script", "focus": _listing(command_tools(raw), 4)}
     row = first("ftp_file")
     if row:
-        return f"FTP drop · {row['value'][:60]}"
+        name = row["value"].rstrip("/").rsplit("/", 1)[-1] or row["value"]
+        return {"kind": "FTP upload", "focus": _short(name)}
     row = first("mqtt_topic")
     if row:
-        return f"MQTT · {row['value'][:60]}"
+        return {"kind": "MQTT", "focus": _short(row["value"])}
     row = first("cmd")
     if row:
-        return f"Shell commands · {row['value'][:60]}"
+        tools = command_tools([next((p.commands[row["value"]] for p in profiles if row["value"] in p.commands),
+                                    row["value"])])
+        return {"kind": "Shell commands", "focus": _listing(tools, 4) if tools else _short(row["value"])}
     row = first("ua")
     if row:
-        return f"HTTP tool · {(row.get('display') or row['value'])[:60]}"
+        return {"kind": "HTTP tool", "focus": ua_label(row["value"])}
     if first("userset"):
-        return "Credential spraying · shared dictionary"
-    row = first("pathset") or first("path")
+        return {"kind": "Credential spraying", "focus": _listing([u["value"] for u in users], 3)}
+    row = first("pathset")
     if row:
-        return "HTTP probing · shared path set" if row["kind"] == "pathset" else f"HTTP probing · {row['value'][:60]}"
-    return "Linked activity"
+        return {"kind": "HTTP probing", "focus": _listing([p["value"] for p in paths], 2)}
+    row = first("path")
+    if row:
+        return {"kind": "HTTP probing", "focus": _short(row["value"])}
+    protocols = sorted({proto for p in profiles for proto in p.protocols})
+    return {"kind": "Linked activity", "focus": _listing([p.upper() for p in protocols], 4)}
+
+
+def title_text(title: Dict[str, str]) -> str:
+    return f"{title['kind']} · {title['focus']}" if title.get("focus") else title["kind"]
 
 
 def _stage(profiles: List[Profile]) -> str:
@@ -697,11 +808,14 @@ def describe(members: List[str], profiles: Dict[str, Profile], evidence: List[Di
         for norm, count in sorted(command_members.items(), key=lambda kv: (-kv[1], kv[0]))[:15]
     ]
     users = _top(user_members, 20)
+    paths = _top(path_members, 15)
     for row in evidence:
         row["display"] = _clip(_display_value(row, group), 400)
+    title = campaign_title(evidence, group, users, paths)
 
     return {
-        "name": campaign_name(evidence, group, sample_commands),
+        "name": title_text(title),
+        "title": title,
         "members": members,
         "size": len(members),
         "events": events,
@@ -719,7 +833,7 @@ def describe(members: List[str], profiles: Dict[str, Profile], evidence: List[Di
         "commands": sample_commands,
         "users": users,
         "user_agents": _top(ua_members, 10),
-        "paths": _top(path_members, 15),
+        "paths": paths,
         "iocs": {
             "urls": _top(url_members, 50),
             "domains": _top({h: c for h, c in host_members.items() if not _IPV4_RE.fullmatch(h)}, 50),
