@@ -38,10 +38,10 @@ services:
     container_name: melissae_ftp
     restart: unless-stopped
     environment:
-      - ACCOUNT_NAME=${FTP_USER:?no sensor persona: start the modules from ./melissae-sensor.sh, which draws it}
-      - ACCOUNT_SECRET=${FTP_PASSWORD:?no sensor persona: start the modules from ./melissae-sensor.sh, which draws it}
-      - PASV_MIN=${FTP_PASV_MIN:?no sensor persona: start the modules from ./melissae-sensor.sh, which draws it}
-      - PASV_MAX=${FTP_PASV_MAX:?no sensor persona: start the modules from ./melissae-sensor.sh, which draws it}
+      - ACCOUNT_NAME=${FTP_USER:?missing sensor persona, start the modules with melissae-sensor.sh}
+      - ACCOUNT_SECRET=${FTP_PASSWORD:?missing sensor persona, start the modules with melissae-sensor.sh}
+      - PASV_MIN=${FTP_PASV_MIN:?missing sensor persona, start the modules with melissae-sensor.sh}
+      - PASV_MAX=${FTP_PASV_MAX:?missing sensor persona, start the modules with melissae-sensor.sh}
       - PASV_ADDRESS=${FTP_PASV_ADDRESS:-}
     ports:
       - "21:21"
@@ -56,10 +56,10 @@ services:
       dockerfile: modules/ssh/Dockerfile
     container_name: melissae_ssh
     restart: unless-stopped
-    hostname: ${SHELL_HOSTNAME:?no sensor persona: start the modules from ./melissae-sensor.sh, which draws it}
+    hostname: ${SHELL_HOSTNAME:?missing sensor persona, start the modules with melissae-sensor.sh}
     environment:
-      - ACCOUNT_NAME=${SHELL_USER:?no sensor persona: start the modules from ./melissae-sensor.sh, which draws it}
-      - ACCOUNT_SECRET=${SHELL_PASSWORD:?no sensor persona: start the modules from ./melissae-sensor.sh, which draws it}
+      - ACCOUNT_NAME=${SHELL_USER:?missing sensor persona, start the modules with melissae-sensor.sh}
+      - ACCOUNT_SECRET=${SHELL_PASSWORD:?missing sensor persona, start the modules with melissae-sensor.sh}
       - LOG_GID=${LOG_GID:-0}
     ports:
       - "22:22"
@@ -113,10 +113,10 @@ services:
       dockerfile: modules/telnet/Dockerfile
     container_name: melissae_telnet
     restart: unless-stopped
-    hostname: ${SHELL_HOSTNAME:?no sensor persona: start the modules from ./melissae-sensor.sh, which draws it}
+    hostname: ${SHELL_HOSTNAME:?missing sensor persona, start the modules with melissae-sensor.sh}
     environment:
-      - ACCOUNT_NAME=${SHELL_USER:?no sensor persona: start the modules from ./melissae-sensor.sh, which draws it}
-      - ACCOUNT_SECRET=${SHELL_PASSWORD:?no sensor persona: start the modules from ./melissae-sensor.sh, which draws it}
+      - ACCOUNT_NAME=${SHELL_USER:?missing sensor persona, start the modules with melissae-sensor.sh}
+      - ACCOUNT_SECRET=${SHELL_PASSWORD:?missing sensor persona, start the modules with melissae-sensor.sh}
       - LOG_GID=${LOG_GID:-0}
     ports:
       - "23:23"
@@ -141,7 +141,7 @@ services:
       dockerfile: modules/cve/CVE-2026-24061/Dockerfile
     container_name: melissae_cve_2026_24061
     restart: unless-stopped
-    hostname: ${SHELL_HOSTNAME:?no sensor persona: start the modules from ./melissae-sensor.sh, which draws it}
+    hostname: ${SHELL_HOSTNAME:?missing sensor persona, start the modules with melissae-sensor.sh}
     environment:
       - LOG_GID=${LOG_GID:-0}
     ports:
