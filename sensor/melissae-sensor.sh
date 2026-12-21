@@ -6,7 +6,7 @@ WORKING_DIRECTORY=$(cd "$(dirname "$0")" && pwd)
 cd "$WORKING_DIRECTORY" || exit 1
 compose_cmd=()
 COMPOSE_FILE="docker-compose.yml"
-VERSION="2.9"
+VERSION="2.10"
 CONFIG_DIR="$WORKING_DIRECTORY/config"
 CONFIG_FILE="$CONFIG_DIR/config.yml"
 LEGACY_CONFIG_FILE="$WORKING_DIRECTORY/daemon/config.yml"
