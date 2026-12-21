@@ -212,7 +212,7 @@ export default function Layout({ children }) {
 
         <div className="px-5 py-4 border-t border-border">
           <p className="text-[11px] text-text-muted tabular-nums">
-            Melissae v2.9
+            Melissae v2.10
           </p>
         </div>
       </nav>
