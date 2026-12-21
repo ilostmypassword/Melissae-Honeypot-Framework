@@ -6,13 +6,12 @@ import html
 import ipaddress
 import os
 import secrets
-import socket
 import subprocess
 import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 PERSONA_KEYS = (
     "SHELL_HOSTNAME", "SHELL_USER", "SHELL_PASSWORD",
@@ -83,20 +82,26 @@ def random_brand() -> str:
     return f"{_pick(_BRAND_A)}{_pick(_BRAND_B)} {_pick(_BRAND_C)}"
 
 
-def _port_free(port: int) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+def listening_ports() -> Set[int]:
+    ports: Set[int] = set()
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
         try:
-            s.bind(("0.0.0.0", port))
-            return True
-        except OSError:
-            return False
+            with open(table, encoding="ascii") as f:
+                next(f, None)
+                for line in f:
+                    fields = line.split()
+                    if len(fields) > 3 and fields[3] == "0A":
+                        ports.add(int(fields[1].rsplit(":", 1)[1], 16))
+        except (OSError, ValueError, IndexError):
+            continue
+    return ports
 
 
 def random_pasv_range() -> Tuple[int, int]:
+    busy = listening_ports()
     for _ in range(50):
         low = PASV_LOW + secrets.randbelow((PASV_HIGH - PASV_LOW) // PASV_SPAN) * PASV_SPAN
-        if all(_port_free(p) for p in range(low, low + PASV_SPAN)):
+        if busy.isdisjoint(range(low, low + PASV_SPAN)):
             return low, low + PASV_SPAN - 1
     low = PASV_LOW + secrets.randbelow((PASV_HIGH - PASV_LOW) // PASV_SPAN) * PASV_SPAN
     return low, low + PASV_SPAN - 1
