@@ -1,0 +1,21 @@
+id: MLS022
+name: LLM API reached from a honeypot shell
+description: >
+  A shell command contacts a large language model API (DeepSeek, Zhipu,
+  xAI, Anthropic, OpenAI, Gemini, OpenRouter) or the xcai.pro reseller used
+  in ARTEX campaigns. The attacker is checking a stolen key or running an
+  AI agent from the compromised host (FBI FLASH-20261113-001).
+severity: high
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  kind:command AND
+  (action:api.deepseek.com OR action:open.bigmodel.cn OR action:api.x.ai
+   OR action:xcai.pro OR action:api.anthropic.com OR action:api.openai.com
+   OR action:generativelanguage.googleapis.com OR action:openrouter.ai)
+group_by: ip
+threshold: 1
+score: 50
+tags: [agentic-framework, resource-hijacking, command-and-control]
+mitre: [T1102, T1496]

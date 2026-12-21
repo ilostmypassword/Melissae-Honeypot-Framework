@@ -1,0 +1,20 @@
+id: MLS023
+name: SQL injection towards command execution
+description: >
+  Web request carrying the SQL injection steps that agentic frameworks chain
+  to reach code execution: MySQL general log poisoning to plant a web shell,
+  INTO OUTFILE / DUMPFILE, xp_cmdshell, the sys_exec / sys_eval UDFs, and
+  WAITFOR DELAY timing probes (Google GTIG, Sophos CTU).
+severity: high
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  protocol:http AND NOT kind:command AND
+  (path:general_log OR path:outfile OR path:dumpfile OR path:xp_cmdshell
+   OR path:sys_exec OR path:sys_eval OR path:waitfor)
+group_by: ip
+threshold: 1
+score: 45
+tags: [agentic-framework, exploitation, sql-injection, web-shell]
+mitre: [T1190, T1505.003]

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -392,14 +393,36 @@ def _campaign_verdicts(ids: List[int]) -> Dict[int, Dict]:
     return out
 
 
+def _campaign_status(doc: Dict) -> str:
+    def parse(value):
+        if not isinstance(value, str) or not value:
+            return None
+        try:
+            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+    now = datetime.now(timezone.utc)
+    created, last = parse(doc.get("created_at")), parse(doc.get("last_seen"))
+    if created and now - created < timedelta(hours=24):
+        return "new"
+    if last and now - last < timedelta(hours=24):
+        return "active"
+    if last and now - last > timedelta(days=7):
+        return "dormant"
+    return "quiet"
+
+
 @tool
 def list_campaigns(limit: int = 20) -> str:
     """List attacker campaigns: groups of IPs that Melissae linked automatically
     because they shared strong behaviour (same payload host or URL, identical
     shell script, same credential dictionary, same tooling). Returns, newest
-    activity first: campaign id, name, member count, kill-chain stage, verdict
-    counts and top score of the members, first/last seen, protocols and the
-    main evidence. Use this for "is there a botnet / a coordinated campaign"."""
+    activity first: campaign id, name, member count, kill-chain stage, status
+    (new, active, quiet, dormant), link confidence, framework attribution,
+    members that joined in the last 24 hours, verdict counts and top score of
+    the members, first/last seen, protocols and the main evidence. Use this for
+    "is there a botnet / a coordinated campaign"."""
     if DB is None:
         return "Database unavailable."
     try:
@@ -408,8 +431,9 @@ def list_campaigns(limit: int = 20) -> str:
         n = 20
     try:
         docs = list(DB["campaigns"].find(
-            {}, {"name": 1, "size": 1, "stage": 1, "first_seen": 1, "last_seen": 1,
-                 "protocols": 1, "sensors": 1, "evidence": {"$slice": 3}},
+            {}, {"name": 1, "size": 1, "stage": 1, "first_seen": 1, "last_seen": 1, "created_at": 1,
+                 "protocols": 1, "sensors": 1, "evidence": {"$slice": 3}, "cohesion": 1,
+                 "attribution": 1, "joined_24h": 1},
         ).sort([("last_seen", -1), ("_id", 1)]).limit(n))
         total = DB["campaigns"].count_documents({})
         meta = DB["meta"].find_one({"_id": "campaigns"}) or {}
@@ -431,6 +455,10 @@ def list_campaigns(limit: int = 20) -> str:
             "name": d.get("name"),
             "members": d.get("size"),
             "stage": d.get("stage"),
+            "status": _campaign_status(d),
+            "link_confidence": (d.get("cohesion") or {}).get("level"),
+            "attribution": d.get("attribution"),
+            "joined_last_24h": d.get("joined_24h") or 0,
             "first_seen": d.get("first_seen"),
             "last_seen": d.get("last_seen"),
             "protocols": d.get("protocols") or [],
@@ -442,15 +470,30 @@ def list_campaigns(limit: int = 20) -> str:
     }))
 
 
+def _campaign_moved_to(cid: int) -> Optional[int]:
+    meta = DB["meta"].find_one({"_id": "campaigns"}, {"moved": 1}) or {}
+    moves = {r.get("id"): r.get("into") for r in meta.get("moved") or [] if isinstance(r, dict)}
+    target, seen = cid, set()
+    while target in moves and target not in seen:
+        seen.add(target)
+        target = moves[target]
+    if target == cid or not DB["campaigns"].find_one({"_id": target}, {"_id": 1}):
+        return None
+    return target
+
+
 @tool
 def get_campaign(campaign: str) -> str:
     """Return the full record of one attacker campaign, given its id (e.g. "12"
     or "#12") or the IP of any member. Includes why the members are linked
     (each shared trait with its strength and how many members share it), the
     typical commands, payload URLs/domains/IPs, usernames tried, HTTP
-    user-agents and paths, timeline bounds, and the members with their verdict,
-    score (and campaign score boost) and country. Use this to explain a
-    campaign or to check whether an IP belongs to one."""
+    user-agents and paths, timeline bounds, the detection rules and MITRE
+    techniques the members triggered, the framework attribution (e.g. ARTEX),
+    the link confidence, the shell command pace, how the campaign evolved
+    (merges, splits, size history, members joined recently), and the members
+    with their verdict, score (and campaign score boost) and country. Use this
+    to explain a campaign or to check whether an IP belongs to one."""
     if DB is None:
         return "Database unavailable."
     ref = str(campaign or "").strip()
@@ -458,6 +501,11 @@ def get_campaign(campaign: str) -> str:
     query = {"_id": int(match.group(1))} if match else {"members": ref}
     try:
         doc = DB["campaigns"].find_one(query)
+        if not doc and match:
+            target = _campaign_moved_to(int(match.group(1)))
+            if target is not None:
+                return _untrusted(f"Campaign #{match.group(1)} no longer exists: its members were merged into "
+                                  f"campaign #{target}. Call get_campaign(\"{target}\") for its record.")
         if not doc:
             return _untrusted(f"No campaign found for {ref!r}." if ref else "Provide a campaign id or member IP.")
         members = [ip for ip in (doc.get("members") or []) if isinstance(ip, str)]
@@ -474,6 +522,19 @@ def get_campaign(campaign: str) -> str:
         "name": doc.get("name"),
         "members": len(members),
         "stage": doc.get("stage"),
+        "members_per_stage": doc.get("stages") or {},
+        "status": _campaign_status(doc),
+        "created_at": doc.get("created_at"),
+        "link_confidence": doc.get("cohesion"),
+        "attribution": doc.get("attribution"),
+        "detections": [{"rule": d.get("id"), "name": d.get("name"), "severity": d.get("severity"),
+                        "members": d.get("members")} for d in (doc.get("detections") or [])[:12]],
+        "mitre_techniques": [{"technique": t.get("value"), "members": t.get("members")}
+                             for t in (doc.get("techniques") or [])[:15]],
+        "shell_pace": doc.get("pace"),
+        "lineage": (doc.get("lineage") or [])[-10:],
+        "size_history": (doc.get("history") or [])[-15:],
+        "joined_last_24h": doc.get("joined_24h") or 0,
         "first_seen": doc.get("first_seen"),
         "last_seen": doc.get("last_seen"),
         "events": doc.get("events"),

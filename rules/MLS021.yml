@@ -1,0 +1,23 @@
+id: MLS021
+name: Offensive framework tooling dropped
+description: >
+  Command fetching or running the post-exploitation kit seen with agentic
+  offensive frameworks: AdaptixC2, vshell and Sliver implants, Cobalt
+  Strike-style Linux beacons, the fscan internal scanner, GodPotato, and the
+  Chisel, Ligolo, frp and Stowaway tunnels (FBI FLASH-20261113-001, Censys,
+  Sophos CTU). The attacker is setting up a foothold or a pivot, not just
+  testing credentials.
+severity: critical
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  kind:command AND
+  (action:adaptix OR action:vshell OR action:sliver OR action:beacon_linux
+   OR action:fscan OR action:godpotato OR action:chisel OR action:ligolo
+   OR action:frpc OR action:stowaway)
+group_by: ip
+threshold: 1
+score: 85
+tags: [agentic-framework, command-and-control, post-compromise]
+mitre: [T1105, T1219, T1572, T1046]

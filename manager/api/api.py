@@ -818,7 +818,33 @@ MAX_CAMPAIGNS = 500
 MAX_CAMPAIGN_MEMBERS = 2000
 _CAMPAIGN_SUMMARY_FIELDS = {"name": 1, "title": 1, "size": 1, "stage": 1, "first_seen": 1, "last_seen": 1,
                             "protocols": 1, "sensors": 1, "events": 1, "activity": 1, "evidence": 1,
-                            "updated_at": 1}
+                            "updated_at": 1, "created_at": 1, "cohesion": 1, "attribution": 1,
+                            "joined_24h": 1, "pace": 1, "detections.id": 1, "detections.name": 1,
+                            "detections.severity": 1, "detections.members": 1}
+CAMPAIGN_RECENT = timedelta(hours=24)
+CAMPAIGN_DORMANT = timedelta(days=7)
+
+
+def _iso_dt(value):
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+
+
+def _campaign_status(doc, now=None):
+    now = now or datetime.now(timezone.utc)
+    created, last = _iso_dt(doc.get("created_at")), _iso_dt(doc.get("last_seen"))
+    if created and now - created < CAMPAIGN_RECENT:
+        return "new"
+    if last and now - last < CAMPAIGN_RECENT:
+        return "active"
+    if last and now - last > CAMPAIGN_DORMANT:
+        return "dormant"
+    return "quiet"
 
 
 def _campaign_title(doc):
@@ -845,6 +871,15 @@ def _campaign_summary(doc, boost=None):
         "activity": doc.get("activity") or {},
         "evidence": (doc.get("evidence") or [])[:3],
         "updated_at": doc.get("updated_at"),
+        "created_at": doc.get("created_at"),
+        "status": _campaign_status(doc),
+        "confidence": (doc.get("cohesion") or {}).get("level"),
+        "attribution": doc.get("attribution"),
+        "joined_24h": int(doc.get("joined_24h") or 0),
+        "pace": (doc.get("pace") or {}).get("label"),
+        "top_detections": [{k: d.get(k) for k in ("id", "name", "severity", "members")}
+                           for d in (doc.get("detections") or [])[:3] if isinstance(d, dict)],
+        "rules": [d.get("id") for d in (doc.get("detections") or []) if isinstance(d, dict) and d.get("id")],
     }
     if boost is not None:
         out["boost"] = int(boost or 0)
@@ -854,7 +889,20 @@ def _campaign_summary(doc, boost=None):
 def _campaign_meta(db):
     meta = db["meta"].find_one({"_id": "campaigns"}) or {}
     return {k: meta.get(k) for k in ("last_run_at", "started_at", "last_error", "lookback_days",
-                                       "profiled_ips", "clustered_ips", "campaigns", "duration_s")}
+                                       "profiled_ips", "clustered_ips", "campaigns", "duration_s",
+                                       "cut_links", "merged")}
+
+
+def _campaign_moved_to(db, cid):
+    meta = db["meta"].find_one({"_id": "campaigns"}, {"moved": 1}) or {}
+    moves = {r.get("id"): r.get("into") for r in meta.get("moved") or [] if isinstance(r, dict)}
+    target, seen = cid, set()
+    while target in moves and target not in seen:
+        seen.add(target)
+        target = moves[target]
+    if target == cid or not db["campaigns"].find_one({"_id": target}, {"_id": 1}):
+        return None
+    return target
 
 
 def _campaign_threat_stats(db, ids):
@@ -920,13 +968,16 @@ def api_campaign(cid):
         db = get_db()
         doc = db["campaigns"].find_one({"_id": cid})
         if not doc:
-            return jsonify({"error": "Unknown campaign"}), 404
+            target = _campaign_moved_to(db, cid)
+            return jsonify({"error": "Unknown campaign", "merged_into": target}), 404
         members = [ip for ip in (doc.get("members") or []) if isinstance(ip, str)]
         threats = {t["ip"]: t for t in db["threats"].find(
             {"ip": {"$in": members}},
             {"_id": 0, "ip": 1, "protocol-score": 1, "base-score": 1, "verdict": 1, "geo.country": 1,
              "geo.country_code": 1, "geo.isp": 1, "first_seen": 1, "last_seen": 1, "protocols": 1,
              "sensors": 1, "alert_count": 1, "campaign.boost": 1})}
+        joined = {r["ip"]: r.get("at") for r in doc.get("joined") or []
+                  if isinstance(r, dict) and isinstance(r.get("ip"), str)}
         rows = []
         for ip in members:
             t = threats.get(ip) or {}
@@ -946,6 +997,7 @@ def api_campaign(cid):
                 "sensors": t.get("sensors") or [],
                 "alert_count": int(t.get("alert_count") or 0),
                 "tracked": bool(t),
+                "joined_at": joined.get(ip),
             })
         rows.sort(key=lambda r: (-r["score"], r["ip"]))
 
@@ -964,9 +1016,10 @@ def api_campaign(cid):
             timeline.sort(key=lambda r: (r["day"] or "", r["protocol"]))
 
         stats = _campaign_threat_stats(db, [cid]).get(cid) or {}
-        payload = {k: v for k, v in doc.items() if k not in ("_id", "members")}
+        payload = {k: v for k, v in doc.items() if k not in ("_id", "members", "joined")}
         payload.update({
             "id": cid,
+            "status": _campaign_status(doc),
             "name": doc.get("name") or f"Campaign #{cid}",
             "title": _campaign_title(doc),
             "members": rows[:MAX_CAMPAIGN_MEMBERS],

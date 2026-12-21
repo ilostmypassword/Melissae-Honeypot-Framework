@@ -249,7 +249,7 @@ def _fetch_logs(db, lookback: timedelta) -> List[Dict]:
     # Sort newest-first before applying the cap: without it Mongo returns an
     # arbitrary (oldest-first) subset once the day exceeds the limit, and the
     # logs inside the actual lookback window never reach the rules
-    logs = list(db["logs"].find(query, {}).sort("timestamp", -1).limit(50000))
+    logs = list(db["logs"].find(query).sort("timestamp", -1).limit(50000))
     out = []
     for log in logs:
         dt = _parse_log_datetime(log)

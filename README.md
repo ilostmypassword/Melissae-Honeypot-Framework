@@ -38,8 +38,8 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 - **Manager / sensor fleet** : Deploy lightweight sensors anywhere, manage them from a single hive.
 - **Zero-trust by default** : Every sensor talks to the manager over mTLS (ECDSA P-384), enrolled with one-time tokens.
 - **Unique decoys** : Each sensor draws its own accounts, hostname, web page and FTP ports, so no two sensors share a fingerprint.
-- **Rule-based scoring** : 18 YAML detection rules rate each IP from 0 to 100 (benign · suspicious · malicious).
-- **Campaign clustering** : Links IPs that share a payload host, a shell script, a toolkit fingerprint or a credential dictionary into campaigns, explains why they are linked, and raises the score of an IP whose campaign already counts a malicious member.
+- **Rule-based scoring** : 23 YAML detection rules rate each IP from 0 to 100 (benign · suspicious · malicious).
+- **Campaign clustering** : Links IPs that share a payload host, a shell script, a toolkit fingerprint or a credential dictionary into campaigns, explains why they are linked, tracks how they grow and merge, flags known frameworks such as ARTEX, and raises the score of an IP whose campaign already counts a malicious member.
 - **Inspektor AI** : Optional threat analyst on Amazon Bedrock + LangChain; chat with your hive, export PDF briefings, browse the skills it follows. Enabled at install or later with the `inspektor` manager command, using a Bedrock API key.
 - **Investigation dashboard** : Attacker profiles with shell session replay and extracted IOCs, campaign pages, keyboard-driven alert triage, server-side search with logical operators, GeoIP map, fleet health, STIX 2.1 export and a `Ctrl/⌘+K` command palette.
 - **8 honeypot modules** : Web (Nginx/Apache), SSH, FTP, Telnet, Modbus/ICS, MQTT, plus CVE decoys: CVE-2026-24061 (Telnet auth bypass) and CVE-2021-41773 / CVE-2021-42013 (Apache path traversal to CGI command execution).

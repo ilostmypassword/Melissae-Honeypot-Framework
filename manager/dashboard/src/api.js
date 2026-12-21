@@ -79,6 +79,7 @@ async function getJson(path, params) {
   if (!res.ok) {
     const err = new Error(data?.error || `API error ${res.status}`)
     err.status = res.status
+    err.data = data
     throw err
   }
   return data

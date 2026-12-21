@@ -8,13 +8,14 @@ import os
 import re
 import sys
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from pymongo import MongoClient, ReturnDocument, UpdateOne
 from pymongo.errors import PyMongoError
 
+import rule_engine
 from melissae_config import mongo_uri, setting
 
 MONGO_URI = mongo_uri()
@@ -40,27 +41,44 @@ STRONG_GUARD_MIN_IPS = 50
 PAIR_BUDGET = 5_000_000
 MAX_TOKENS_PER_KIND = 300
 MIN_SEQUENCE = 4
+BRIDGE_MIN_WEIGHT = 1.5
+MAX_GAPS_PER_IP = 2000
+MAX_HISTORY = 90
+MAX_LINEAGE = 30
+MAX_MOVED = 500
+RECENT = timedelta(hours=24)
+DORMANT = timedelta(days=7)
+SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+FRAMEWORK_TAGS = {"artex": "ARTEX"}
+TRADECRAFT_TAG = "agentic-framework"
 
 KIND_LABELS = {
     "dl_host": "Payload host",
     "dl_url": "Payload URL",
+    "exfil_host": "Exfiltration endpoint",
+    "exfil_url": "Exfiltration URL",
+    "llm_host": "LLM API contacted",
     "cmdseq": "Identical shell script",
     "cmd": "Command",
     "ua": "User-agent",
     "userset": "Credential dictionary",
     "pathset": "HTTP path set",
     "ftp_file": "FTP upload",
+    "ftp_payload": "Uploaded file (name and size)",
     "mqtt_topic": "MQTT topic",
     "ref_ip": "Referenced IP",
     "user": "Username",
     "path": "HTTP path",
     "tempo": "Request rhythm",
+    "netblock": "Network block",
 }
 KIND_STRENGTH = {
-    "dl_host": STRONG, "dl_url": STRONG, "cmdseq": STRONG,
+    "dl_host": STRONG, "dl_url": STRONG, "cmdseq": STRONG, "ftp_payload": STRONG,
+    "exfil_url": STRONG,
     "cmd": MEDIUM, "ua": MEDIUM, "userset": MEDIUM, "pathset": MEDIUM,
-    "ftp_file": MEDIUM, "mqtt_topic": MEDIUM, "ref_ip": MEDIUM,
-    "user": WEAK, "path": WEAK, "tempo": WEAK,
+    "ftp_file": MEDIUM, "mqtt_topic": MEDIUM, "ref_ip": MEDIUM, "exfil_host": MEDIUM,
+    "llm_host": MEDIUM,
+    "user": WEAK, "path": WEAK, "tempo": WEAK, "netblock": WEAK,
 }
 
 COMMON_HOSTS = {
@@ -69,6 +87,15 @@ COMMON_HOSTS = {
     "ifconfig.me", "ifconfig.co", "ipinfo.io", "api.ipify.org", "icanhazip.com", "ipecho.net",
     "checkip.amazonaws.com", "ident.me", "ip.sb", "myip.ipip.net", "api.ip.sb", "wtfismyip.com",
     "example.com", "localhost",
+    "webhook.site", "requestbin.com", "pipedream.net", "interact.sh", "oast.pro", "oast.live", "oast.site",
+    "oast.online", "oast.fun", "oast.me", "oastify.com", "burpcollaborator.net", "dnslog.cn", "ceye.io",
+    "canarytokens.com", "ngrok.io", "ngrok-free.app", "trycloudflare.com",
+    "api.openai.com", "api.anthropic.com", "api.deepseek.com", "open.bigmodel.cn", "api.x.ai",
+    "generativelanguage.googleapis.com", "openrouter.ai", "xcai.pro",
+}
+LLM_HOSTS = {
+    "api.openai.com", "api.anthropic.com", "api.deepseek.com", "open.bigmodel.cn", "api.x.ai",
+    "generativelanguage.googleapis.com", "openrouter.ai", "xcai.pro",
 }
 TRIVIAL_COMMANDS = {
     "uname -a", "uname -m", "uname -r", "uname -s", "uname -n", "uname -v", "uname -o", "uname -p",
@@ -88,6 +115,11 @@ _URL_RE = re.compile(r"\b(?:https?|ftp|tftp)://[^\s'\"<>|;`)]+", re.I)
 _IPV4_RE = re.compile(r"\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b")
 _HOST_RE = re.compile(r"^(?:[a-z0-9-]{1,63}\.)+[a-z]{2,24}$", re.I)
 _TRANSFER_RE = re.compile(r"\b(?:wget|curl|tftp|ftpget|nc|ncat|netcat|socat)\b|/dev/(?:tcp|udp)/", re.I)
+_CURL_SEND_RE = re.compile(
+    r"--data(?:-binary|-raw|-urlencode|-ascii)?\b|--upload-file\b|--form\b|--json\b"
+    r"|(?:-X|--request)\s*['\"]?(?:POST|PUT)\b|\s-[a-zA-Z]*[dFT](?:\s|['\"@]|$)")
+_WGET_SEND_RE = re.compile(r"--post-(?:data|file)\b|--body-(?:data|file)\b|--method[= ]['\"]?(?:POST|PUT)\b", re.I)
+_TOOL_WORD_RE = re.compile(r"(?:^|[\s/])(curl|wget)(?:\s|$)")
 _BYTES_RE = re.compile(r"(?:\\x[0-9a-f]{2}){2,}", re.I)
 _BLOB_RE = re.compile(r"[a-z0-9+/=]{40,}", re.I)
 _HEX_RE = re.compile(r"\b[0-9a-f]{8,}\b", re.I)
@@ -96,6 +128,7 @@ _DIGITS_RE = re.compile(r"\d+")
 _SPACE_RE = re.compile(r"\s+")
 _MQTT_TOPIC_RE = re.compile(r'^(?:subscribe to|publish to) "(.{1,200})"', re.I)
 _FTP_PUT_RE = re.compile(r"^put /?(.{1,200}?)(?: \((?:\d+ bytes|failed|refused)\))?$", re.I)
+_FTP_SIZE_RE = re.compile(r"\((\d+) bytes\)$", re.I)
 _LOGIN_ACTION_PATTERN = r"^(login (successful|failed)|root login successful)"
 
 
@@ -192,6 +225,17 @@ def _routable_host(host: str) -> bool:
                 or addr.is_link_local or addr.is_multicast or addr.is_reserved)
 
 
+def is_exfil(command: str) -> bool:
+    for segment in re.split(r"\s*(?:;|&&|\|\||\||&|\n)\s*", str(command or "")):
+        tool = _TOOL_WORD_RE.search(segment)
+        if not tool:
+            continue
+        rx = _CURL_SEND_RE if tool.group(1) == "curl" else _WGET_SEND_RE
+        if rx.search(segment):
+            return True
+    return False
+
+
 def extract_iocs(command: str, attacker_ip: str) -> Tuple[Set[str], Set[str], Set[str]]:
     urls, hosts, ips = set(), set(), set()
     for url in _URL_RE.findall(command):
@@ -209,6 +253,17 @@ def extract_iocs(command: str, attacker_ip: str) -> Tuple[Set[str], Set[str], Se
     return urls, hosts, ips
 
 
+def netblock(ip: str) -> str:
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return ""
+    if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_reserved:
+        return ""
+    prefix = 24 if addr.version == 4 else 48
+    return str(ipaddress.ip_network(f"{ip}/{prefix}", strict=False))
+
+
 def _is_command(doc: Dict) -> bool:
     if doc.get("kind") == "command":
         return True
@@ -218,7 +273,7 @@ def _is_command(doc: Dict) -> bool:
 class Profile:
     __slots__ = ("ip", "tokens", "first_seen", "last_seen", "protocols", "sensors", "events",
                  "commands", "raw_commands", "users", "uas", "paths", "urls", "hosts", "ips",
-                 "logins", "downloads", "details")
+                 "logins", "downloads", "details", "gaps", "exfil", "exfil_urls", "llm")
 
     def __init__(self, ip: str):
         self.ip = ip
@@ -239,6 +294,10 @@ class Profile:
         self.logins = 0
         self.downloads = 0
         self.details: Dict[Tuple[str, str], str] = {}
+        self.gaps: List[float] = []
+        self.exfil: Set[str] = set()
+        self.llm: Set[str] = set()
+        self.exfil_urls: Set[str] = set()
 
     def add(self, kind: str, value: str) -> None:
         if value:
@@ -305,8 +364,9 @@ def collect_profiles(db, since_iso: str, ignored_hosts: Optional[Set[str]] = Non
     shell_query = {**window, "$or": [
         {"kind": "command"},
         {"protocol": {"$in": list(SHELL_PROTOCOLS)}, "action": {"$not": _FAILED_AUTH_RE}},
+        {"protocol": "ftp", "action": {"$regex": "^login successful", "$options": "i"}},
     ]}
-    by_ip_events: Dict[str, List[Tuple[str, str, str]]] = defaultdict(list)
+    by_ip_events: Dict[str, List[Tuple[str, str, int, str]]] = defaultdict(list)
     for doc in db["logs"].find(shell_query, {"_id": 0, "ip": 1, "protocol": 1, "action": 1,
                                              "kind": 1, "timestamp": 1, "user": 1}):
         p = profile(doc.get("ip"))
@@ -314,17 +374,22 @@ def collect_profiles(db, since_iso: str, ignored_hosts: Optional[Set[str]] = Non
             continue
         action = str(doc.get("action") or "")
         if not _is_command(doc):
-            if doc.get("protocol") in SHELL_PROTOCOLS and _SUCCESS_RE.search(action):
+            if doc.get("protocol") in AUTH_PROTOCOLS and _SUCCESS_RE.search(action):
                 p.logins += 1
+                if doc.get("protocol") in SHELL_PROTOCOLS:
+                    by_ip_events[p.ip].append((str(doc.get("timestamp") or ""), str(doc["protocol"]), 0, ""))
             continue
-        by_ip_events[p.ip].append((str(doc.get("timestamp") or ""), str(doc.get("protocol") or ""), action))
+        by_ip_events[p.ip].append((str(doc.get("timestamp") or ""), str(doc.get("protocol") or ""), 1, action))
 
     for ip, events in by_ip_events.items():
         p = profiles[ip]
         events.sort()
         sessions: Dict[str, List[List[str]]] = defaultdict(list)
         last_ts: Dict[str, datetime] = {}
-        for ts, proto, action in events:
+        for ts, proto, is_cmd, action in events:
+            if not is_cmd:
+                last_ts.pop(proto, None)
+                continue
             p.raw_commands += 1
             norm = normalize_command(action)
             dt = _parse_iso(ts)
@@ -332,6 +397,8 @@ def collect_profiles(db, since_iso: str, ignored_hosts: Optional[Set[str]] = Non
                 prev = last_ts.get(proto)
                 if prev is None or dt - prev > SESSION_GAP:
                     sessions[proto].append([])
+                elif len(p.gaps) < MAX_GAPS_PER_IP:
+                    p.gaps.append(max(0.0, (dt - prev).total_seconds()))
                 last_ts[proto] = dt
             elif not sessions[proto]:
                 sessions[proto].append([])
@@ -345,11 +412,20 @@ def collect_profiles(db, since_iso: str, ignored_hosts: Optional[Set[str]] = Non
             urls = {u for u in urls if _url_host(u) not in ignored}
             hosts -= ignored
             ips -= ignored
-            if urls or hosts:
-                p.downloads += 1
-            p.urls.update(urls)
-            p.hosts.update(hosts)
+            llm = {h for h in hosts if _llm_host(h)}
+            if llm:
+                p.llm.update(llm)
+                hosts -= llm
+                urls = {u for u in urls if not _llm_host(_url_host(u))}
             p.ips.update(ips)
+            if (urls or hosts) and is_exfil(action):
+                p.exfil.update(hosts)
+                p.exfil_urls.update(urls)
+                continue
+            p.urls.update(urls)
+            if any(not _common_host(h) for h in hosts):
+                p.downloads += 1
+            p.hosts.update(hosts)
         for norm in p.commands:
             p.add("cmd", norm)
         for url in list(p.urls)[:MAX_TOKENS_PER_KIND]:
@@ -358,6 +434,12 @@ def collect_profiles(db, since_iso: str, ignored_hosts: Optional[Set[str]] = Non
             p.add("dl_host", host)
         for ref in list(p.ips)[:MAX_TOKENS_PER_KIND]:
             p.add("ref_ip", ref)
+        for host in list(p.exfil)[:MAX_TOKENS_PER_KIND]:
+            p.add("exfil_host", host)
+        for url in list(p.exfil_urls)[:MAX_TOKENS_PER_KIND]:
+            p.add("exfil_url", url.lower())
+        for host in list(p.llm)[:MAX_TOKENS_PER_KIND]:
+            p.add("llm_host", host)
         for runs in sessions.values():
             for seq in runs:
                 distinct = list(dict.fromkeys(seq))
@@ -407,10 +489,24 @@ def collect_profiles(db, since_iso: str, ignored_hosts: Optional[Set[str]] = Non
         if not match:
             continue
         p = profile(doc.get("ip"))
-        if p is not None:
-            p.add("mqtt_topic" if doc.get("protocol") == "mqtt" else "ftp_file", match.group(1).strip())
+        if p is None:
+            continue
+        name = match.group(1).strip()
+        if doc.get("protocol") == "mqtt":
+            p.add("mqtt_topic", name)
+            continue
+        p.add("ftp_file", name)
+        size = _FTP_SIZE_RE.search(action)
+        if size and int(size.group(1)) > 0:
+            p.downloads += 1
+            p.add("ftp_payload", f"{name.rsplit('/', 1)[-1]}|{size.group(1)}")
+            p.details[("ftp_payload", f"{name.rsplit('/', 1)[-1]}|{size.group(1)}")] = \
+                f"{name.rsplit('/', 1)[-1]} ({size.group(1)} bytes)"
 
     for p in profiles.values():
+        block = netblock(p.ip)
+        if block:
+            p.add("netblock", block)
         for user in p.users:
             p.add("user", user)
         if 3 <= len(p.users) < MAX_TOKENS_PER_KIND:
@@ -456,10 +552,20 @@ class UnionFind:
                 self.parent[ra] = rb
 
 
+def _common_host(host: str) -> bool:
+    return any(host == h or host.endswith("." + h) for h in COMMON_HOSTS)
+
+
+def _llm_host(host: str) -> bool:
+    return any(host == h or host.endswith("." + h) for h in LLM_HOSTS)
+
+
 def _strength(kind: str, value: str) -> str:
-    if kind == "dl_host" and value in COMMON_HOSTS:
+    if kind == "dl_host" and _common_host(value):
         return MEDIUM
-    if kind == "dl_url" and _url_host(value) in COMMON_HOSTS:
+    if kind == "dl_url" and _common_host(_url_host(value)):
+        return MEDIUM
+    if kind == "exfil_url" and re.sub(r"^[a-z]+://[^/?#]*", "", value, flags=re.I).strip("/?#") == "" and _common_host(_url_host(value)):
         return MEDIUM
     return KIND_STRENGTH[kind]
 
@@ -487,7 +593,66 @@ def token_weight(strength: str, df: int, n: int) -> float:
     return WEIGHTS[strength] * idf(df, n)
 
 
-def cluster(profiles: Dict[str, Profile]) -> Tuple[List[List[str]], Dict[Tuple[str, str], List[str]]]:
+class LinkGraph:
+    __slots__ = ("node", "node_size", "attach", "cut")
+
+    def __init__(self):
+        self.node: Dict[str, str] = {}
+        self.node_size: Dict[str, int] = {}
+        self.attach: Dict[str, List] = {}
+        self.cut = 0
+
+
+def _fragile_bridges(edges: Dict[Tuple[str, str], List], node_size: Dict[str, int]) -> Set[Tuple[str, str]]:
+    adj: Dict[str, List[str]] = defaultdict(list)
+    for a, b in edges:
+        adj[a].append(b)
+        adj[b].append(a)
+    disc: Dict[str, int] = {}
+    low: Dict[str, int] = {}
+    size: Dict[str, int] = {}
+    cut: Set[Tuple[str, str]] = set()
+    timer = 0
+    for root in sorted(adj):
+        if root in disc:
+            continue
+        disc[root] = low[root] = timer
+        timer += 1
+        size[root] = node_size[root]
+        stack = [(root, None, iter(adj[root]))]
+        bridges = []
+        while stack:
+            v, parent, it = stack[-1]
+            advanced = False
+            for w in it:
+                if w == parent:
+                    continue
+                if w not in disc:
+                    disc[w] = low[w] = timer
+                    timer += 1
+                    size[w] = node_size[w]
+                    stack.append((w, v, iter(adj[w])))
+                    advanced = True
+                    break
+                low[v] = min(low[v], disc[w])
+            if advanced:
+                continue
+            stack.pop()
+            if parent is not None:
+                low[parent] = min(low[parent], low[v])
+                size[parent] += size[v]
+                if low[v] > disc[parent]:
+                    bridges.append((parent, v))
+        total = size[root]
+        for parent, child in bridges:
+            key = (parent, child) if parent < child else (child, parent)
+            weight, support = edges[key]
+            if support == 1 and weight < BRIDGE_MIN_WEIGHT and size[child] >= 2 and total - size[child] >= 2:
+                cut.add(key)
+    return cut
+
+
+def cluster(profiles: Dict[str, Profile]) -> Tuple[List[List[str]], Dict[Tuple[str, str], List[str]], LinkGraph]:
     index: Dict[Tuple[str, str], List[str]] = defaultdict(list)
     for ip in sorted(profiles):
         for token in profiles[ip].tokens:
@@ -495,7 +660,7 @@ def cluster(profiles: Dict[str, Profile]) -> Tuple[List[List[str]], Dict[Tuple[s
     n = len(profiles)
     shared = {tok: ips for tok, ips in index.items() if len(ips) >= 2}
 
-    uf = UnionFind()
+    strong = UnionFind()
     pairs: Dict[Tuple[str, str], List] = {}
     ranked = []
     for (kind, value), ips in shared.items():
@@ -504,7 +669,7 @@ def cluster(profiles: Dict[str, Profile]) -> Tuple[List[List[str]], Dict[Tuple[s
         if strength == STRONG:
             first = ips[0]
             for other in ips[1:]:
-                uf.union(first, other)
+                strong.union(first, other)
             continue
         if is_common(df, n):
             continue
@@ -526,16 +691,60 @@ def cluster(profiles: Dict[str, Profile]) -> Tuple[List[List[str]], Dict[Tuple[s
                 if strength != WEAK:
                     entry[1] = True
 
-    for (a, b), (total, anchored) in pairs.items():
-        if anchored and total >= LINK_THRESHOLD - 1e-9:
-            uf.union(a, b)
+    graph = LinkGraph()
+    graph.node = {ip: strong.find(ip) for ip in profiles}
+    graph.node_size = dict(Counter(graph.node.values()))
+    links = [(a, b, total) for (a, b), (total, anchored) in pairs.items()
+             if anchored and total >= LINK_THRESHOLD - 1e-9]
+    del pairs
+    edges: Dict[Tuple[str, str], List] = {}
+    for a, b, total in links:
+        na, nb = graph.node[a], graph.node[b]
+        if na == nb:
+            continue
+        key = (na, nb) if na < nb else (nb, na)
+        entry = edges.get(key)
+        if entry is None:
+            edges[key] = [total, 1]
+        else:
+            entry[0] = max(entry[0], total)
+            entry[1] += 1
+    cut = _fragile_bridges(edges, graph.node_size)
+    graph.cut = len(cut)
+
+    uf = UnionFind()
+    for ip, root in graph.node.items():
+        uf.union(ip, root)
+    for key in edges:
+        if key not in cut:
+            uf.union(*key)
+    for a, b, total in links:
+        na, nb = graph.node[a], graph.node[b]
+        if na != nb and ((na, nb) if na < nb else (nb, na)) in cut:
+            continue
+        for ip in (a, b):
+            entry = graph.attach.setdefault(ip, [0, 0.0])
+            entry[0] += 1
+            entry[1] = max(entry[1], total)
 
     groups: Dict[str, List[str]] = defaultdict(list)
     for ip in profiles:
         groups[uf.find(ip)].append(ip)
     clusters = [sorted(members) for members in groups.values() if len(members) >= 2]
     clusters.sort(key=lambda m: (-len(m), m[0]))
-    return clusters, shared
+    return clusters, shared, graph
+
+
+def cohesion(members: List[str], graph: LinkGraph) -> Dict:
+    strong = solid = 0
+    for ip in members:
+        linked_strongly = graph.node_size.get(graph.node.get(ip, ip), 1) >= 2
+        degree, best = graph.attach.get(ip, (0, 0.0))
+        strong += linked_strongly
+        solid += linked_strongly or degree >= 2 or best >= BRIDGE_MIN_WEIGHT
+    ratio = solid / len(members) if members else 0.0
+    level = "high" if ratio >= 0.8 else "medium" if ratio >= 0.5 else "low"
+    return {"level": level, "strong": strong, "solid": solid, "loose": len(members) - solid}
 
 
 def evidence_by_cluster(clusters: List[List[str]], shared: Dict[Tuple[str, str], List[str]],
@@ -598,6 +807,8 @@ def _display_value(row: Dict, group: List[Profile]) -> str:
         lead = {"cmdseq": "Same command sequence", "userset": "Same usernames",
                 "pathset": "Same HTTP paths"}[kind]
         return f"{lead}: {detail}" if detail else lead
+    if kind == "netblock":
+        return f"Same network block: {value}"
     if kind == "tempo":
         parts = value.split(":")
         if len(parts) == 3 and parts[1].startswith("gap") and parts[2].startswith("n"):
@@ -726,6 +937,12 @@ def campaign_title(evidence: List[Dict], profiles: List[Profile], users: List[Di
         steps = [c for c in detail(row).split(" ; ") if c and not c.startswith("(+")]
         raw = [next((p.commands[c] for p in profiles if c in p.commands), c) for c in steps]
         return {"kind": "Shell script", "focus": _listing(command_tools(raw), 4)}
+    row = first("exfil_host")
+    if row:
+        return {"kind": "Exfiltration", "focus": _short_host(row["value"])}
+    row = first("ftp_payload")
+    if row:
+        return {"kind": "FTP upload", "focus": _short(row["value"].rsplit("|", 1)[0])}
     row = first("ftp_file")
     if row:
         name = row["value"].rstrip("/").rsplit("/", 1)[-1] or row["value"]
@@ -767,7 +984,39 @@ def _stage(profiles: List[Profile]) -> str:
     return "recon"
 
 
-def describe(members: List[str], profiles: Dict[str, Profile], evidence: List[Dict]) -> Dict:
+PACE_LABELS = {
+    "scripted": "Scripted: commands sent in a burst",
+    "paced": "Machine-paced: steady gaps between commands",
+    "irregular": "Irregular: uneven pauses between commands",
+}
+
+
+def shell_pace(group: List[Profile]) -> Optional[Dict]:
+    gaps = sorted(g for p in group for g in p.gaps)
+    if len(gaps) < 5:
+        return None
+    count = len(gaps)
+    median = gaps[count // 2]
+    q1, q3 = gaps[count // 4], gaps[(3 * count) // 4]
+    if median < 1.0:
+        label = "scripted"
+    elif median <= 30.0 and q3 - q1 <= max(1.0, 0.6 * median):
+        label = "paced"
+    else:
+        label = "irregular"
+    return {
+        "label": label,
+        "text": PACE_LABELS[label],
+        "median_s": round(median, 2),
+        "q1_s": round(q1, 2),
+        "q3_s": round(q3, 2),
+        "gaps": count,
+        "burst_share": round(sum(1 for g in gaps if g < 1.0) / count, 3),
+    }
+
+
+def describe(members: List[str], profiles: Dict[str, Profile], evidence: List[Dict],
+             graph: Optional[LinkGraph] = None) -> Dict:
     member_set = set(members)
     group = [profiles[ip] for ip in members]
 
@@ -800,9 +1049,9 @@ def describe(members: List[str], profiles: Dict[str, Profile], evidence: List[Di
             ua_members[ua] += 1
         for path in p.paths:
             path_members[path] += 1
-        for url in p.urls:
+        for url in p.urls | p.exfil_urls:
             url_members[url] += 1
-        for host in p.hosts:
+        for host in p.hosts | p.exfil:
             host_members[host] += 1
         for ip in p.ips:
             ip_members[ip] += 1
@@ -828,6 +1077,14 @@ def describe(members: List[str], profiles: Dict[str, Profile], evidence: List[Di
         "protocols": sorted(protocols),
         "sensors": sorted(sensors),
         "stage": _stage(group),
+        "stages": {
+            "recon": len(group),
+            "access": sum(1 for p in group if p.logins or p.raw_commands),
+            "execution": sum(1 for p in group if p.raw_commands),
+            "payload": sum(1 for p in group if p.downloads),
+        },
+        "cohesion": cohesion(members, graph) if graph else None,
+        "pace": shell_pace(group),
         "activity": {
             "shell": sum(1 for p in group if p.raw_commands),
             "downloads": sum(1 for p in group if p.downloads),
@@ -875,43 +1132,188 @@ def _next_id(db) -> int:
     return int(doc["next_id"])
 
 
+def _rule_tags() -> Dict[str, List[str]]:
+    try:
+        return {r["id"]: r["tags"] for r in rule_engine.load_rules()}
+    except Exception as e:
+        print(f"[campaigns] cannot load rule tags: {e}")
+        return {}
+
+
+def load_threats(db, ips: Iterable[str]) -> Dict[str, Dict]:
+    out: Dict[str, Dict] = {}
+    ips = list(ips)
+    for i in range(0, len(ips), 5000):
+        for doc in db["threats"].find({"ip": {"$in": ips[i:i + 5000]}}, {"_id": 0, "ip": 1, "rules": 1, "mitre": 1}):
+            if isinstance(doc.get("ip"), str):
+                out[doc["ip"]] = doc
+    return out
+
+
+def detections(members: List[str], threats: Dict[str, Dict], rule_tags: Dict[str, List[str]]) -> Dict:
+    rules: Dict[str, Dict] = {}
+    mitre: Dict[str, int] = defaultdict(int)
+    frameworks: Dict[str, Dict[str, Set[str]]] = defaultdict(lambda: {"members": set(), "rules": set()})
+    tradecraft: Dict[str, Set[str]] = {"members": set(), "rules": set()}
+    for ip in members:
+        doc = threats.get(ip)
+        if not doc:
+            continue
+        for rule in doc.get("rules") or []:
+            rid = rule.get("id") if isinstance(rule, dict) else None
+            if not isinstance(rid, str):
+                continue
+            row = rules.setdefault(rid, {"id": rid, "name": str(rule.get("name") or rid)[:200],
+                                         "severity": str(rule.get("severity") or "medium").lower(),
+                                         "score": int(rule.get("score") or 0), "members": 0, "alerts": 0})
+            row["members"] += 1
+            row["alerts"] += int(rule.get("count") or 0)
+            tags = rule_tags.get(rid) or []
+            for tag, name in FRAMEWORK_TAGS.items():
+                if tag in tags:
+                    frameworks[name]["members"].add(ip)
+                    frameworks[name]["rules"].add(rid)
+            if TRADECRAFT_TAG in tags:
+                tradecraft["members"].add(ip)
+                tradecraft["rules"].add(rid)
+        for technique in set(doc.get("mitre") or []):
+            if isinstance(technique, str) and technique:
+                mitre[technique] += 1
+    rows = sorted(rules.values(), key=lambda r: (SEVERITY_RANK.get(r["severity"], 4), -r["members"], r["id"]))
+    attribution = None
+    if frameworks:
+        name, found = max(frameworks.items(), key=lambda kv: (len(kv[1]["members"]), kv[0]))
+        attribution = {"name": name, "basis": "framework", "members": len(found["members"]),
+                       "rules": sorted(found["rules"])}
+    elif tradecraft["members"]:
+        attribution = {"name": "Agentic tradecraft", "basis": "tradecraft",
+                       "members": len(tradecraft["members"]), "rules": sorted(tradecraft["rules"])}
+    return {"detections": rows[:20], "techniques": _top(mitre, 20), "attribution": attribution}
+
+
+def _joined_map(prev: Optional[Dict]) -> Dict[str, str]:
+    if not prev:
+        return {}
+    rows = prev.get("joined")
+    if isinstance(rows, list):
+        return {r["ip"]: r["at"] for r in rows
+                if isinstance(r, dict) and isinstance(r.get("ip"), str) and isinstance(r.get("at"), str)}
+    since = prev.get("created_at") if isinstance(prev.get("created_at"), str) else None
+    return {ip: since for ip in prev.get("members") or [] if isinstance(ip, str) and since}
+
+
+def evolution(cid: int, members: List[str], prev: Optional[Dict], prev_owner: Dict[str, int],
+              absorbed_into: Dict[int, int], kept: Set[int], new_owner: Dict[str, int],
+              now: datetime) -> Dict:
+    now_iso = _utc_iso(now)
+    sources: Dict[int, int] = defaultdict(int)
+    for ip in members:
+        origin = prev_owner.get(ip)
+        if origin is not None and origin != cid:
+            sources[origin] += 1
+    lineage = list((prev or {}).get("lineage") or [])
+    if prev is None:
+        lineage.append({"at": now_iso, "type": "created",
+                        "ids": sorted(o for o, c in sources.items() if c >= 2)})
+    else:
+        merged = sorted(o for o in sources if absorbed_into.get(o) == cid)
+        gained = sorted(o for o, c in sources.items() if c >= 2 and o in kept)
+        lost: Dict[int, int] = defaultdict(int)
+        for ip in prev.get("members") or []:
+            dest = new_owner.get(ip)
+            if dest is not None and dest != cid:
+                lost[dest] += 1
+        split = sorted(o for o, c in lost.items() if c >= 2)
+        for kind, ids in (("merged", merged), ("gained", gained), ("split", split)):
+            if ids:
+                lineage.append({"at": now_iso, "type": kind, "ids": ids})
+    history = list((prev or {}).get("history") or [])
+    if not history or history[-1].get("size") != len(members):
+        history.append({"at": now_iso, "size": len(members)})
+
+    known = _joined_map(prev)
+    joined = [{"ip": ip, "at": known.get(ip) or now_iso} for ip in members]
+    recent_cut = _utc_iso(now - RECENT)
+    return {
+        "lineage": lineage[-MAX_LINEAGE:],
+        "history": history[-MAX_HISTORY:],
+        "joined": joined,
+        "joined_24h": 0 if prev is None else sum(
+            1 for row in joined if row["at"] >= recent_cut and row["at"] > str(prev.get("created_at") or "")),
+    }
+
+
 def rebuild_campaigns(db, now: Optional[datetime] = None) -> Dict:
     now = now or datetime.now(timezone.utc)
     started = time.monotonic()
     since = _utc_iso(now - timedelta(days=lookback_days()))
     profiles = collect_profiles(db, since, _sensor_hosts(db))
-    clusters, shared = cluster(profiles)
+    clusters, shared, graph = cluster(profiles)
     n = len(profiles)
 
-    previous = list(db[COLLECTION].find({}, {"members": 1, "created_at": 1}))
-    created_at = {doc["_id"]: doc.get("created_at") for doc in previous}
+    previous = list(db[COLLECTION].find({}, {"members": 1, "created_at": 1, "history": 1,
+                                             "lineage": 1, "joined": 1}))
+    prev_docs = {doc["_id"]: doc for doc in previous}
     meta = db[META_COLLECTION].find_one({"_id": META_ID}) or {}
     floor = max([int(meta.get("next_id") or 0)] + [d["_id"] for d in previous if isinstance(d["_id"], int)])
     if floor > int(meta.get("next_id") or 0):
         db[META_COLLECTION].update_one({"_id": META_ID}, {"$max": {"next_id": floor}}, upsert=True)
 
+    assigned = [(cid if cid is not None else _next_id(db), members)
+                for cid, members in assign_ids(clusters, previous)]
+    kept = {cid for cid, _ in assigned}
+    new_owner = {ip: cid for cid, members in assigned for ip in members}
+    prev_owner: Dict[str, int] = {}
+    for doc in previous:
+        for ip in doc.get("members") or []:
+            prev_owner.setdefault(ip, doc["_id"])
+    absorbed_into: Dict[int, int] = {}
+    for cid, doc in prev_docs.items():
+        if cid in kept:
+            continue
+        dest: Dict[int, int] = defaultdict(int)
+        for ip in doc.get("members") or []:
+            if ip in new_owner:
+                dest[new_owner[ip]] += 1
+        if dest:
+            absorbed_into[cid] = min(dest, key=lambda c: (-dest[c], c))
+
+    threats = load_threats(db, new_owner)
+    rule_tags = _rule_tags()
     now_iso = _utc_iso(now)
-    ops, kept = [], []
+    ops = []
     evidence = evidence_by_cluster(clusters, shared, n)
-    for idx, (cid, members) in enumerate(assign_ids(clusters, previous)):
-        if cid is None:
-            cid = _next_id(db)
-        doc = describe(members, profiles, evidence[idx])
-        doc["created_at"] = created_at.get(cid) or now_iso
+    for idx, (cid, members) in enumerate(assigned):
+        prev = prev_docs.get(cid)
+        doc = describe(members, profiles, evidence[idx], graph)
+        doc.update(detections(members, threats, rule_tags))
+        framework = doc.get("attribution") or {}
+        if framework.get("basis") == "framework":
+            exfil = next((e["value"] for e in evidence[idx] if e["kind"] == "exfil_host"), None)
+            focus = f"exfiltration to {_short_host(exfil, 26)}" if exfil else (doc["title"].get("focus") or doc["title"]["kind"])
+            doc["title"] = {"kind": f"{framework['name']} operation", "focus": focus}
+            doc["name"] = title_text(doc["title"])
+        doc.update(evolution(cid, members, prev, prev_owner, absorbed_into, kept, new_owner, now))
+        doc["created_at"] = (prev or {}).get("created_at") or now_iso
         doc["updated_at"] = now_iso
-        kept.append(cid)
         ops.append(UpdateOne({"_id": cid}, {"$set": doc}, upsert=True))
 
     if ops:
         db[COLLECTION].bulk_write(ops, ordered=False)
-    db[COLLECTION].delete_many({"_id": {"$nin": kept}})
+    db[COLLECTION].delete_many({"_id": {"$nin": list(kept)}})
     db[COLLECTION].create_index("members")
     db[COLLECTION].create_index([("last_seen", -1)])
+    if absorbed_into:
+        db[META_COLLECTION].update_one({"_id": META_ID}, {"$push": {"moved": {
+            "$each": [{"id": old, "into": new, "at": now_iso} for old, new in sorted(absorbed_into.items())],
+            "$slice": -MAX_MOVED}}}, upsert=True)
 
     summary = {
         "campaigns": len(kept),
         "clustered_ips": sum(len(m) for m in clusters),
         "profiled_ips": n,
+        "cut_links": graph.cut,
+        "merged": len(absorbed_into),
         "duration_s": round(time.monotonic() - started, 2),
     }
     db[META_COLLECTION].update_one(
@@ -942,7 +1344,8 @@ def main() -> int:
             pass
         return 1
     print(f"[campaigns] campaigns={summary['campaigns']} clustered_ips={summary['clustered_ips']} "
-          f"profiled_ips={summary['profiled_ips']} duration={summary['duration_s']}s")
+          f"profiled_ips={summary['profiled_ips']} cut_links={summary['cut_links']} "
+          f"merged={summary['merged']} duration={summary['duration_s']}s")
     return 0
 
 

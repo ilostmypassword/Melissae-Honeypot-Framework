@@ -170,7 +170,7 @@ export function buildCampaignStixBundle(campaign) {
   const iocs = campaign.iocs || {}
   const network = [
     ...(iocs.urls || []).map(i => ['url', i.value, 'Payload URL']),
-    ...(iocs.domains || []).map(i => ['domain-name', i.value, 'Payload domain']),
+    ...(iocs.domains || []).map(i => ['domain-name', i.value, 'Contacted domain']),
     ...(iocs.ips || []).map(i => [String(i.value).includes(':') ? 'ipv6-addr' : 'ipv4-addr', i.value, 'Referenced IP']),
   ].filter(([, value]) => value)
   for (const [kind, value, label] of network) {
@@ -201,10 +201,61 @@ export function buildCampaignStixBundle(campaign) {
     created_by_ref: identity.id,
   }))
 
+  const extra = []
+  const attribution = campaign.attribution
+  if (attribution?.basis === 'framework' && attribution.name) {
+    const tool = {
+      type: 'tool',
+      spec_version: '2.1',
+      id: `tool--${uuidv4()}`,
+      created: now,
+      modified: now,
+      created_by_ref: identity.id,
+      name: sanitizeText(attribution.name, 100),
+      description: sanitizeText(`Offensive framework identified by Melissae rules ${(attribution.rules || []).join(', ')} on ${attribution.members} member(s).`, 500),
+      tool_types: ['exploitation'],
+    }
+    extra.push(tool, {
+      type: 'relationship',
+      spec_version: '2.1',
+      id: `relationship--${uuidv4()}`,
+      created: now,
+      modified: now,
+      relationship_type: 'uses',
+      source_ref: campaignObject.id,
+      target_ref: tool.id,
+      created_by_ref: identity.id,
+    })
+  }
+  const techniques = (campaign.techniques || []).filter(t => /^T\d{4}(\.\d{3})?$/.test(t.value || ''))
+  for (const t of techniques) {
+    const pattern = {
+      type: 'attack-pattern',
+      spec_version: '2.1',
+      id: `attack-pattern--${uuidv4()}`,
+      created: now,
+      modified: now,
+      created_by_ref: identity.id,
+      name: t.value,
+      external_references: [{ source_name: 'mitre-attack', external_id: t.value, url: `https://attack.mitre.org/techniques/${t.value.replace('.', '/')}/` }],
+    }
+    extra.push(pattern, {
+      type: 'relationship',
+      spec_version: '2.1',
+      id: `relationship--${uuidv4()}`,
+      created: now,
+      modified: now,
+      relationship_type: 'uses',
+      source_ref: campaignObject.id,
+      target_ref: pattern.id,
+      created_by_ref: identity.id,
+    })
+  }
+
   return {
     type: 'bundle',
     id: `bundle--${uuidv4()}`,
-    objects: [identity, campaignObject, ...indicators, ...relationships],
+    objects: [identity, campaignObject, ...indicators, ...relationships, ...extra],
   }
 }
 

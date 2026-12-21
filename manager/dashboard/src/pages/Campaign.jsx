@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { fetchCampaign, fetchInspektorStatus } from '../api'
 import { useInspektor } from '../context/InspektorContext'
 import IpLink from '../components/IpLink'
 import RankedList from '../components/RankedList'
-import { ProtocolTag, VerdictTag } from '../components/Tags'
+import { ProtocolTag, SeverityTag, VerdictTag } from '../components/Tags'
 import { Empty, IocPanel, Section } from '../components/Panels'
-import { CampaignTitle, StageTag, StrengthTag, VerdictBar } from '../components/CampaignBits'
+import { AttributionTag, CampaignTitle, ConfidenceTag, PACE, STAGES, StageTag, StatusTag, StrengthTag, VerdictBar, confidenceHint } from '../components/CampaignBits'
 import { ProtocolTimelineChart } from '../components/charts'
 import { buildCampaignStixBundle, downloadJson } from '../stix'
 import { copyText, countryFlag, formatDuration, formatNumber, formatTimestampUTC, mqlTerm, timeAgo, timestampToMs } from '../utils'
@@ -18,9 +18,125 @@ function plural(n, word) {
   return `${formatNumber(n)} ${word}${n === 1 ? '' : 's'}`
 }
 
+function isRecent(ts) {
+  const ms = timestampToMs(ts)
+  return Boolean(ms) && Date.now() - ms < 86400000
+}
+
+function formatSeconds(s) {
+  if (s == null) return '—'
+  if (s < 1) return `${Math.round(s * 1000)} ms`
+  if (s < 90) return `${s < 10 ? s.toFixed(1) : Math.round(s)} s`
+  return formatDuration(s * 1000)
+}
+
+const LINEAGE = {
+  created: (ids) => (ids.length ? 'Formed from members of' : 'First linked'),
+  merged: () => 'Absorbed',
+  gained: () => 'Took members from',
+  split: () => 'Members moved to',
+}
+
+
+function Detections({ data }) {
+  const rules = data.detections || []
+  const techniques = data.techniques || []
+  return (
+    <Section title="What the members triggered" subtitle="Detection rules matched by members, most severe first, and their MITRE ATT&CK techniques">
+      {rules.length > 0 && (
+        <div className="divide-y divide-border/40 -mt-1">
+          {rules.map(r => (
+            <Link key={r.id} to={`/alerts?status=&rule_id=${encodeURIComponent(r.id)}`} className="flex items-center gap-3 py-2 hover:bg-surface-hover/30 -mx-2 px-2 rounded-md">
+              <span className="w-20 shrink-0"><SeverityTag severity={r.severity} /></span>
+              <span className="text-[11px] font-mono text-text-muted w-14 shrink-0">{r.id}</span>
+              <span className="text-xs text-text-primary flex-1 min-w-0 truncate" title={r.name}>{r.name}</span>
+              <span className="text-xs font-mono text-text-secondary shrink-0">{formatNumber(r.members)}/{formatNumber(data.size)}</span>
+            </Link>
+          ))}
+        </div>
+      )}
+      {techniques.length > 0 && (
+        <div className={rules.length > 0 ? 'mt-4 pt-4 border-t border-border/50' : ''}>
+          <div className="text-[11px] text-text-muted mb-2">MITRE ATT&CK</div>
+          <div className="flex flex-wrap gap-1.5">
+            {techniques.map(t => (
+              <a
+                key={t.value}
+                href={`https://attack.mitre.org/techniques/${t.value.replace('.', '/')}/`}
+                target="_blank"
+                rel="noreferrer"
+                className="px-2 py-0.5 rounded-md bg-surface-tertiary text-[11px] font-mono text-text-secondary hover:text-text-primary"
+                title={`${plural(t.members, 'member')}`}
+              >
+                {t.value} <span className="text-text-muted">{formatNumber(t.members)}</span>
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
+    </Section>
+  )
+}
+
+
+function SizeSparkline({ history }) {
+  const points = (history || []).filter(h => typeof h?.size === 'number')
+  if (points.length < 2) return null
+  const max = Math.max(...points.map(p => p.size), 1)
+  const w = 240
+  const h = 44
+  const step = w / (points.length - 1)
+  const path = points.map((p, i) => `${i ? 'L' : 'M'}${(i * step).toFixed(1)},${(h - 4 - ((p.size / max) * (h - 8))).toFixed(1)}`).join(' ')
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-11" role="img" aria-label="Members over time">
+      <path d={path} fill="none" stroke="currentColor" strokeWidth="1.5" className="text-accent" />
+    </svg>
+  )
+}
+
+function Evolution({ data }) {
+  const history = data.history || []
+  const lineage = [...(data.lineage || [])].reverse()
+  const first = history[0]?.size
+  const growing = (data.joined_24h || 0) > 0
+  if (history.length < 2 && lineage.length <= 1 && !growing) return null
+  return (
+    <Section
+      title="Evolution"
+      subtitle={first != null && first !== data.size ? `From ${plural(first, 'member')} to ${formatNumber(data.size)}` : 'Membership changes between clustering runs'}
+    >
+      <SizeSparkline history={history} />
+      {growing && (
+        <div className="text-xs text-accent mt-2">+{plural(data.joined_24h, 'member')} in the last 24 hours</div>
+      )}
+      {lineage.length > 0 && (
+        <ol className="mt-3 space-y-1.5">
+          {lineage.slice(0, 8).map((e, i) => {
+            const ids = e.ids || []
+            const label = (LINEAGE[e.type] || (() => e.type))(ids)
+            return (
+              <li key={`${e.at}-${e.type}-${i}`} className="flex items-baseline gap-2 text-xs">
+                <span className="text-[11px] text-text-muted w-16 shrink-0" title={formatTimestampUTC(e.at)}>{timeAgo(e.at)}</span>
+                <span className="text-text-secondary">
+                  {label}
+                  {ids.map(x => (
+                    <Link key={x} to={`/campaigns/${x}`} className="ml-1 font-mono text-accent hover:underline">#{x}</Link>
+                  ))}
+                </span>
+              </li>
+            )
+          })}
+        </ol>
+      )}
+    </Section>
+  )
+}
+
 
 export default function Campaign() {
   const { id } = useParams()
+  const [searchParams] = useSearchParams()
+  const mergedFrom = /^\d+$/.test(searchParams.get('merged') || '') ? searchParams.get('merged') : null
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
 
@@ -30,10 +146,18 @@ export default function Campaign() {
     setError(null)
     fetchCampaign(id)
       .then(d => { if (!cancelled) setData(d) })
-      .catch(err => { if (!cancelled) setError(err) })
+      .catch(err => {
+        if (cancelled) return
+        err.forId = id
+        setError(err)
+      })
     return () => { cancelled = true }
   }, [id])
 
+  if (error && error.forId !== id) return <CampaignSkeleton />
+  if (error?.data?.merged_into) {
+    return <Navigate to={`/campaigns/${error.data.merged_into}?merged=${encodeURIComponent(id)}`} replace />
+  }
   if (error) {
     return (
       <div className="space-y-4 animate-fade-in">
@@ -60,21 +184,28 @@ export default function Campaign() {
   return (
     <div className="space-y-5 animate-fade-in">
       <BackLink />
+      {mergedFrom && String(mergedFrom) !== String(data.id) && (
+        <div className="glass-card px-4 py-2.5 text-xs text-text-secondary">
+          Campaign #{mergedFrom} no longer exists: its members were merged into this campaign.
+        </div>
+      )}
       <Header data={data} />
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5 items-start">
         <div className="xl:col-span-2 space-y-5 min-w-0">
-          <Evidence evidence={data.evidence || []} size={data.size} />
+          <Evidence evidence={data.evidence || []} size={data.size} cohesion={data.cohesion} />
           <Section title="Activity" subtitle="Events per day from every member, by protocol">
             <div className="h-56">
               <ProtocolTimelineChart logs={(data.timeline || []).map(r => ({ date: r.day, protocol: r.protocol, count: r.count }))} />
             </div>
           </Section>
+          {(data.detections?.length > 0 || data.techniques?.length > 0) && <Detections data={data} />}
           {data.commands?.length > 0 && <Commands commands={data.commands} size={data.size} />}
           <Members data={data} />
         </div>
         <div className="space-y-5 min-w-0">
           <Composition data={data} />
+          <Evolution data={data} />
           {hasIocs && (
             <IocPanel
               iocs={network}
@@ -165,6 +296,8 @@ function Header({ data }) {
               focusClass="font-mono text-[15px] font-medium text-text-secondary"
             />
             <StageTag stage={data.stage} />
+            <StatusTag status={data.status} />
+            <AttributionTag attribution={data.attribution} />
           </div>
           <div className="flex items-center gap-x-3 gap-y-1 flex-wrap text-[11px] text-text-muted">
             <span title={formatTimestampUTC(data.first_seen)}>First seen {timeAgo(data.first_seen)}</span>
@@ -210,7 +343,21 @@ function groupEvidence(evidence) {
   return rows.map(r => (r.values ? { ...r, text: r.values.join(r.kind === 'tempo' ? ' · ' : ', ') } : r))
 }
 
-function Evidence({ evidence, size }) {
+function CohesionLine({ cohesion, size }) {
+  if (!cohesion?.level) return null
+  return (
+    <div className="flex items-center gap-2 flex-wrap text-[11px] text-text-muted mb-3 pb-3 border-b border-border/40">
+      <ConfidenceTag level={cohesion.level} />
+      <span>
+        {formatNumber(cohesion.solid)} of {formatNumber(size)} members share strong evidence or several links
+        {cohesion.loose > 0 ? ` · ${formatNumber(cohesion.loose)} hang on a single supporting link` : ''}
+      </span>
+      {cohesion.level === 'low' && <span className="text-text-muted">· {confidenceHint('low')}</span>}
+    </div>
+  )
+}
+
+function Evidence({ evidence, size, cohesion }) {
   const rows = useMemo(() => groupEvidence(evidence), [evidence])
   if (rows.length === 0) {
     return <Section title="Why these IPs are linked"><Empty>No shared evidence recorded.</Empty></Section>
@@ -220,6 +367,7 @@ function Evidence({ evidence, size }) {
       title="Why these IPs are linked"
       subtitle="Behaviour shared by several members. A strong link groups IPs on its own; supporting evidence only counts when several rare traits add up."
     >
+      <CohesionLine cohesion={cohesion} size={size} />
       <div className="panel-scroll max-h-[420px] -mr-3 pr-1 divide-y divide-border/40">
         {rows.map(e => (
           <div key={e.key} className="flex items-start gap-3 py-2.5 first:pt-0 last:pb-0">
@@ -260,11 +408,13 @@ function Composition({ data }) {
   const v = data.verdicts || {}
   const boosted = (data.members || []).filter(m => m.boost > 0).length
   const activity = data.activity || {}
-  const rows = [
+  const stages = data.stages
+  const rows = stages ? [] : [
     ['Ran shell commands', activity.shell],
-    ['Downloaded a payload', activity.downloads],
+    ['Delivered a payload', activity.downloads],
     ['Logged in successfully', activity.logins],
   ].filter(([, n]) => n > 0)
+  const pace = data.pace && PACE[data.pace.label]
   return (
     <Section title="Composition" subtitle={`Top score ${data.max_score || 0}${boosted ? ` · ${plural(boosted, 'IP')} boosted by membership` : ''}`}>
       <VerdictBar verdicts={v} total={data.size} className="w-full h-2" />
@@ -276,6 +426,37 @@ function Composition({ data }) {
           </div>
         ))}
       </div>
+      {stages && (
+        <div className="mt-4 pt-4 border-t border-border/50 space-y-2">
+          <div className="text-[11px] text-text-muted">How far members got</div>
+          {['recon', 'access', 'execution', 'payload'].map(k => {
+            const n = stages[k] || 0
+            const pct = data.size ? Math.round((n / data.size) * 100) : 0
+            return (
+              <div key={k} className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-text-secondary">{STAGES[k].label}</span>
+                  <span className="font-mono text-text-primary">{formatNumber(n)}/{formatNumber(data.size)}</span>
+                </div>
+                <div className="h-1 rounded-full bg-surface-tertiary overflow-hidden">
+                  <div className={`h-full ${k === 'recon' ? 'bg-text-muted/60' : k === 'access' ? 'bg-verdict-suspicious' : 'bg-verdict-malicious'}`} style={{ width: `${pct}%` }} />
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {pace && (
+        <div className="mt-4 pt-4 border-t border-border/50 text-xs space-y-1">
+          <div className="flex items-center justify-between">
+            <span className="text-text-secondary" title={pace.hint}>Shell pace</span>
+            <span className="font-medium text-text-primary" title={pace.hint}>{pace.label}</span>
+          </div>
+          <div className="text-[11px] text-text-muted">
+            Median {formatSeconds(data.pace.median_s)} between commands over {formatNumber(data.pace.gaps)} gaps. A heuristic, not proof.
+          </div>
+        </div>
+      )}
       {rows.length > 0 && (
         <div className="mt-4 pt-4 border-t border-border/50 space-y-1.5">
           {rows.map(([label, n]) => (
@@ -338,6 +519,7 @@ function Members({ data }) {
                 <th className="px-3 py-2 text-left">Threat</th>
                 <th className="px-3 py-2 text-left">Origin</th>
                 <th className="px-3 py-2 text-left">Protocols</th>
+                <th className="px-3 py-2 text-right">Joined</th>
                 <th className="px-5 py-2 text-right">Last seen</th>
               </tr>
             </thead>
@@ -362,6 +544,11 @@ function Members({ data }) {
                   </td>
                   <td className="px-3 py-2">
                     <div className="flex flex-wrap gap-1">{(m.protocols || []).slice(0, 4).map(p => <ProtocolTag key={p} protocol={p} />)}</div>
+                  </td>
+                  <td className="px-3 py-2 text-right text-xs whitespace-nowrap" title={m.joined_at ? formatTimestampUTC(m.joined_at) : ''}>
+                    {m.joined_at ? (
+                      <span className={isRecent(m.joined_at) && data.status !== 'new' ? 'text-accent font-medium' : 'text-text-muted'}>{timeAgo(m.joined_at)}</span>
+                    ) : <span className="text-text-muted">—</span>}
                   </td>
                   <td className="px-5 py-2 text-right text-xs text-text-muted whitespace-nowrap" title={formatTimestampUTC(m.last_seen)}>
                     {m.last_seen ? timeAgo(m.last_seen) : '—'}

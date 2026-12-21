@@ -265,12 +265,14 @@ export function ProtocolTimelineChart({ logs }) {
         allDays.push(d.toISOString().slice(0, 10))
       }
     } else {
-      allDays.push(...sortedDays)
+      const prev = new Date(sortedDays[0] + 'T00:00:00Z')
+      prev.setUTCDate(prev.getUTCDate() - 1)
+      allDays.push(prev.toISOString().slice(0, 10), sortedDays[0])
     }
 
     return {
       labels: allDays.map(d => d.slice(5)),
-      datasets: _PROTO_LIST.map(p => ({
+      datasets: _PROTO_LIST.filter(p => sortedDays.some(d => dayCounts[d][p])).map(p => ({
         label: p.toUpperCase(),
         data: allDays.map(d => dayCounts[d]?.[p] || 0),
         borderColor: _PROTO_COLORS[p],

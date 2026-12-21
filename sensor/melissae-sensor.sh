@@ -692,7 +692,7 @@ CFGEOF
     success "Sensor installation complete!"
     echo
     echo -e "${CYAN}Next steps:${RESET}"
-    echo -e "  1. ${WHITE}sudo usermod -aG docker $USER${RESET} then re-login"
+    echo -e "  1. ${WHITE}sudo usermod -aG docker $(id -un)${RESET} then re-login"
     echo -e "  2. Review modules with ${WHITE}list${RESET}"
     echo -e "  3. ${WHITE}start${RESET} to launch honeypots + sensor daemon"
     echo
@@ -930,7 +930,7 @@ cmd_disable() {
 
 cmd_start() {
     if ! ensure_compose_cmd; then return 1; fi
-    local target="${1:-all}"
+    local target="${1:-all}" up_rc=0
 
     if [ "$target" = "all" ]; then
         if ! _detect_conflicts; then
@@ -961,7 +961,7 @@ cmd_start() {
 
         _ensure_shell_isolation "${services[@]}" || return 1
         info "Starting ${#services[@]} enabled services..."
-        "${compose_cmd[@]}" up --detach --quiet-pull "${services[@]}" 2>&1
+        "${compose_cmd[@]}" up --detach --quiet-pull "${services[@]}" 2>&1 || up_rc=$?
         docker network rm sensor_cve_isolated >/dev/null 2>&1 || true
         start_daemon
     else
@@ -984,10 +984,14 @@ cmd_start() {
         mkdir -p "$LOGS_DIR"/{ssh,ftp,web,modbus,mqtt,telnet,telnetd,httpd}
         info "Starting $target..."
         if [ "$target" = "http" ]; then
-            "${compose_cmd[@]}" up --detach --quiet-pull melissae_apache1 melissae_apache2 melissae_proxy 2>&1
+            "${compose_cmd[@]}" up --detach --quiet-pull melissae_apache1 melissae_apache2 melissae_proxy 2>&1 || up_rc=$?
         else
-            "${compose_cmd[@]}" up --detach --quiet-pull "$service" 2>&1
+            "${compose_cmd[@]}" up --detach --quiet-pull "$service" 2>&1 || up_rc=$?
         fi
+    fi
+    if [ "$up_rc" != 0 ]; then
+        error "Some services failed to start: check the error above and 'status'"
+        return 1
     fi
     success "Services started"
 }

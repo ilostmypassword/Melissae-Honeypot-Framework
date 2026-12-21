@@ -15,18 +15,26 @@ its number.
    links (payload host or URL, identical command sequence) are decisive on their
    own; supporting traits only matter together. Use `typical_commands` and
    `iocs` to describe the objective (dropper, miner, credential spraying...).
-3. When the seed IP is in no campaign, or the operator wants to go further, pull
+   Report the platform's `link_confidence`: when it is low, most members hang
+   on a single supporting link, so present the grouping as tentative.
+3. Use the campaign context: `detections` and `mitre_techniques` say what the
+   members actually did, `members_per_stage` how far they got, `attribution`
+   whether a framework is identified (`ARTEX` is backed by an ARTEX rule;
+   `Agentic tradecraft` only means techniques such frameworks use), and
+   `lineage` / `joined_last_24h` whether the campaign is growing or merged with
+   another. `shell_pace` is a heuristic: mention it as a hint, never as proof.
+4. When the seed IP is in no campaign, or the operator wants to go further, pull
    its behaviour with `get_killchain` and collect its distinctive indicators
    (usernames, paths, user-agents, CVE, target protocol).
-4. Pivot on the **most distinctive** indicators only, one `search_logs` call each
+5. Pivot on the **most distinctive** indicators only, one `search_logs` call each
    (`field: user`, `path`, `user-agent` or `cve`). Generic values (`root`, `/`,
    `admin`) prove nothing; rare values (a custom user-agent, an unusual path, an
    odd password-spray username) are strong links.
-5. For each IP the pivots reveal, count the shared indicators and compare timing
+6. For each IP the pivots reveal, count the shared indicators and compare timing
    (same hour, same sensors, same protocol order). Check only the few linked IPs
    with `get_threat` for verdict/score; its `campaign` field shows any campaign
    membership and score boost.
-6. State confidence explicitly: **high** (a strong shared link, or rare shared
+7. State confidence explicitly: **high** (a strong shared link, or rare shared
    indicators and similar timing), **medium** (one rare indicator), **low**
    (only generic overlap).
 

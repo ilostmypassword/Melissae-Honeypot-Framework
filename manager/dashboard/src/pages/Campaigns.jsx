@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { fetchCampaigns } from '../api'
 import PageTabs from '../components/PageTabs'
 import { ProtocolTag } from '../components/Tags'
-import { CampaignTitle, StageTag, VerdictBar } from '../components/CampaignBits'
+import { AttributionTag, CampaignTitle, ConfidenceTag, StageTag, StatusTag, VerdictBar } from '../components/CampaignBits'
 import { useScope } from '../context/ScopeContext'
 import { countryFlag, formatNumber, formatTimestampUTC, timeAgo, timestampToMs } from '../utils'
 
@@ -12,6 +12,14 @@ const SORTS = {
   recent: (a, b) => (timestampToMs(b.last_seen) || 0) - (timestampToMs(a.last_seen) || 0) || a.id - b.id,
   size: (a, b) => b.size - a.size || a.id - b.id,
   score: (a, b) => (b.max_score || 0) - (a.max_score || 0) || b.size - a.size || a.id - b.id,
+  growth: (a, b) => (b.joined_24h || 0) - (a.joined_24h || 0) || (timestampToMs(b.last_seen) || 0) - (timestampToMs(a.last_seen) || 0) || a.id - b.id,
+}
+const STATUS_FILTERS = {
+  '': () => true,
+  live: c => c.status === 'new' || c.status === 'active',
+  new: c => c.status === 'new' || (c.joined_24h || 0) > 0,
+  attributed: c => Boolean(c.attribution),
+  dormant: c => c.status === 'dormant',
 }
 
 
@@ -31,6 +39,7 @@ function CampaignList() {
   const [state, setState] = useState({ data: null, loading: true, error: null })
   const filter = searchParams.get('filter') || ''
   const sort = SORTS[searchParams.get('sort')] ? searchParams.get('sort') : 'recent'
+  const show = STATUS_FILTERS[searchParams.get('show')] ? searchParams.get('show') : ''
   const [shown, setShown] = useState(PAGE)
 
   useEffect(() => {
@@ -56,17 +65,19 @@ function CampaignList() {
   const rows = useMemo(() => {
     const needle = filter.trim().toLowerCase().replace(/^#/, '')
     return campaigns
+      .filter(STATUS_FILTERS[show])
       .filter(c => {
         if (!needle) return true
         const hay = [
-          String(c.id), c.name, ...(c.protocols || []), ...(c.sensors || []),
+          String(c.id), c.name, c.status, c.attribution?.name, ...(c.protocols || []), ...(c.sensors || []),
+          ...(c.top_detections || []).flatMap(d => [d.id, d.name]), ...(c.rules || []),
           ...(c.countries || []).flatMap(k => [k.code, k.name]),
           ...(c.evidence || []).flatMap(e => [e.label, e.display, e.value]),
         ].filter(Boolean).join(' ').toLowerCase()
         return hay.includes(needle)
       })
       .sort(SORTS[sort])
-  }, [campaigns, filter, sort])
+  }, [campaigns, filter, sort, show])
 
   const meta = state.data?.meta || {}
   const linked = campaigns.reduce((sum, c) => sum + c.size, 0)
@@ -98,7 +109,7 @@ function CampaignList() {
           type="search"
           value={filter}
           onChange={e => setParam('filter', e.target.value)}
-          placeholder="Filter by name, #id, evidence, country, protocol or sensor…"
+          placeholder="Filter by name, #id, evidence, rule, country, protocol or sensor…"
           className="flex-1 min-w-[220px] bg-surface-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-border-light"
         />
         <select
@@ -110,6 +121,19 @@ function CampaignList() {
           <option value="recent">Sort: last seen</option>
           <option value="size">Sort: members</option>
           <option value="score">Sort: top score</option>
+          <option value="growth">Sort: new members</option>
+        </select>
+        <select
+          value={show}
+          onChange={e => setParam('show', e.target.value)}
+          className="px-2.5 py-1.5 bg-surface-secondary border border-border rounded-lg text-text-primary text-xs focus:border-border-light outline-none"
+          aria-label="Show"
+        >
+          <option value="">All campaigns</option>
+          <option value="live">New or active</option>
+          <option value="new">With new members</option>
+          <option value="attributed">Attributed</option>
+          <option value="dormant">Dormant</option>
         </select>
         <span className="text-xs text-text-muted" title={meta.last_run_at ? `Last clustering ${formatTimestampUTC(meta.last_run_at)}` : undefined}>
           {meta.last_run_at ? `Clustered ${timeAgo(meta.last_run_at)}` : 'Not clustered yet'}
@@ -164,6 +188,7 @@ function CampaignList() {
                           {c.evidence.map(e => e.label).filter((v, i, a) => a.indexOf(v) === i).join(' · ')}
                         </div>
                       )}
+                      <CampaignBadges campaign={c} />
                     </td>
                     <td className="px-3 py-3">
                       <div className="flex items-center gap-2.5">
@@ -207,5 +232,24 @@ function CampaignList() {
         )}
       </div>
     </>
+  )
+}
+
+
+function CampaignBadges({ campaign: c }) {
+  const growing = (c.joined_24h || 0) > 0
+  const showStatus = c.status === 'new' || c.status === 'dormant'
+  if (!c.attribution && !showStatus && !growing && c.confidence !== 'low') return null
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+      <AttributionTag attribution={c.attribution} />
+      {showStatus && <StatusTag status={c.status} />}
+      {growing && (
+        <span className="text-[11px] font-medium text-accent whitespace-nowrap" title="Members that joined in the last 24 hours">
+          +{formatNumber(c.joined_24h)} new
+        </span>
+      )}
+      {c.confidence === 'low' && <ConfidenceTag level="low" />}
+    </div>
   )
 }
