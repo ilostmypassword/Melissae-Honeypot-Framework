@@ -177,9 +177,6 @@ sensor:my-sensor [0 active] > enable <module>
 sensor:my-sensor [0 active] > start
 ```
 
-> [!NOTE]
-> Copy the `install` line printed by `enroll` on the manager: `<pin>` (`sha256//…`) is the fingerprint of the manager's public key, checked before the sensor trusts anything it receives. The SSH, Telnet and CVE honeypots run on an isolated network and cannot open outbound connections (`firewall status`). Open the FTP passive range shown by `persona show` in the sensor's firewall.
-
 ### 3. Open the dashboard
 
 ```
