@@ -8,7 +8,7 @@ import ErrorBoundary from '../components/ErrorBoundary'
 import LoadError from '../components/LoadError'
 import RankedList from '../components/RankedList'
 import WorldMap from '../components/WorldMap'
-import { ProtocolTag, VerdictTag } from '../components/Tags'
+import { ProtocolTag, TrustedTag, VerdictTag } from '../components/Tags'
 import { useScope } from '../context/ScopeContext'
 import { buildStixBundle, downloadJson } from '../stix'
 import {
@@ -428,7 +428,7 @@ function InsightsView() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Panel title="Most active attackers">
+        <Panel title="Most active addresses">
           <RankedList
             items={data.top_ips}
             accent="#c07d7d"
@@ -438,6 +438,7 @@ function InsightsView() {
                 <span className="w-5 shrink-0 text-center">{countryFlag(r.country_code) || '·'}</span>
                 <span className="text-accent truncate">{r.value}</span>
                 {r.verdict && <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${VERDICT_DOTS[r.verdict] || VERDICT_DOTS.benign}`} title={r.verdict} />}
+                {r.trusted && <TrustedTag />}
               </span>
             )}
           />

@@ -9,13 +9,13 @@ ENV PYTHONUNBUFFERED=1
 ENV UV_COMPILE_BYTECODE=1
 ENV UV_PROJECT_ENVIRONMENT=/app/.venv
 
-COPY pyproject.toml ./
-COPY uv.lock ./
+COPY inspektor/pyproject.toml inspektor/uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
 
-COPY inspektor.py bedrock_model.py retired-models.txt tools.py skill_catalog.py config.yml ./
-COPY prompts/ ./prompts/
-COPY skills/ ./skills/
+COPY inspektor/inspektor.py inspektor/bedrock_model.py inspektor/retired-models.txt inspektor/tools.py \
+     inspektor/skill_catalog.py inspektor/config.yml scripts/trusted_ips.py ./
+COPY inspektor/prompts/ ./prompts/
+COPY inspektor/skills/ ./skills/
 
 RUN adduser --disabled-password --gecos "" inspektor \
     && chown -R inspektor:inspektor /app

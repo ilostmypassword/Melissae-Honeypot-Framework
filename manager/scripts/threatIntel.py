@@ -19,6 +19,7 @@ from pymongo.errors import PyMongoError
 import campaigns
 import ip_stats
 import migrations
+import trusted_ips
 from melissae_config import int_setting, mongo_uri
 
 from rule_engine import run_due_rules
@@ -256,10 +257,10 @@ def _load_ip_stats(db) -> Dict[str, Dict]:
         return {}
 
 
-def _passive_buckets(stats: Dict[str, Dict], alerted_ips: set) -> Dict[str, Dict]:
+def _passive_buckets(stats: Dict[str, Dict], alerted_ips: set, trusted: trusted_ips.TrustedIps) -> Dict[str, Dict]:
     by_ip: Dict[str, Dict] = {}
     for ip, doc in stats.items():
-        if ip in alerted_ips:
+        if ip in alerted_ips or trusted.ignores(ip, doc.get("last_seen")):
             continue
         bucket = _new_bucket()
         bucket.update({
@@ -371,10 +372,12 @@ def _compute_threat(ip: str, bucket: Dict, campaign: Optional[Dict] = None) -> D
 
 
 def recompute_threats(db) -> int:
-    by_ip = _aggregate_alerts_by_ip(db)
+    trusted = trusted_ips.load(db)
+    trusted_ips.enforce(db, trusted)
+    by_ip = {ip: b for ip, b in _aggregate_alerts_by_ip(db).items() if not trusted.match(ip)}
 
     stats = _load_ip_stats(db)
-    by_ip.update(_passive_buckets(stats, set(by_ip.keys())))
+    by_ip.update(_passive_buckets(stats, set(by_ip.keys()), trusted))
 
     base_scores = {ip: _base_score(b) for ip, b in by_ip.items()}
     links = _campaign_links(_load_campaigns(db), base_scores, _campaign_boost())
@@ -434,10 +437,12 @@ def recompute_threats(db) -> int:
 def _maybe_start_campaigns(db) -> None:
     try:
         meta = db[campaigns.META_COLLECTION].find_one({"_id": campaigns.META_ID}, {"started_at": 1}) or {}
+        trust_changed = _parse_iso(trusted_ips.load(db).changed_at)
     except PyMongoError:
         return
     last = _parse_iso(meta.get("started_at"))
-    if last and datetime.now(timezone.utc) - last < timedelta(minutes=campaigns.interval_minutes()):
+    recent = last and datetime.now(timezone.utc) - last < timedelta(minutes=campaigns.interval_minutes())
+    if recent and not (trust_changed and trust_changed > last):
         return
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "campaigns.py")
     try:
@@ -457,7 +462,11 @@ def main() -> None:
     migrations.run(db)
     summary = run_due_rules(mongo_uri=MONGO_URI, db_name=DB_NAME)
     _maybe_start_campaigns(db)
-    touched = recompute_threats(db)
+    try:
+        touched = recompute_threats(db)
+    except PyMongoError as e:
+        print(f"[threatIntel] scores not updated, will retry: {e}")
+        return
     print(f"[threatIntel] rules_due={summary['due']} "
           f"alerts={summary['alerts']} threats_updated={touched}")
 

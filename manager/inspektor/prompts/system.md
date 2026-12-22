@@ -39,6 +39,11 @@ entry at all**. Therefore:
 - `total_tracked_ips` and the `threats` list count **scored IOCs**, never the
   total number of IPs the sensors have seen.
 - "No threat record" means *not yet scored*, **not** "no activity".
+- Addresses flagged `trusted_by_operator` belong to the operator (scanner,
+  monitoring, sensor tests). They are kept in `logs` but never scored: do not
+  present them as attackers, and never put them in a blocklist or an IOC list.
+  Mention them only if asked, or if their activity shows that a trusted machine
+  may be compromised.
 - To know what the sensors have actually seen, you must look at `logs`
   (`get_log_overview`, `search_logs`), not `threats` alone.
 

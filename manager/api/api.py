@@ -21,6 +21,7 @@ from pathlib import Path
 
 from mql import QueryError, search_terms, to_mongo
 import skill_catalog
+import trusted_ips
 
 app = Flask(__name__)
 _cors_origins = os.getenv("CORS_ORIGINS", "http://localhost:9999,http://127.0.0.1:9999,http://localhost:8080,http://127.0.0.1:8080")
@@ -295,6 +296,13 @@ def _build_log_stats_query(args):
         query["timestamp"] = {"$gte": _format_utc_iso(from_dt)}
     return query
 
+def _flag_trusted(rows, trusted, key="ip"):
+    for row in rows:
+        if trusted.match(row.get(key)):
+            row["trusted"] = True
+    return rows
+
+
 @app.route("/api/logs", methods=["GET"])
 def api_logs():
     try:
@@ -320,7 +328,7 @@ def api_logs():
             .skip(skip)
             .limit(limit)
         )
-        return jsonify(data)
+        return jsonify(_flag_trusted(data, trusted_ips.load(db)))
     except PyMongoError:
         return jsonify({"error": "Database error"}), 500
 
@@ -469,6 +477,7 @@ def api_logs_search():
             db["logs"].find(query, _LOG_PROJECTION)
             .sort("timestamp", order).skip(skip).limit(limit)
         )
+        _flag_trusted(results, trusted_ips.load(db))
         return jsonify({"total": total, "results": results, "terms": search_terms(q)})
     except PyMongoError:
         return jsonify({"error": "Database error or query too slow"}), 500
@@ -477,9 +486,11 @@ def api_logs_search():
 @app.route("/api/logs/export", methods=["GET"])
 def api_logs_export():
     _, query = _search_query(request.args)
-    cursor = (get_db()["logs"].find(query, _LOG_PROJECTION)
+    db = get_db()
+    cursor = (db["logs"].find(query, _LOG_PROJECTION)
               .sort("timestamp", -1).limit(MAX_EXPORT_LOGS).batch_size(2000))
     try:
+        trusted = trusted_ips.load(db)
         first = next(cursor, None)
     except PyMongoError:
         return jsonify({"error": "Database error"}), 500
@@ -487,8 +498,10 @@ def api_logs_export():
     def generate():
         yield "["
         if first is not None:
+            _flag_trusted([first], trusted)
             yield json.dumps(first, ensure_ascii=False, default=str)
         for doc in cursor:
+            _flag_trusted([doc], trusted)
             yield "," + json.dumps(doc, ensure_ascii=False, default=str)
         yield "]"
 
@@ -591,6 +604,7 @@ def api_insights():
             r["country_code"] = geo.get("country_code") or ""
             r["country"] = geo.get("country") or ""
             r["verdict"] = t.get("verdict")
+        _flag_trusted(top_ips, trusted_ips.load(db), "value")
 
         countries = []
         for row in db["threats"].aggregate([
@@ -654,18 +668,21 @@ def _ranked_counts(counts, limit=None):
     return [{"value": k, "count": v} for k, v in (items[:limit] if limit else items)]
 
 
-def _extract_iocs(commands, attacker_ip):
+def _extract_iocs(commands, attacker_ip, trusted):
     urls, ips, domains = {}, {}, {}
     for cmd in commands:
         for url in _URL_RE.findall(cmd):
+            authority = re.sub(r"^[a-z]+://", "", url, flags=re.I).split("/")[0].rsplit("@", 1)[-1]
+            host = (authority[1:].split("]")[0] if authority.startswith("[") else authority.split(":")[0]).lower()
+            if trusted.match(host):
+                continue
             urls[url] = urls.get(url, 0) + 1
-            host = re.sub(r"^[a-z]+://", "", url, flags=re.I).split("/")[0].split(":")[0].lower()
             if _IPV4_RE.fullmatch(host):
                 continue
             if _HOST_RE.match(host):
                 domains[host] = domains.get(host, 0) + 1
         for found in _IPV4_RE.findall(cmd):
-            if found != attacker_ip:
+            if found != attacker_ip and not trusted.match(found):
                 ips[found] = ips.get(found, 0) + 1
     return {"urls": _ranked_counts(urls), "ips": _ranked_counts(ips), "domains": _ranked_counts(domains)}
 
@@ -795,7 +812,9 @@ def api_attacker_profile(ip):
         return jsonify({"error": "Invalid IP address"}), 400
     try:
         db = get_db()
-        threat = db["threats"].find_one({"ip": ip}, {"_id": 0}) or {}
+        trusted = trusted_ips.load(db)
+        trust = trusted.match(ip)
+        threat = {} if trust else db["threats"].find_one({"ip": ip}, {"_id": 0}) or {}
         stats = db["ip_stats"].find_one({"_id": ip}) or {}
         total_events = db["logs"].count_documents({"ip": ip})
         if not threat and not total_events:
@@ -815,9 +834,10 @@ def api_attacker_profile(ip):
                        "country_code": cached.get("country") if cached.get("country") != "??" else "",
                        "city": cached.get("city") or ""}
         note = db["ip_notes"].find_one({"_id": ip}) or {}
-        campaign = db["campaigns"].find_one({"members": ip}, _CAMPAIGN_SUMMARY_FIELDS)
+        campaign = None if trust else db["campaigns"].find_one({"members": ip}, _CAMPAIGN_SUMMARY_FIELDS)
         return jsonify({
             "ip": ip,
+            "trusted": trust,
             "threat": {k: v for k, v in threat.items() if k != "geo"},
             "campaign": _campaign_summary(campaign, (threat.get("campaign") or {}).get("boost", 0))
                         if campaign else None,
@@ -832,9 +852,9 @@ def api_attacker_profile(ip):
             "events_truncated": total_events > len(events),
             "sensors": sorted(set(stats.get("sensors") or threat.get("sensors") or [])),
             "protocols": sorted(set(stats.get("protocols") or threat.get("protocols") or [])),
-            "alerts": _profile_alerts(db, ip),
+            "alerts": [] if trust else _profile_alerts(db, ip),
             "sessions": sessions,
-            "iocs": _extract_iocs(commands, ip),
+            "iocs": _extract_iocs(commands, ip, trusted),
             "note": {"text": note.get("text", ""), "updated_at": note.get("updated_at")},
             **activity,
         })

@@ -16,6 +16,7 @@ from pymongo import MongoClient, ReturnDocument, UpdateOne
 from pymongo.errors import PyMongoError
 
 import rule_engine
+import trusted_ips
 from melissae_config import mongo_uri, setting
 
 MONGO_URI = mongo_uri()
@@ -321,8 +322,10 @@ def _sensor_hosts(db) -> Set[str]:
         return set()
 
 
-def collect_profiles(db, since_iso: str, ignored_hosts: Optional[Set[str]] = None) -> Dict[str, Profile]:
+def collect_profiles(db, since_iso: str, ignored_hosts: Optional[Set[str]] = None,
+                     trusted: Optional[trusted_ips.TrustedIps] = None) -> Dict[str, Profile]:
     ignored = ignored_hosts or set()
+    trusted = trusted or trusted_ips.TrustedIps()
     profiles: Dict[str, Profile] = {}
 
     def profile(ip) -> Optional[Profile]:
@@ -333,7 +336,13 @@ def collect_profiles(db, since_iso: str, ignored_hosts: Optional[Set[str]] = Non
             p = profiles[ip] = Profile(ip)
         return p
 
+    def reported(host: str) -> bool:
+        return host not in ignored and not trusted.match(host)
+
     window = {"timestamp": {"$gte": since_iso}}
+    if trusted:
+        seen = db["logs"].aggregate([{"$match": window}, {"$group": {"_id": "$ip"}}], allowDiskUse=True)
+        window.update(trusted.log_filter([row["_id"] for row in seen]))
 
     for row in db["logs"].aggregate([
         {"$match": window},
@@ -409,9 +418,9 @@ def collect_profiles(db, since_iso: str, ignored_hosts: Optional[Set[str]] = Non
                 if not is_trivial(norm) and norm not in p.commands and len(p.commands) < MAX_TOKENS_PER_KIND:
                     p.commands[norm] = _clip(action, 500)
             urls, hosts, ips = extract_iocs(action, ip)
-            urls = {u for u in urls if _url_host(u) not in ignored}
-            hosts -= ignored
-            ips -= ignored
+            urls = {u for u in urls if reported(_url_host(u))}
+            hosts = {h for h in hosts if reported(h)}
+            ips = {i for i in ips if reported(i)}
             llm = {h for h in hosts if _llm_host(h)}
             if llm:
                 p.llm.update(llm)
@@ -1247,7 +1256,7 @@ def rebuild_campaigns(db, now: Optional[datetime] = None) -> Dict:
     now = now or datetime.now(timezone.utc)
     started = time.monotonic()
     since = _utc_iso(now - timedelta(days=lookback_days()))
-    profiles = collect_profiles(db, since, _sensor_hosts(db))
+    profiles = collect_profiles(db, since, _sensor_hosts(db), trusted_ips.load(db))
     clusters, shared, graph = cluster(profiles)
     n = len(profiles)
 

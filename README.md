@@ -39,6 +39,7 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 - **Zero-trust by default** : Every sensor talks to the manager over mTLS (ECDSA P-384), enrolled with one-time tokens.
 - **Unique decoys** : Each sensor draws its own accounts, hostname, web page and FTP ports, so no two sensors share a fingerprint.
 - **Rule-based scoring** : 23 YAML detection rules rate each IP from 0 to 100 (benign · suspicious · malicious).
+- **Trusted IPs** : List your own scanners and monitoring tools with the `trusted` manager command. They raise no alert and get no score, and their logs stay searchable.
 - **Campaign clustering** : Links IPs that share a payload host, a shell script, a toolkit fingerprint or a credential dictionary into campaigns, explains why they are linked, tracks how they grow and merge, flags known frameworks such as ARTEX, and raises the score of an IP whose campaign already counts a malicious member.
 - **Inspektor AI** : Optional threat analyst on Amazon Bedrock + LangChain; chat with your hive, export PDF briefings, browse the skills it follows. Enabled at install or later with the `inspektor` manager command, using a Bedrock API key.
 - **Investigation dashboard** : Attacker profiles with shell session replay and extracted IOCs, campaign pages, keyboard-driven alert triage, server-side search with logical operators, GeoIP map, fleet health, STIX 2.1 export and a `Ctrl/⌘+K` command palette.

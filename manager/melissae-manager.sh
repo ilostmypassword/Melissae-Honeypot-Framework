@@ -481,6 +481,11 @@ cmd_help() {
     echo -e "  ${CYAN}campaigns${RESET} [rebuild]          Show attacker campaigns, or re-run the clustering now"
     echo -e "  ${CYAN}events${RESET} [count]               Show recent events (default: 20)"
     echo
+    echo -e "${BOLD}${WHITE}TRUSTED IPS${RESET}"
+    echo -e "  ${CYAN}trusted${RESET}                      List the addresses that never raise alerts"
+    echo -e "  ${CYAN}trusted add${RESET} <ip|range> [comment]  Trust an address or a range (CIDR)"
+    echo -e "  ${CYAN}trusted remove${RESET} <ip|range>    Stop trusting it"
+    echo
     echo -e "${BOLD}${WHITE}MANAGEMENT${RESET}"
     echo -e "  ${CYAN}install${RESET}                      Install manager and initialize PKI"
     echo -e "  ${CYAN}inspektor${RESET}                    Enable/disable or reconfigure the AI threat analyst"
@@ -1111,6 +1116,8 @@ from pymongo import MongoClient
 from datetime import datetime, timezone
 import re
 import sys
+sys.path.insert(0, 'scripts')
+import trusted_ips
 try:
     client = MongoClient(__import__('os').environ['MELISSAE_MONGO_URI'], serverSelectionTimeoutMS=2000)
     db = client['melissae']
@@ -1123,6 +1130,7 @@ try:
     unique_ips = next(db.logs.aggregate([{'\$group': {'_id': '\$ip'}}, {'\$count': 'n'}], allowDiskUse=True), {}).get('n', 0)
     ip_pipeline = [{'\$group': {'_id': '\$ip', 'count': {'\$sum': 1}}}, {'\$sort': {'count': -1}}, {'\$limit': 5}]
     top_ips = list(db.logs.aggregate(ip_pipeline))
+    trusted = trusted_ips.load(db)
     sensors = db.sensors.count_documents({})
     print(f'TOTAL:{total}')
     print(f'TODAY:{today_count}')
@@ -1131,7 +1139,7 @@ try:
     for p in by_proto:
         print(f'PROTO|{clean(p[\"_id\"])}|{p[\"count\"]}')
     for ip in top_ips:
-        print(f'TOP_IP|{clean(ip[\"_id\"])}|{ip[\"count\"]}')
+        print(f'TOP_IP|{clean(ip[\"_id\"])}|{ip[\"count\"]}|{\"trusted\" if trusted.match(ip[\"_id\"]) else \"\"}')
 except Exception as e:
     print(f'ERROR:{e}')
     sys.exit(1)
@@ -1161,10 +1169,10 @@ except Exception as e:
     done
     echo
 
-    echo -e "${BOLD}${WHITE}   TOP ATTACKERS${RESET}"
+    echo -e "${BOLD}${WHITE}   MOST ACTIVE IPS${RESET}"
     echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
-    echo "$mongo_stats" | grep "^TOP_IP|" | while IFS='|' read -r _ ip count; do
-        printf "   %-39s %s events\n" "$ip" "$count"
+    echo "$mongo_stats" | grep "^TOP_IP|" | while IFS='|' read -r _ ip count trusted; do
+        printf "   %-39s %s events ${GREEN}%s${RESET}\n" "$ip" "$count" "$trusted"
     done
     echo
 }
@@ -1254,6 +1262,67 @@ for c in db.campaigns.find({}, {'name': 1, 'size': 1, 'stage': 1, 'last_seen': 1
         [ -n "${meta_err:-}" ] && echo -e "   ${RED}Last error: ${meta_err}${RESET}"
     }
     echo
+}
+
+_trusted_ips() {
+    MONGO_URI="$(_mongo_uri)" python3 "$WORKING_DIRECTORY/scripts/trusted_ips.py" "$@"
+}
+
+_trusted_list() {
+    local entries
+    if ! entries=$(_trusted_ips list 2>/dev/null); then
+        error "Cannot reach MongoDB. Is the manager started?"
+        return 1
+    fi
+    echo
+    echo -e "${BOLD}${WHITE}   TRUSTED IPS${RESET}"
+    echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
+    if [ -z "$entries" ]; then
+        echo -e "   ${DIM}No trusted address yet. Add one with: trusted add <ip|range> [comment]${RESET}"
+    else
+        printf "   ${DIM}%-43s %-12s %s${RESET}\n" "ADDRESS" "ADDED" "COMMENT"
+        while IFS='|' read -r entry added comment; do
+            printf "   %-43s ${DIM}%-12s${RESET} %s\n" "$entry" "$added" "$comment"
+        done <<< "$entries"
+    fi
+    echo
+}
+
+cmd_trusted() {
+    local action=${1:-list} out
+    [ $# -gt 0 ] && shift
+    case "$action" in
+        list|ls)    _trusted_list; return ;;
+        add)        ;;
+        remove|rm)  action="remove" ;;
+        *)          warn "Usage: trusted [list | add <ip|range> [comment] | remove <ip|range>]"; return 1 ;;
+    esac
+    if [ -z "${1:-}" ]; then
+        warn "Usage: trusted $action <ip|range>$([ "$action" = "add" ] && echo ' [comment]')"
+        return 1
+    fi
+
+    if [ "$action" = "add" ]; then
+        if ! out=$(_trusted_ips impact "$1"); then
+            error "$out"
+            return 1
+        fi
+        if [ -n "$out" ]; then
+            warn "This deletes what this address already triggered: $out. Its logs are kept."
+            local confirm
+            read -r -p "Continue? [y/N]: " confirm
+            if [[ ! "$confirm" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+                info "Cancelled"
+                return 0
+            fi
+        fi
+    fi
+
+    if ! out=$(_trusted_ips "$action" "$@"); then
+        error "$out"
+        return 1
+    fi
+    success "$out"
 }
 
 cmd_events() {
@@ -1571,7 +1640,7 @@ $cmd"
 }
 
 main_loop() {
-    print_banner
+    [ $# -eq 0 ] && print_banner
 
     if [ -t 0 ]; then
         bind 'set show-all-if-ambiguous on' 2>/dev/null
@@ -1579,22 +1648,27 @@ main_loop() {
     fi
 
     while true; do
-        local prompt
-        prompt=$(get_prompt)
+        local args
+        if [ $# -gt 0 ]; then
+            args=("$@")
+        else
+            local prompt
+            prompt=$(get_prompt)
 
-        if ! read -e -p "$prompt" input; then
-            echo
-            break
+            if ! read -e -p "$prompt" input; then
+                echo
+                break
+            fi
+
+            [ -n "$input" ] && history -s "$input"
+
+            read -ra args <<< "$input"
         fi
-
-        [ -n "$input" ] && history -s "$input"
-
-        read -ra args <<< "$input"
         local cmd=${args[0]:-}
         local params=("${args[@]:1}")
 
         case "$cmd" in
-            ""|"#"*)        continue ;;
+            ""|"#"*)        [ $# -gt 0 ] && return 0; continue ;;
             help|h|\?)      cmd_help ;;
             status|st)      cmd_status ;;
             start)          cmd_start ;;
@@ -1613,6 +1687,7 @@ main_loop() {
             threats)        cmd_threats ;;
             campaigns)      cmd_campaigns "${params[@]}" ;;
             events)         cmd_events "${params[@]}" ;;
+            trusted)        cmd_trusted "${params[@]}" ;;
             install)        cmd_install ;;
             inspektor)      cmd_inspektor ;;
             destroy)        cmd_destroy ;;
@@ -1620,9 +1695,11 @@ main_loop() {
             banner)         print_banner ;;
             version|ver)    echo -e "${DIM}Melissae Manager v${VERSION}${RESET}" ;;
             exit|quit|q)    echo -e "${DIM}Goodbye.${RESET}"; break ;;
-            *)              error "Unknown command: $cmd"; echo -e "${DIM}Type 'help' for available commands${RESET}" ;;
+            *)              error "Unknown command: $cmd"; echo -e "${DIM}Type 'help' for available commands${RESET}"; (exit 127) ;;
         esac
+        local status=$?
+        [ $# -gt 0 ] && return "$status"
     done
 }
 
-main_loop
+main_loop "$@"

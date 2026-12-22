@@ -55,8 +55,8 @@ services:
 
   melissae_inspektor:
     build:
-      context: ./inspektor
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: inspektor/Dockerfile
     container_name: melissae_inspektor
     restart: unless-stopped
     profiles: ["inspektor"]
