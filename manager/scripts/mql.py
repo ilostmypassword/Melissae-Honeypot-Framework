@@ -10,6 +10,7 @@ _FIELD_GETTERS = {
     "port":       lambda log: log.get("port", ""),
     "date":       lambda log: log.get("date", ""),
     "user":       lambda log: log.get("user", ""),
+    "password":   lambda log: log.get("password", ""),
     "user-agent": lambda log: log.get("user-agent", ""),
     "path":       lambda log: log.get("path", ""),
     "cve":        lambda log: log.get("cve", ""),
@@ -56,7 +57,7 @@ def _is_full_ip(value: str) -> bool:
         return False
 
 
-_TEXT_FIELDS = ("protocol", "action", "ip", "date", "hour", "timestamp", "user",
+_TEXT_FIELDS = ("protocol", "action", "ip", "date", "hour", "timestamp", "user", "password",
                 "user-agent", "path", "cve", "sensor_id", "kind")
 _NUMERIC_FIELDS = ("port", "status")
 _SEARCHABLE_FIELDS = _TEXT_FIELDS + _NUMERIC_FIELDS
@@ -251,7 +252,7 @@ def compile_query(query: str) -> Tuple:
 _MATCH_NOTHING = {"_id": {"$in": []}}
 _MONGO_FIELDS = {
     "protocol": "protocol", "action": "action", "ip": "ip", "date": "date",
-    "user": "user", "user-agent": "user-agent", "path": "path", "cve": "cve", "kind": "kind",
+    "user": "user", "password": "password", "user-agent": "user-agent", "path": "path", "cve": "cve", "kind": "kind",
     "sensor": "sensor_id", "sensor_id": "sensor_id",
 }
 

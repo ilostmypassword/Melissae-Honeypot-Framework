@@ -18,16 +18,17 @@ export default function RankedList({ items, onSelect, renderLabel, accent = '#7f
             <span className="text-xs font-mono text-text-secondary w-12 text-right shrink-0">{formatNumber(r.count)}</span>
           </>
         )
-        return onSelect ? (
+        const key = r.key ?? String(r.value)
+        return onSelect && r.searchable !== false ? (
           <button
-            key={String(r.value)}
+            key={key}
             onClick={() => onSelect(r)}
             className="w-full flex items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-surface-hover/50 transition-colors"
           >
             {content}
           </button>
         ) : (
-          <div key={String(r.value)} className="flex items-center gap-3 px-2 py-1.5">{content}</div>
+          <div key={key} className="flex items-center gap-3 px-2 py-1.5">{content}</div>
         )
       })}
     </div>

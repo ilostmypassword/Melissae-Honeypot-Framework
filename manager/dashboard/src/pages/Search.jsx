@@ -4,11 +4,12 @@ import { fetchLogs, logsExportUrl, searchLogs } from '../api'
 import { ProtocolTag } from '../components/Tags'
 import PageTabs from '../components/PageTabs'
 import IpLink from '../components/IpLink'
+import Password from '../components/Password'
 import { useScope } from '../context/ScopeContext'
 import { formatLogTimestampUTC, formatNumber, mqlTerm, rowLink } from '../utils'
 
 const PAGE_SIZES = [50, 100, 250, 500]
-const FIELDS = ['protocol', 'ip', 'action', 'user', 'path', 'user-agent', 'status', 'kind', 'cve', 'port', 'date', 'hour', 'sensor']
+const FIELDS = ['protocol', 'ip', 'action', 'user', 'password', 'path', 'user-agent', 'status', 'kind', 'cve', 'port', 'date', 'hour', 'sensor']
 const REFINABLE = new Set([...FIELDS, 'sensor_id'])
 const EXAMPLES = [
   'protocol:ssh AND action:successful AND NOT kind:command',
@@ -18,7 +19,8 @@ const EXAMPLES = [
   'action:wget OR action:curl',
 ]
 const OPTIONAL_COLUMNS = [
-  { key: 'user', label: 'User' },
+  { key: 'user', label: 'User', className: 'max-w-[220px] truncate' },
+  { key: 'password', label: 'Password', className: 'max-w-[220px] truncate' },
   { key: 'path', label: 'Path', className: 'max-w-[220px] truncate' },
   { key: 'user-agent', label: 'User-Agent', className: 'max-w-[220px] truncate' },
   { key: 'cve', label: 'CVE', className: 'text-verdict-malicious font-semibold' },
@@ -98,7 +100,7 @@ export default function Search() {
   const total = result?.total || 0
   const pages = Math.max(1, Math.min(Math.ceil(total / pageSize), maxPage + 1))
   const columns = useMemo(
-    () => OPTIONAL_COLUMNS.filter(c => rows.some(r => String(r[c.key] ?? '').trim())),
+    () => OPTIONAL_COLUMNS.filter(c => rows.some(r => String(r[c.key] ?? '').trim() || (c.key === 'password' && c.key in r))),
     [rows],
   )
   const terms = result?.terms || []
@@ -219,7 +221,9 @@ export default function Search() {
                       <td className="px-3 py-2 whitespace-nowrap"><IpLink ip={r.ip} trusted={r.trusted} /></td>
                       {columns.map(c => (
                         <td key={c.key} className={`px-3 py-2 text-text-secondary ${c.className || ''}`} title={r[c.key] || ''}>
-                          <Highlight text={r[c.key]} terms={terms} />
+                          {c.key === 'password' && c.key in r && !r.password.trim()
+                            ? <Password value={r.password} />
+                            : <Highlight text={r[c.key]} terms={terms} />}
                         </td>
                       ))}
                       <td className="px-3 py-2 text-text-primary break-all"><Highlight text={r.action} terms={terms} /></td>
@@ -232,8 +236,8 @@ export default function Search() {
                               <Fragment key={k}>
                                 <dt className="text-text-muted font-mono">{k}</dt>
                                 <dd className="group text-text-primary font-mono break-all whitespace-pre-wrap">
-                                  {typeof v === 'object' ? JSON.stringify(v) : String(v)}
-                                  {REFINABLE.has(k) && String(v ?? '').trim() && (
+                                  {k === 'password' ? <Password value={v} /> : typeof v === 'object' ? JSON.stringify(v) : String(v)}
+                                  {REFINABLE.has(k) && !mqlTerm(k, v).endsWith(':') && (
                                     <span className="ml-2 inline-flex gap-1 align-middle font-sans opacity-60 group-hover:opacity-100 focus-within:opacity-100">
                                       <button className="btn-row !py-0" onClick={() => refine(k, v, false)} title={`Only events with this ${k}`}>Only</button>
                                       <button className="btn-row !py-0" onClick={() => refine(k, v, true)} title={`Hide events with this ${k}`}>Exclude</button>

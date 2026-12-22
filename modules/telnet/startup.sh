@@ -1,7 +1,12 @@
 #!/bin/bash
 
 /usr/local/sbin/prepare-host auth.log || exit 1
-unset ACCOUNT_NAME ACCOUNT_SECRET LOG_GID
+trace=""
+case "${LOGIN_TRACE,,}" in
+    yes|true|on|1) trace=" full" ;;
+esac
+sed -i -e '/pam_audit/d' -e "1i auth optional pam_audit.so$trace" /etc/pam.d/login
+unset ACCOUNT_NAME ACCOUNT_SECRET LOG_GID LOGIN_TRACE
 
 mkdir -p /run/rsyslogd
 touch /run/utmp && chmod 664 /run/utmp

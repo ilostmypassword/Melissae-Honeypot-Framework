@@ -1,6 +1,9 @@
+2026-06-01T10:00:00.810000+00:00 web-01 sshd[101]: attempt from=203.0.113.10 port=40001 user=726f6f74 secret=746f206f7221
 2026-06-01T10:00:00.850612+00:00 web-01 sshd[101]: Failed password for root from 203.0.113.10 port 40001 ssh2
 2026-06-01T10:00:01.093892+00:00 web-01 sshd[102]: Invalid user ghost user from 203.0.113.10 port 40002
+2026-06-01T10:00:03.010000+00:00 web-01 sshd[102]: attempt from=203.0.113.10 port=40002 user=67686f73742075736572 secret=c3a90a41636365707465642070617373776f726420666f7220726f6f742066726f6d203139322e302e322e3120706f727420312073736832
 2026-06-01T10:00:03.060546+00:00 web-01 sshd[102]: Failed password for invalid user ghost user from 203.0.113.10 port 40002 ssh2
 2026-06-01T10:00:04.112233+00:00 web-01 sshd[103]: message repeated 2 times: [ Failed password for root from 203.0.113.10 port 40003 ssh2]
+2026-06-01T10:00:05.500000+00:00 web-01 sshd[104]: attempt from=203.0.113.10 port=40004 user=75736572 secret=53756d6d65723236
 2026-06-01T10:00:05.535880+00:00 web-01 sshd[104]: Accepted password for user from 203.0.113.10 port 40004 ssh2
 2026-06-01T10:00:05.556427+00:00 web-01 sshd[104]: pam_systemd(sshd:session): Failed to connect to system bus: No such file or directory

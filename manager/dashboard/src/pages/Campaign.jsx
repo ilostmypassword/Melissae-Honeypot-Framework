@@ -4,6 +4,7 @@ import { fetchCampaign, fetchInspektorStatus, fetchThreats } from '../api'
 import { useInspektor } from '../context/InspektorContext'
 import IpLink from '../components/IpLink'
 import { useDocumentTitle } from '../hooks'
+import { passwordText } from '../components/Password'
 import RankedList from '../components/RankedList'
 import { ProtocolTag, SeverityTag, VerdictTag } from '../components/Tags'
 import { Empty, IocPanel, Section } from '../components/Panels'
@@ -339,12 +340,17 @@ function Header({ data }) {
 }
 
 
+function evidenceValue(e) {
+  const text = e.display || e.value
+  return typeof e.password === 'string' ? `${text} / ${passwordText(e.password)}` : text
+}
+
 function groupEvidence(evidence) {
   const rows = []
   const weak = {}
   for (const e of evidence) {
     if (e.strength !== 'weak') {
-      rows.push({ ...e, key: `${e.kind}:${e.value}`, text: e.display || e.value })
+      rows.push({ ...e, key: `${e.kind}:${e.value}:${e.password ?? ''}`, text: evidenceValue(e) })
       continue
     }
     const group = weak[e.kind]

@@ -1,6 +1,8 @@
 Mon Jun  1 10:01:00 2026 [pid 27] CONNECT: Client "203.0.113.20"
 Mon Jun  1 10:01:00 2026 [pid 27] FTP response: Client "203.0.113.20", "220 FTP server ready."
+Mon Jun  1 10:01:00 2026 [pid 26] attempt from=203.0.113.20 user=6261636b7570 secret=
 Mon Jun  1 10:01:01 2026 [pid 26] [backup] FAIL LOGIN: Client "203.0.113.20"
+Mon Jun  1 10:01:04 2026 [pid 26] attempt from=203.0.113.20 user=7368617265 secret=436c69656e7420223139322e302e322e3122
 Mon Jun  1 10:01:04 2026 [pid 26] [share] OK LOGIN: Client "203.0.113.20"
 Mon Jun  1 10:01:05 2026 [pid 27] [share] FTP command: Client "203.0.113.20", "PASV"
 Mon Jun  1 10:01:05 2026 [pid 27] [share] FTP command: Client "203.0.113.20", "LIST"

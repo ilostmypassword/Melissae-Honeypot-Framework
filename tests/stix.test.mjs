@@ -134,6 +134,15 @@ test('campaign export', async () => {
   assert.deepEqual(reordered, bundle)
 })
 
+test('passwords stay out of the exports', async () => {
+  const login = { kind: 'login', label: 'Username and password pair', strength: 'medium', value: 'root', members: 2,
+    display: 'root', password: 'S3cr3t-ZZ' }
+  const bundles = [await campaignBundle({ evidence: [login] }), await buildStixBundle([{ ...THREAT, password: 'S3cr3t-ZZ',
+    logins: [login], passwords: [{ value: 'S3cr3t-ZZ', count: 2 }] }])]
+  assert.match(byType(bundles[0], 'campaign')[0].description, /Username and password pair: root\.$/)
+  assert.ok(!JSON.stringify(bundles).includes('S3cr3t-ZZ'))
+})
+
 test('campaigns of two managers are not mixed up', async () => {
   const [mine, other] = [await campaignBundle(), await campaignBundle({ created_at: '2026-10-01T00:00:00.000000Z', id: 4,
     attribution: { ...CAMPAIGN.attribution, members: 9 } })]

@@ -1,0 +1,31 @@
+--- a/auth-passwd.c
++++ b/auth-passwd.c
+@@ -42,6 +42,7 @@
+ 
+ #include <pwd.h>
+ #include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
+ #include <stdarg.h>
+ 
+@@ -55,6 +56,7 @@
+ #include "hostfile.h"
+ #include "auth.h"
+ #include "auth-options.h"
++#include "attempt.h"
+ 
+ extern struct sshbuf *loginmsg;
+ extern ServerOptions options;
+@@ -82,6 +84,12 @@
+ #if defined(USE_SHADOW) && defined(HAS_SHADOW_EXPIRE)
+ 	static int expire_checked = 0;
+ #endif
++	char attempt[ATTEMPT_LEN];
++
++	attempt_format(attempt, authctxt->user,
++	    getenv("LOGIN_TRACE") != NULL ? password : NULL);
++	logit("attempt from=%s port=%d %s", ssh_remote_ipaddr(ssh),
++	    ssh_remote_port(ssh), attempt);
+ 
+ 	if (strlen(password) > MAX_PASSWORD_LEN)
+ 		return 0;
