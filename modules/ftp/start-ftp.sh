@@ -13,7 +13,10 @@ if [[ ! "$account" =~ ^[a-z][a-z0-9_-]{0,31}$ ]] || [ -z "$secret" ]; then
     echo "start-ftp: ACCOUNT_NAME/ACCOUNT_SECRET missing or invalid" >&2
     exit 1
 fi
-id "$account" >/dev/null 2>&1 || useradd -M -d "/home/vsftpd/$account" -s /bin/false "$account"
+if ! id "$account" >/dev/null 2>&1; then
+    getent group "$account" >/dev/null && groupdel "$account"
+    useradd -M -d "/home/vsftpd/$account" -s /bin/false "$account"
+fi
 printf '%s:%s\n' "$account" "$secret" | chpasswd
 mkdir -p "/home/vsftpd/$account"
 chown "$account:$account" "/home/vsftpd/$account"

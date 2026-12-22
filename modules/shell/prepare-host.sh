@@ -13,8 +13,16 @@ if [ "$log_gid" -gt 0 ] && [ -w /etc/group ]; then
 fi
 
 if [ -n "$account" ] && [ -n "$secret" ] && [ -w /etc/passwd ]; then
-    id "$account" >/dev/null 2>&1 || useradd -m -s /bin/bash "$account"
-    printf '%s:%s\n' "$account" "$secret" | chpasswd
+    uid=$(id -u "$account" 2>/dev/null || echo 0)
+    if [ "$uid" -gt 0 ] && [ "$uid" -lt 1000 ]; then
+        userdel "$account"
+    fi
+    if ! id "$account" >/dev/null 2>&1; then
+        getent group "$account" >/dev/null && groupdel "$account"
+        useradd -m -s /bin/bash "$account"
+    fi
+    printf '%s:%s\n' "$account" "$secret" | chpasswd \
+        || echo "prepare-host: the decoy account $account has no password, logins will fail" >&2
     home=$(getent passwd "$account" | cut -d: -f6)
     if [ -n "$home" ] && [ ! -d "$home" ]; then
         cp -a /etc/skel "$home" && chown -R "$account:$account" "$home" && chmod 0750 "$home"

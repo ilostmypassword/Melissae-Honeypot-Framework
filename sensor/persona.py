@@ -5,6 +5,7 @@ import argparse
 import html
 import ipaddress
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -35,7 +36,8 @@ FTP_ACCOUNTS: Tuple[Tuple[str, str], ...] = (
     ("ftpadmin", "ftpadmin"), ("data", "data123"), ("share", "share123"), ("transfer", "transfer"),
 )
 RETIRED = {("user", "admin"), ("admin", "telnet"), ("ftpuser", "ftppass")}
-RESERVED_USERS = {"root", "ubuntu", "syslog", "daemon", "nobody", "sshd", "www-data", "ftp-data"}
+RESERVED_USERS = {"root", "ubuntu", "syslog", "daemon", "nobody", "sshd", "www-data", "ftp-data",
+                  "adm", "tty", "utmp", "shadow"}
 
 _ROLES = ("web", "app", "api", "db", "backup", "files", "mail", "git", "ci", "mon", "proxy", "dev",
           "prod", "stage", "vpn", "nas", "cloud", "node")
@@ -161,6 +163,19 @@ def read_env(path: Path) -> Tuple[List[str], Dict[str, str]]:
                 value = value[1:-1]
             values[key.strip()] = value
     return lines, values
+
+
+def changed_by_compose(lines: List[str]) -> List[str]:
+    keys = []
+    for line in lines:
+        key, _, raw = line.partition("=")
+        key, raw = key.strip(), raw.strip()
+        if key not in ("SHELL_PASSWORD", "FTP_PASSWORD") or re.fullmatch(r"'[^']*'", raw):
+            continue
+        quoted = re.fullmatch(r'"[^"]*"', raw)
+        if re.search(r"\$[A-Za-z_{$]", raw) or ("\\" in raw if quoted else re.search(r"\s#", raw)):
+            keys.append(key)
+    return keys
 
 
 def _quote_ok(value: str) -> bool:
@@ -360,6 +375,8 @@ def ensure(env_path: Path, web_dir: Path, log_gid: Optional[int] = None,
         updates["LOG_GID"] = str(log_gid)
     merged = {**values, **updates}
     errors = validate(merged)
+    errors += [f"{key}: Docker Compose would change this password, write it between single quotes"
+               for key in changed_by_compose(lines) if key not in updates]
     if errors:
         return merged, [], errors
     if updates:
