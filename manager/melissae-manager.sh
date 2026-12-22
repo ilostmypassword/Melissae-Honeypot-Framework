@@ -491,6 +491,12 @@ cmd_help() {
     echo -e "  ${CYAN}tokens create${RESET} <name> [expiry]  Create a token (expiry: 90d or 2030-12-31)"
     echo -e "  ${CYAN}tokens revoke${RESET} <name>         Revoke a token"
     echo
+    echo -e "${BOLD}${WHITE}NOTIFICATIONS${RESET}"
+    echo -e "  ${CYAN}webhook${RESET}                      Show where alerts are sent (Discord, Slack or JSON)"
+    echo -e "  ${CYAN}webhook set${RESET}                  Set the webhook and send a test message"
+    echo -e "  ${CYAN}webhook test${RESET}                 Send a test message"
+    echo -e "  ${CYAN}webhook off${RESET}                  Stop sending notifications"
+    echo
     echo -e "${BOLD}${WHITE}MANAGEMENT${RESET}"
     echo -e "  ${CYAN}install${RESET}                      Install manager and initialize PKI"
     echo -e "  ${CYAN}inspektor${RESET}                    Enable/disable or reconfigure the AI threat analyst"
@@ -1399,6 +1405,116 @@ cmd_tokens() {
     echo -e "   ${DIM}Authorization: Bearer <token>${RESET}"
 }
 
+WEBHOOK_ENV_KEYS="WEBHOOK_URL|WEBHOOK_FORMAT|WEBHOOK_SEVERITY|WEBHOOK_REPEAT_MINUTES"
+
+_webhook() {
+    MONGO_URI="$(_mongo_uri)" python3 "$WORKING_DIRECTORY/scripts/webhook.py" "$@"
+}
+
+_webhook_show() {
+    local out config status format host severity repeat dashboard last_success last_error
+    if [ -z "$(_env_get WEBHOOK_URL)" ]; then
+        info "No webhook configured: alerts are only visible in the dashboard. Add one with: webhook set"
+        return 0
+    fi
+    out=$(_webhook show)
+    config=$(sed -n 1p <<< "$out")
+    status=$(sed -n 2p <<< "$out")
+    if [[ "$config" != *"|"* ]]; then
+        error "$config"
+        return 1
+    fi
+    IFS='|' read -r format host severity repeat dashboard <<< "$config"
+    echo
+    echo -e "${BOLD}${WHITE}   WEBHOOK${RESET}"
+    echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
+    printf "   ${DIM}%-16s${RESET} %s\n" "Sent to" "$host ($format)"
+    printf "   ${DIM}%-16s${RESET} %s\n" "Alerts" "$severity severity$([ "$severity" = "critical" ] || echo ' and above')"
+    printf "   ${DIM}%-16s${RESET} %s\n" "Same rule and IP" "one message, then a pause of $repeat"
+    printf "   ${DIM}%-16s${RESET} %s\n" "Links open" "${dashboard:-no link, set DASHBOARD_URL in .env}"
+    if [[ "$status" == *"|"* ]]; then
+        IFS='|' read -r last_success last_error <<< "$status"
+        printf "   ${DIM}%-16s${RESET} %s\n" "Last message" "${last_success:-none yet}"
+        [ -z "$last_error" ] || printf "   ${DIM}%-16s${RESET} ${RED}%s${RESET}\n" "Last error" "$last_error"
+    else
+        warn "Cannot read the delivery status: $status"
+    fi
+    echo
+}
+
+_webhook_set() {
+    local url format severity detected out answer
+    echo
+    info "Paste the webhook URL (Discord, Slack, or any endpoint that accepts JSON). It stays hidden."
+    read -r -s -p "Webhook URL: " url || { echo; return 1; }
+    echo
+    if ! out=$(WEBHOOK_URL="$url" _webhook check); then
+        error "$out"
+        return 1
+    fi
+    url=$(sed -n 1p <<< "$out")
+    detected=$(sed -n 2p <<< "$out")
+    if [[ "$url" == http://* ]]; then
+        warn "This URL is not encrypted (http): alerts can be read on the network"
+    fi
+    while true; do
+        read -r -p "Format: discord, slack or json [${detected}]: " format || { echo; return 1; }
+        format=${format:-$detected}
+        format=${format,,}
+        [[ "$format" =~ ^(discord|slack|json)$ ]] && break
+        warn "Choose discord, slack or json"
+    done
+    while true; do
+        read -r -p "Lowest severity to send: low, medium, high or critical [high]: " severity || { echo; return 1; }
+        severity=${severity:-high}
+        severity=${severity,,}
+        [[ "$severity" =~ ^(low|medium|high|critical)$ ]] && break
+        warn "Choose low, medium, high or critical"
+    done
+
+    info "Sending a test message..."
+    if out=$(WEBHOOK_URL="$url" WEBHOOK_FORMAT="$format" WEBHOOK_SEVERITY="$severity" _webhook test); then
+        success "Test message sent"
+    else
+        error "The test message was not delivered: $out"
+        read -r -p "Save this webhook anyway? [y/N]: " answer
+        if [[ ! "$answer" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+            info "Nothing changed"
+            return 1
+        fi
+    fi
+
+    printf '%s\n' "WEBHOOK_URL=$url" "WEBHOOK_FORMAT=$format" "WEBHOOK_SEVERITY=$severity" \
+        | _env_write_filtered "WEBHOOK_URL|WEBHOOK_FORMAT|WEBHOOK_SEVERITY" || return 1
+    _webhook reset >/dev/null || warn "MongoDB is not running: the previous delivery status was kept"
+    success "Webhook saved to .env (chmod 600). Notifications start with the next alert."
+}
+
+cmd_webhook() {
+    local out
+    case "${1:-show}" in
+        show|status)  _webhook_show ;;
+        set)          _webhook_set ;;
+        test)
+            if ! out=$(_webhook test); then
+                error "$out"
+                return 1
+            fi
+            success "Test message sent"
+            ;;
+        off|remove|rm)
+            if [ -z "$(_env_get WEBHOOK_URL)" ]; then
+                info "No webhook configured"
+                return 0
+            fi
+            _env_unset "$WEBHOOK_ENV_KEYS" || return 1
+            _webhook reset >/dev/null 2>&1
+            success "Webhook removed: nothing will be sent"
+            ;;
+        *)  warn "Usage: webhook [set | test | off]"; return 1 ;;
+    esac
+}
+
 cmd_events() {
     local count=${1:-20}
     if ! _validate_int "$count"; then
@@ -1763,6 +1879,7 @@ main_loop() {
             events)         cmd_events "${params[@]}" ;;
             trusted)        cmd_trusted "${params[@]}" ;;
             tokens)         cmd_tokens "${params[@]}" ;;
+            webhook)        cmd_webhook "${params[@]}" ;;
             install)        cmd_install ;;
             inspektor)      cmd_inspektor ;;
             destroy)        cmd_destroy ;;

@@ -505,6 +505,7 @@ def _ensure_indexes(db) -> None:
         db["alerts"].create_index("status")
         db["alerts"].create_index("severity")
         db["alerts"].create_index([("created_at", -1)])
+        db["alerts"].create_index("detected_at")
         db["alerts"].create_index("expires_at", expireAfterSeconds=0)
     except PyMongoError:
         pass
