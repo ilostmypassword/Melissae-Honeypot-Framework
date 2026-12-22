@@ -2,6 +2,7 @@
 !api/api.py
 !scripts/mql.py
 !scripts/trusted_ips.py
+!scripts/api_tokens.py
 !inspektor/*.py
 !inspektor/*.txt
 !inspektor/config.yml

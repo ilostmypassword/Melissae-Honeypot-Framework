@@ -12,6 +12,7 @@ RUN adduser --disabled-password --gecos "" apiuser
 COPY api/api.py /app/api.py
 COPY scripts/mql.py /app/mql.py
 COPY scripts/trusted_ips.py /app/trusted_ips.py
+COPY scripts/api_tokens.py /app/api_tokens.py
 COPY inspektor/skill_catalog.py /app/skill_catalog.py
 
 RUN chown -R apiuser:apiuser /app
