@@ -486,6 +486,11 @@ cmd_help() {
     echo -e "  ${CYAN}trusted add${RESET} <ip|range> [comment]  Trust an address or a range (CIDR)"
     echo -e "  ${CYAN}trusted remove${RESET} <ip|range>    Stop trusting it"
     echo
+    echo -e "${BOLD}${WHITE}API TOKENS${RESET}"
+    echo -e "  ${CYAN}tokens${RESET}                       List the read-only tokens given to other tools"
+    echo -e "  ${CYAN}tokens create${RESET} <name> [expiry]  Create a token (expiry: 90d or 2030-12-31)"
+    echo -e "  ${CYAN}tokens revoke${RESET} <name>         Revoke a token"
+    echo
     echo -e "${BOLD}${WHITE}MANAGEMENT${RESET}"
     echo -e "  ${CYAN}install${RESET}                      Install manager and initialize PKI"
     echo -e "  ${CYAN}inspektor${RESET}                    Enable/disable or reconfigure the AI threat analyst"
@@ -1325,6 +1330,75 @@ cmd_trusted() {
     success "$out"
 }
 
+_api_tokens() {
+    MONGO_URI="$(_mongo_uri)" python3 "$WORKING_DIRECTORY/scripts/api_tokens.py" "$@"
+}
+
+_tokens_list() {
+    local entries
+    if ! entries=$(_api_tokens list 2>/dev/null); then
+        error "Cannot reach MongoDB. Is the manager started?"
+        return 1
+    fi
+    echo
+    echo -e "${BOLD}${WHITE}   API TOKENS${RESET} ${DIM}(read-only, times in UTC)${RESET}"
+    echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
+    if [ -z "$entries" ]; then
+        echo -e "   ${DIM}No token yet. Create one with: tokens create <name> [expiry]${RESET}"
+    else
+        printf "   ${DIM}%-24s %-18s %-18s %s${RESET}\n" "NAME" "CREATED" "LAST USED" "EXPIRES"
+        while IFS='|' read -r name created expires used state; do
+            printf "   %-24s ${DIM}%-18s${RESET} %-18s %s ${RED}%s${RESET}\n" "$name" "$created" "$used" "$expires" "$state"
+        done <<< "$entries"
+    fi
+    echo
+}
+
+cmd_tokens() {
+    local action=${1:-list} out
+    [ $# -gt 0 ] && shift
+    case "$action" in
+        list|ls)        _tokens_list; return ;;
+        create|add)     action="create" ;;
+        revoke|rm)      action="revoke" ;;
+        *)              warn "Usage: tokens [list | create <name> [expiry] | revoke <name>]"; return 1 ;;
+    esac
+    if [ -z "${1:-}" ] || [ $# -gt 2 ] || { [ "$action" = "revoke" ] && [ $# -gt 1 ]; }; then
+        warn "Usage: tokens $action <name>$([ "$action" = "create" ] && echo ' [expiry: 90d or 2030-12-31]')"
+        return 1
+    fi
+
+    if [ "$action" = "revoke" ]; then
+        if ! out=$(_api_tokens check "$1"); then
+            error "$out"
+            return 1
+        fi
+        warn "The tool that uses '$1' will lose access immediately. This cannot be undone."
+        local confirm
+        read -r -p "Continue? [y/N]: " confirm
+        if [[ ! "$confirm" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+            info "Cancelled"
+            return 0
+        fi
+    fi
+
+    if ! out=$(_api_tokens "$action" "$@"); then
+        error "$out"
+        return 1
+    fi
+    if [ "$action" = "revoke" ]; then
+        success "Token '$1' revoked"
+        return 0
+    fi
+    success "Token '$1' created (expires: ${out#*|})"
+    echo
+    echo "   ${out%%|*}"
+    echo
+    warn "Copy it now: it is not stored and will not be shown again."
+    echo -e "   ${DIM}Read https://<manager>/api/v1/threats, /attackers/<ip> or /campaigns with this header:${RESET}"
+    echo -e "   ${DIM}Authorization: Bearer <token>${RESET}"
+}
+
 cmd_events() {
     local count=${1:-20}
     if ! _validate_int "$count"; then
@@ -1688,6 +1762,7 @@ main_loop() {
             campaigns)      cmd_campaigns "${params[@]}" ;;
             events)         cmd_events "${params[@]}" ;;
             trusted)        cmd_trusted "${params[@]}" ;;
+            tokens)         cmd_tokens "${params[@]}" ;;
             install)        cmd_install ;;
             inspektor)      cmd_inspektor ;;
             destroy)        cmd_destroy ;;
