@@ -12,35 +12,35 @@ export function fleetIssues(sensors, now = Date.now()) {
   for (const a of active) {
     const h = a.last_health || {}
     if (a.status === 'unreachable') {
-      issues.push({ level: 'critical', sensor: a.sensor_id, text: `${a.sensor_id} is unreachable` })
+      issues.push({ key: `down:${a.sensor_id}`, level: 'critical', sensor: a.sensor_id, text: `${a.sensor_id} is unreachable` })
       continue
     }
     if (a.status === 'degraded') {
       issues.push({
-        level: 'warning', sensor: a.sensor_id,
+        key: `push:${a.sensor_id}`, level: 'warning', sensor: a.sensor_id,
         text: `${a.sensor_id} cannot push logs to the manager`,
       })
     }
     const pending = h.buffer?.pending_logs
     if (Number.isFinite(pending) && pending > BUFFER_WARN) {
-      issues.push({ level: 'warning', sensor: a.sensor_id, text: `${a.sensor_id} holds ${formatNumber(pending)} unsent logs` })
+      issues.push({ key: `buffer:${a.sensor_id}`, level: 'warning', sensor: a.sensor_id, text: `${a.sensor_id} holds ${formatNumber(pending)} unsent logs` })
     }
     if (h.egress_firewall?.state === 'inactive') {
-      issues.push({ level: 'critical', sensor: a.sensor_id, text: `${a.sensor_id}: egress firewall inactive, attacker shells can reach the internet` })
+      issues.push({ key: `egress:${a.sensor_id}`, level: 'critical', sensor: a.sensor_id, text: `${a.sensor_id}: egress firewall inactive, attacker shells can reach the internet` })
     }
   }
   const lastChecks = active.map(a => timestampToMs(a.last_check)).filter(Number.isFinite)
   if (active.length > 0) {
     const newest = lastChecks.length ? Math.max(...lastChecks) : NaN
     if (!Number.isFinite(newest) || now - newest > POLLER_STALE_MS) {
-      issues.push({ level: 'critical', text: 'Health poller stale: sensor status has not been refreshed for over 5 minutes' })
+      issues.push({ key: 'poller', level: 'critical', text: 'Health poller stale: sensor status has not been refreshed for over 5 minutes' })
     }
   }
   return issues
 }
 
 export default function HealthBanner({ issues }) {
-  const signature = issues.map(i => i.text).join('|')
+  const signature = issues.map(i => i.key).sort().join('|')
   const [dismissed, setDismissed] = useState(() => {
     try { return sessionStorage.getItem(DISMISS_KEY) || '' } catch { return '' }
   })

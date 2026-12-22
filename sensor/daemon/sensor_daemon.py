@@ -30,6 +30,7 @@ log = logging.getLogger('melissae-sensor')
 # Max batches drained per push cycle: 20 × 500 logs / 10s interval ≈ 1000 logs/s
 # sustained, while still yielding regularly to parsing and health reporting.
 MAX_BATCHES_PER_CYCLE = 20
+MAX_BATCH_BYTES = 3 * 1024 * 1024
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec='microseconds').replace('+00:00', 'Z')
@@ -105,13 +106,19 @@ class LogBuffer:
                     [(json.dumps(l), utc_now_iso()) for l in logs]
                 )
 
-    def fetch_batch(self, batch_size: int) -> list:
+    def fetch_batch(self, batch_size: int, max_bytes: int = MAX_BATCH_BYTES) -> list:
+        batch, size = [], 0
         with self.lock:
             cursor = self.conn.execute(
                 'SELECT id, json_payload FROM pending_logs ORDER BY id LIMIT ?',
                 (batch_size,)
             )
-            return cursor.fetchall()
+            for row in cursor:
+                size += len(row[1])
+                if batch and size > max_bytes:
+                    break
+                batch.append(row)
+        return batch
 
     def delete_ids(self, ids: list):
         if not ids:
@@ -168,6 +175,29 @@ class PushClient:
         resp = self.session.post(self.url, json=payload, timeout=self.timeout)
         resp.raise_for_status()
         return resp.json()
+
+def drain_buffer(buffer: LogBuffer, client: PushClient, batch_size: int):
+    limit = batch_size
+    for _ in range(MAX_BATCHES_PER_CYCLE):
+        batch = buffer.fetch_batch(limit)
+        if not batch:
+            return
+        try:
+            client.push_batch(batch)
+        except requests.HTTPError as e:
+            status = e.response.status_code if e.response is not None else None
+            if status not in (400, 413):
+                raise
+            if len(batch) > 1:
+                limit = max(1, len(batch) // 2)
+                continue
+            log.error(f"Log refused by the manager (HTTP {status}), dropped: {batch[0][1][:200]}")
+            buffer.delete_ids([batch[0][0]])
+            continue
+        buffer.delete_ids([row[0] for row in batch])
+        limit = min(batch_size, limit * 2)
+        yield len(batch)
+
 
 HEALTH_SOCKET_TIMEOUT = 10
 HEALTH_MAX_CONNECTIONS = 256
@@ -377,6 +407,8 @@ class HealthHandler(BaseHTTPRequestHandler):
                 parts = line.split('|', 1)
                 name = parts[0]
                 status = parts[1] if len(parts) > 1 else 'unknown'
+                if name in NOT_DECOYS:
+                    continue
                 if module != 'all' and name not in self._module_containers(module):
                     continue
                 services.append({'service': name, 'state': status})
@@ -389,7 +421,7 @@ class HealthHandler(BaseHTTPRequestHandler):
             capture_output=True, text=True, timeout=10
         )
         known = {n for n in ls.stdout.strip().split('\n')
-                 if n and n != 'melissae_sensor'}
+                 if n and n not in NOT_DECOYS}
 
         if module == 'all':
             targets = list(known)
@@ -407,13 +439,13 @@ class HealthHandler(BaseHTTPRequestHandler):
         if action == 'start':
             cmd = ['docker', 'start'] + targets
         elif action == 'stop':
-            cmd = ['docker', 'stop'] + targets
+            cmd = ['docker', 'stop', '-t', '5'] + targets
         elif action == 'restart':
-            cmd = ['docker', 'restart'] + targets
+            cmd = ['docker', 'restart', '-t', '5'] + targets
         else:
             return {'error': 'Unknown action'}
 
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
         return {
             'action': action,
             'module': module,
@@ -522,6 +554,9 @@ def egress_firewall_status() -> dict:
     return {'state': state, 'since': parts[1] if len(parts) > 1 else None}
 
 
+NOT_DECOYS = {'melissae_sensor', 'melissae_mongo', 'melissae_api', 'melissae_dashboard', 'melissae_inspektor'}
+
+
 def get_container_statuses() -> list:
     try:
         out = subprocess.check_output(
@@ -533,6 +568,8 @@ def get_container_statuses() -> list:
             if not line:
                 continue
             name, status = line.split('|', 1)
+            if name in NOT_DECOYS:
+                continue
             running = 'Up' in status
             modules.append({
                 'name': name.replace('melissae_', ''),
@@ -588,7 +625,7 @@ def main():
         'sensor_id': sensor_id,
         'status': 'healthy',
         'uptime_seconds': 0,
-        'version': '2.10',
+        'version': '2.11',
         'modules': [],
         'buffer': {'pending_logs': 0, 'oldest_pending': None},
         'last_push': None,
@@ -624,7 +661,11 @@ def main():
         try:
             new_logs = parse_all_modules(logs_dir, enabled_modules, parser_state)
             if new_logs:
-                buffer.insert(new_logs)
+                try:
+                    buffer.insert(new_logs)
+                except Exception:
+                    parser_state = load_file_states(state_path)
+                    raise
                 save_file_states(state_path, parser_state)
                 log.info(f"Parsed {len(new_logs)} new log entries")
         except Exception as e:
@@ -635,18 +676,11 @@ def main():
             # one batch per interval caps throughput at batch_size/interval
             # logs/s and lets the backlog grow without bound under load.
             pushed_logs = 0
-            for _ in range(MAX_BATCHES_PER_CYCLE):
-                batch = buffer.fetch_batch(batch_size)
-                if not batch:
-                    break
-                push_client.push_batch(batch)
-                buffer.delete_ids([row[0] for row in batch])
-                pushed_logs += len(batch)
+            for sent in drain_buffer(buffer, push_client, batch_size):
+                pushed_logs += sent
                 last_push_time = utc_now_iso()
                 last_push_status = 'success'
                 retry_delay = push_interval
-                if len(batch) < batch_size:
-                    break
             if pushed_logs:
                 log.info(f"Pushed {pushed_logs} logs "
                          f"(buffer backlog: {buffer.pending_count()})")

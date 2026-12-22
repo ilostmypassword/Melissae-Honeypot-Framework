@@ -4,7 +4,7 @@ export default function ScopeBar({ sensors }) {
   const { sensor, range, setScope } = useScope()
   const ids = [...new Set([...(sensors || []).map(a => a.sensor_id).filter(Boolean), sensor].filter(Boolean))].sort()
   return (
-    <div className="flex items-center gap-2 flex-wrap" aria-label="Scope">
+    <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Scope">
       <select
         value={sensor}
         onChange={e => setScope({ sensor: e.target.value })}

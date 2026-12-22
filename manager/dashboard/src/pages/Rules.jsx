@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { fetchRules } from '../api'
 import { SeverityTag } from '../components/Tags'
+import LoadError from '../components/LoadError'
 import PageTabs from '../components/PageTabs'
 import { ALERT_TABS } from './Alerts'
 import { every, formatTimestampUTC, mitreUrl } from '../utils'
@@ -18,6 +19,8 @@ export default function Rules() {
   const [rules, setRules] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [attempt, setAttempt] = useState(0)
+  const retry = () => setAttempt(n => n + 1)
   const [query, setQuery] = useState('')
   const [severity, setSeverity] = useState('')
   const [showDisabled, setShowDisabled] = useState(true)
@@ -40,7 +43,7 @@ export default function Rules() {
     load()
     const stop = every(load, REFRESH_INTERVAL)
     return () => { cancelled = true; stop() }
-  }, [])
+  }, [attempt])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -67,14 +70,7 @@ export default function Rules() {
     )
   }
 
-  if (error) {
-    return (
-      <div className="glass-card text-verdict-malicious p-6 text-center border-verdict-malicious/20 animate-fade-in">
-        <div className="font-medium">Unable to load rules</div>
-        <div className="text-sm mt-1 opacity-60">{error}</div>
-      </div>
-    )
-  }
+  if (error && rules.length === 0) return <LoadError title="Unable to load rules" message={error} onRetry={retry} />
 
   const enabledCount = rules.filter(r => r.enabled).length
 
@@ -82,6 +78,7 @@ export default function Rules() {
     <div className="space-y-6 animate-fade-in">
       {/* Header */}
       <PageTabs title="Alerts" tabs={ALERT_TABS} />
+      {error && <LoadError stale message={error} onRetry={retry} />}
       <div className="flex items-end justify-between flex-wrap gap-3">
         <div>
           <p className="text-xs text-text-muted">
@@ -99,7 +96,8 @@ export default function Rules() {
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-3">
         <input
-          type="text"
+          type="search"
+          aria-label="Filter rules"
           value={query}
           onChange={e => setQuery(e.target.value)}
           placeholder="Filter by id, name, MQL, tag or MITRE technique…"
@@ -185,7 +183,7 @@ function RuleRow({ rule, open, onToggle }) {
             </span>
           )}
         </span>
-        <span className="hidden md:block"><SeverityTag severity={rule.severity} /></span>
+        <span className="justify-self-end md:justify-self-auto"><SeverityTag severity={rule.severity} /></span>
         <span className={`hidden md:block text-right text-sm tabular-nums text-text-primary`}>
           +{rule.score}
         </span>
@@ -236,7 +234,7 @@ function RuleRow({ rule, open, onToggle }) {
                   key={t}
                   href={mitreUrl(t)}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   className="px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold bg-verdict-malicious/10 text-verdict-malicious hover:bg-verdict-malicious/20 transition-colors"
                 >
                   {t}

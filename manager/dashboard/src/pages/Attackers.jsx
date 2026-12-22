@@ -1,15 +1,19 @@
-import { useState, useEffect, useMemo, Component } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { fetchInsights, fetchLogStats, fetchNotes, fetchThreats } from '../api'
 import PageTabs from '../components/PageTabs'
 import StatCard from '../components/StatCard'
 import IpLink from '../components/IpLink'
+import ErrorBoundary from '../components/ErrorBoundary'
+import LoadError from '../components/LoadError'
 import RankedList from '../components/RankedList'
 import WorldMap from '../components/WorldMap'
 import { ProtocolTag, VerdictTag } from '../components/Tags'
 import { useScope } from '../context/ScopeContext'
 import { buildStixBundle, downloadJson } from '../stix'
-import { countryFlag, formatNumber, formatTimestampUTC, mqlTerm, timeAgo, timestampToMs } from '../utils'
+import {
+  countryFlag, formatNumber, formatTimestampUTC, mqlTerm, rowLink, timeAgo, timestampToMs, PROTOCOL_COLORS,
+} from '../utils'
 
 const TABS = [
   { to: '/attackers', label: 'List' },
@@ -19,6 +23,7 @@ const TABS = [
 const VERDICTS = ['malicious', 'suspicious', 'benign']
 const VERDICT_DOTS = { malicious: 'bg-verdict-malicious', suspicious: 'bg-verdict-suspicious', benign: 'bg-verdict-benign' }
 const PAGE = 50
+const MAX_THREATS = 2000
 const SORTS = {
   score: (a, b) => (b['protocol-score'] || 0) - (a['protocol-score'] || 0) || String(a.ip).localeCompare(String(b.ip)),
   last_seen: (a, b) => (timestampToMs(b.last_seen) || 0) - (timestampToMs(a.last_seen) || 0),
@@ -29,6 +34,7 @@ const SORTS = {
 function useThreats() {
   const { params } = useScope()
   const [state, setState] = useState({ threats: [], notes: {}, loading: true, error: null })
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let cancelled = false
     setState(s => ({ ...s, loading: true }))
@@ -38,8 +44,17 @@ function useThreats() {
       })
       .catch(err => { if (!cancelled) setState(s => ({ ...s, loading: false, error: err.message })) })
     return () => { cancelled = true }
-  }, [params])
-  return state
+  }, [params, attempt])
+  return { ...state, retry: () => setAttempt(n => n + 1) }
+}
+
+function CapNotice({ count }) {
+  if (count < MAX_THREATS) return null
+  return (
+    <p className="text-[11px] text-text-muted">
+      Only the {formatNumber(MAX_THREATS)} highest scores are loaded: counts, filters and exports cover those. Narrow the period or the sensor to see the others.
+    </p>
+  )
 }
 
 
@@ -54,7 +69,7 @@ export default function Attackers({ view = 'list' }) {
 
 
 function ListView() {
-  const { threats, notes, loading, error } = useThreats()
+  const { threats, notes, loading, error, retry } = useThreats()
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
   const verdict = VERDICTS.includes(searchParams.get('verdict')) ? searchParams.get('verdict') : ''
@@ -70,6 +85,15 @@ function ListView() {
       return next
     }, { replace: true })
     setShown(PAGE)
+  }
+
+  const clearFilters = () => {
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev)
+      next.delete('filter')
+      next.delete('verdict')
+      return next
+    }, { replace: true })
   }
 
   const counts = useMemo(() => {
@@ -104,12 +128,13 @@ function ListView() {
   }
 
   if (loading && threats.length === 0) return <Skeleton />
-  if (error) return <ErrorBox message={error} />
+  if (error && threats.length === 0) return <LoadError message={error} onRetry={retry} />
 
   return (
     <>
+      {error && <LoadError stale message={error} onRetry={retry} />}
       <div className="flex flex-wrap items-center gap-3">
-        <div className="flex bg-surface-secondary rounded-lg border border-border p-0.5">
+        <div className="flex max-w-full overflow-x-auto scrollbar-none bg-surface-secondary rounded-lg border border-border p-0.5">
           {['', ...VERDICTS].map(v => (
             <button
               key={v || 'all'}
@@ -129,6 +154,7 @@ function ListView() {
           type="search"
           value={filter}
           onChange={e => setParam('filter', e.target.value)}
+          aria-label="Filter attackers"
           placeholder="Filter by IP, country, ISP, rule, tag, campaign or note…"
           className="flex-1 min-w-[220px] bg-surface-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-border-light"
         />
@@ -152,12 +178,18 @@ function ListView() {
         </button>
       </div>
 
-      <div className="glass-card overflow-hidden">
+      <CapNotice count={threats.length} />
+
+      <div className={`glass-card overflow-hidden transition-opacity ${loading ? 'opacity-60' : ''}`} aria-busy={loading}>
         {rows.length === 0 ? (
-          <div className="px-6 py-12 text-center text-text-muted text-sm">No attacker matches.</div>
+          <div className="px-6 py-12 text-center text-text-muted text-sm">
+            {threats.length === 0
+              ? 'No attacker in this scope. Widen the period or pick another sensor above.'
+              : <>No attacker matches. <button onClick={clearFilters} className="text-accent hover:underline">Clear filters</button></>}
+          </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full min-w-[860px] text-sm">
               <thead>
                 <tr className="border-b border-border bg-surface-tertiary/50 text-[11px] text-text-muted">
                   <th className="px-3 py-2.5 text-left">IP</th>
@@ -177,8 +209,8 @@ function ListView() {
                   return (
                     <tr
                       key={t.ip}
-                      onClick={() => navigate(`/attackers/${encodeURIComponent(t.ip)}`)}
-                      className="border-b border-border/40 hover:bg-surface-hover/30 transition-colors cursor-pointer"
+                      {...rowLink(() => navigate(`/attackers/${encodeURIComponent(t.ip)}`))}
+                      className="row-link border-b border-border/40 hover:bg-surface-hover/30 transition-colors"
                     >
                       <td className="px-3 py-2.5"><IpLink ip={t.ip} note={notes[t.ip]?.text} /></td>
                       <td className="px-3 py-2.5">
@@ -232,22 +264,14 @@ function ListView() {
 }
 
 
-class MapErrorBoundary extends Component {
-  state = { error: null }
-  static getDerivedStateFromError(error) { return { error } }
-  render() {
-    if (this.state.error) {
-      return <div className="text-center text-text-muted py-10 text-sm">Map failed to load: {this.state.error.message}</div>
-    }
-    return this.props.children
-  }
-}
-
-
 function MapView() {
-  const { threats, notes, loading, error } = useThreats()
+  const { threats, notes, loading, error, retry } = useThreats()
   const navigate = useNavigate()
-  const openProfile = ip => navigate(`/attackers/${encodeURIComponent(ip)}`)
+  const filterBy = text => navigate(`/attackers?filter=${encodeURIComponent(text)}`)
+  const openLocation = m => {
+    if (m.ips.length === 1) navigate(`/attackers/${encodeURIComponent(m.ips[0].ip)}`)
+    else filterBy(m.city || m.country || m.ips[0].ip)
+  }
 
   const geo = useMemo(() => threats.filter(t => t.geo?.lat != null && t.geo?.lon != null), [threats])
   const local = useMemo(
@@ -267,10 +291,12 @@ function MapView() {
   }, [geo])
 
   if (loading && threats.length === 0) return <Skeleton />
-  if (error) return <ErrorBox message={error} />
+  if (error && threats.length === 0) return <LoadError message={error} onRetry={retry} />
 
   return (
     <>
+      {error && <LoadError stale message={error} onRetry={retry} />}
+      <CapNotice count={threats.length} />
       <div className="glass-card p-5">
         <div className="flex items-center justify-between mb-4">
           <h3 className="section-title">Attack origins</h3>
@@ -280,9 +306,9 @@ function MapView() {
         </div>
         <div className="h-[500px]">
           {geo.length > 0 ? (
-            <MapErrorBoundary>
-              <WorldMap threats={threats} onIPClick={openProfile} />
-            </MapErrorBoundary>
+            <ErrorBoundary title="The map could not be displayed">
+              <WorldMap threats={threats} onOpen={openLocation} />
+            </ErrorBoundary>
           ) : (
             <div className="h-full flex items-center justify-center text-sm text-text-muted">No geolocated attacker in scope</div>
           )}
@@ -309,8 +335,8 @@ function MapView() {
                   {countries.map(c => (
                     <tr
                       key={c.country}
-                      onClick={() => navigate(`/attackers?filter=${encodeURIComponent(c.country)}`)}
-                      className="border-b border-border/40 hover:bg-surface-hover/30 cursor-pointer"
+                      {...rowLink(() => filterBy(c.country))}
+                      className="row-link border-b border-border/40 hover:bg-surface-hover/30"
                     >
                       <td className="py-2 px-2 text-text-primary">
                         {countryFlag(c.code) && <span className="mr-1.5">{countryFlag(c.code)}</span>}{c.country}
@@ -340,6 +366,7 @@ function MapView() {
                 </div>
               ))
             )}
+            {local.length > 200 && <div className="py-2 text-[11px] text-text-muted">+{formatNumber(local.length - 200)} more in the list</div>}
           </div>
         </div>
       </div>
@@ -354,23 +381,28 @@ function InsightsView() {
   const [data, setData] = useState(null)
   const [stats, setStats] = useState(null)
   const [error, setError] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     let cancelled = false
-    setError(null)
+    setLoading(true)
     Promise.all([fetchInsights(params), fetchLogStats(params).catch(() => null)])
       .then(([insights, logStats]) => {
         if (cancelled) return
         setData(insights)
         setStats(logStats)
+        setError(null)
       })
       .catch(err => { if (!cancelled) setError(err.message) })
+      .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [params])
+  }, [params, attempt])
 
   const goSearch = q => navigate(`/search?q=${encodeURIComponent(q)}`)
 
-  if (error) return <ErrorBox message={error} />
+  const retry = () => setAttempt(n => n + 1)
+  if (error && !data) return <LoadError message={error} onRetry={retry} />
   if (!data) return <Skeleton />
 
   const outcomes = [
@@ -381,7 +413,8 @@ function InsightsView() {
   ]
 
   return (
-    <>
+    <div aria-busy={loading} className={`space-y-6 transition-opacity ${loading ? 'opacity-60' : ''}`}>
+      {error && <LoadError stale message={error} onRetry={retry} />}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {outcomes.map(o => (
           <StatCard
@@ -424,24 +457,24 @@ function InsightsView() {
       <Panel title="Usernames tried (SSH, FTP, Telnet)">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6">
           <RankedList items={(data.top_users || []).slice(0, 10)} accent="#c4a36a" onSelect={r => goSearch(mqlTerm('user', r.value))} />
-          <RankedList items={(data.top_users || []).slice(10, 20)} accent="#c4a36a" onSelect={r => goSearch(mqlTerm('user', r.value))} empty="" />
+          <RankedList items={(data.top_users || []).slice(10, 20)} scaleMax={data.top_users?.[0]?.count} accent="#c4a36a" onSelect={r => goSearch(mqlTerm('user', r.value))} empty="" />
         </div>
       </Panel>
 
       {(data.http_paths?.length > 0 || data.http_user_agents?.length > 0) && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <Panel title="HTTP paths">
-            <RankedList items={data.http_paths} accent="#8fa88f" onSelect={r => goSearch(`protocol:http AND ${mqlTerm('path', r.value)}`)} />
+            <RankedList items={data.http_paths} accent={PROTOCOL_COLORS.http} onSelect={r => goSearch(`protocol:http AND ${mqlTerm('path', r.value)}`)} />
           </Panel>
           <Panel title="HTTP user agents">
-            <RankedList items={data.http_user_agents} accent="#8fa88f" onSelect={r => goSearch(`protocol:http AND ${mqlTerm('user-agent', r.value)}`)} />
+            <RankedList items={data.http_user_agents} accent={PROTOCOL_COLORS.http} onSelect={r => goSearch(`protocol:http AND ${mqlTerm('user-agent', r.value)}`)} />
           </Panel>
           <Panel title="HTTP methods">
-            <RankedList items={data.http_methods} accent="#b59a75" onSelect={r => goSearch(`protocol:http AND ${mqlTerm('action', r.value)}`)} />
+            <RankedList items={data.http_methods} accent={PROTOCOL_COLORS.http} onSelect={r => goSearch(`protocol:http AND ${mqlTerm('action', r.value)}`)} />
           </Panel>
         </div>
       )}
-    </>
+    </div>
   )
 }
 
@@ -465,13 +498,3 @@ function Skeleton() {
     </div>
   )
 }
-
-function ErrorBox({ message }) {
-  return (
-    <div className="glass-card text-verdict-malicious p-6 text-center border-verdict-malicious/20">
-      <div className="font-medium">Unable to load data</div>
-      <div className="text-sm mt-1 opacity-60">{message}</div>
-    </div>
-  )
-}
-

@@ -3,15 +3,15 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { fetchAttacker, fetchInspektorStatus, saveNote, updateAlertsBulk } from '../api'
 import { useInspektor } from '../context/InspektorContext'
 import { AlertStatusTag, ProtocolTag, SeverityTag, VerdictTag } from '../components/Tags'
+import { useDocumentTitle, useLatestRequest } from '../hooks'
 import RankedList from '../components/RankedList'
 import { CampaignTitle } from '../components/CampaignBits'
 import { Empty, IocPanel, Section } from '../components/Panels'
 import { buildStixBundle, downloadJson } from '../stix'
 import {
-  copyText, countryFlag, formatDuration, formatNumber, formatTimestampUTC, mitreUrl, mqlTerm, timeAgo, timestampToMs,
+  copyText, countryFlag, formatDuration, formatNumber, formatTimestampUTC, mitreUrl, mqlTerm, timeAgo, timestampToMs, PROTOCOL_COLORS,
 } from '../utils'
 
-const PROTO_COLORS = { ssh: '#6f96ad', ftp: '#b18aa0', http: '#8fa88f', modbus: '#958bb0', mqtt: '#b59a75', telnet: '#ad8582' }
 const TAG_STYLES = {
   download: 'bg-verdict-malicious/15 text-verdict-malicious',
   execution: 'bg-verdict-malicious/15 text-verdict-malicious',
@@ -19,7 +19,7 @@ const TAG_STYLES = {
   evasion: 'bg-verdict-suspicious/15 text-verdict-suspicious',
   recon: 'bg-accent/15 text-accent-hover',
 }
-const PRIVATE_IP = /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|f[cd][0-9a-f]{2}:|fe80:)/i
+const PRIVATE_IP = /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|::1$|f[cd][0-9a-f]{2}:|fe80:)/i
 const TIMELINE_BINS = 120
 const TABS = ['overview', 'sessions', 'events', 'indicators']
 
@@ -30,7 +30,7 @@ function timeOfDay(value) {
 }
 
 function plural(n, word) {
-  return `${formatNumber(n)} ${word}${n > 1 ? 's' : ''}`
+  return `${formatNumber(n)} ${word}${n === 1 ? '' : 's'}`
 }
 
 
@@ -43,14 +43,20 @@ export default function AttackerProfile() {
   const [busy, setBusy] = useState(false)
   const tab = TABS.includes(searchParams.get('tab')) ? searchParams.get('tab') : 'overview'
 
+  const startRequest = useLatestRequest()
+  useDocumentTitle(ip)
+
   const load = useCallback(async () => {
+    const isCurrent = startRequest()
     try {
-      setData(await fetchAttacker(ip))
+      const profile = await fetchAttacker(ip)
+      if (!isCurrent()) return
+      setData(profile)
       setError(null)
     } catch (err) {
-      setError(err)
+      if (isCurrent()) setError(err)
     }
-  }, [ip])
+  }, [ip, startRequest])
 
   useEffect(() => {
     setData(null)
@@ -97,7 +103,7 @@ export default function AttackerProfile() {
 
   const threat = data.threat || {}
   const indicatorCount = data.iocs.urls.length + data.iocs.domains.length + data.iocs.ips.length + data.credentials.length
-  const searchAll = () => navigate(`/search?q=${encodeURIComponent(`ip:${data.ip}`)}&range=all`)
+  const searchAll = () => navigate(`/search?q=${encodeURIComponent(mqlTerm('ip', data.ip))}&range=all`)
   const tabs = [
     { id: 'overview', label: 'Overview' },
     { id: 'sessions', label: 'Shell sessions', count: data.sessions.length || null },
@@ -111,7 +117,7 @@ export default function AttackerProfile() {
       <Header data={data} threat={threat} onSearch={searchAll} />
 
       {error && (
-        <div className="glass-card p-3 text-sm text-verdict-malicious border-verdict-malicious/20">{error.message}</div>
+        <div role="alert" className="glass-card p-3 text-sm text-verdict-malicious border-verdict-malicious/20">{error.message}</div>
       )}
 
       <nav className="flex gap-1 border-b border-border overflow-x-auto scrollbar-none" role="tablist">
@@ -210,7 +216,7 @@ function Header({ data, threat, onSearch }) {
           <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="text-xl font-semibold font-mono text-text-primary break-all">{data.ip}</h1>
             {threat.verdict && <VerdictTag verdict={threat.verdict} />}
-            <button onClick={copyIp} className="text-[11px] text-text-muted hover:text-text-primary" title="Copy IP">
+            <button onClick={copyIp} className="text-[11px] text-text-muted hover:text-text-primary" title="Copy IP" aria-label="Copy IP">
               {copied ? '✓ copied' : 'copy'}
             </button>
           </div>
@@ -381,7 +387,7 @@ function ActivityTimeline({ events, truncated, total }) {
                   <span
                     key={i}
                     className="flex-1"
-                    style={n ? { backgroundColor: PROTO_COLORS[l.protocol] || '#7f8ea3', opacity: 0.25 + 0.75 * (n / peak) } : undefined}
+                    style={n ? { backgroundColor: PROTOCOL_COLORS[l.protocol] || '#7f8ea3', opacity: 0.25 + 0.75 * (n / peak) } : undefined}
                   />
                 ))}
               </div>
@@ -415,7 +421,8 @@ function SessionCard({ session, defaultOpen }) {
   const cmds = session.commands
   const [open, setOpen] = useState(defaultOpen)
   const [playing, setPlaying] = useState(false)
-  const [revealed, setRevealed] = useState(cmds.length)
+  const [revealed, setRevealed] = useState(null)
+  const shownCount = revealed ?? cmds.length
   const termRef = useRef(null)
   const tags = [...new Set(cmds.flatMap(c => c.tags))]
   const host = session.sensors[0] || 'honeypot'
@@ -424,6 +431,7 @@ function SessionCard({ session, defaultOpen }) {
     if (!playing) return undefined
     if (revealed >= cmds.length) {
       setPlaying(false)
+      setRevealed(null)
       return undefined
     }
     const prev = revealed > 0 ? timestampToMs(cmds[revealed - 1].timestamp) : NaN
@@ -444,7 +452,7 @@ function SessionCard({ session, defaultOpen }) {
   }
   const stop = () => {
     setPlaying(false)
-    setRevealed(cmds.length)
+    setRevealed(null)
   }
 
   const facts = [
@@ -501,7 +509,7 @@ function SessionCard({ session, defaultOpen }) {
 
       {open && cmds.length > 0 && (
         <div ref={termRef} className="bg-[#05080b] border-t border-border px-5 py-3 font-mono text-[12px] leading-relaxed max-h-[520px] overflow-y-auto">
-          {cmds.slice(0, revealed).map((c, i) => {
+          {cmds.slice(0, shownCount).map((c, i) => {
             const newVisit = i === 0 || c.visit !== cmds[i - 1].visit
             return (
               <div key={i}>
@@ -610,6 +618,7 @@ function NoteEditor({ ip, initial, onSaved }) {
   return (
     <Section title="Analyst note" subtitle="Shared with the team and read by Inspektor">
       <textarea
+        aria-label="Note about this attacker"
         value={text}
         onChange={e => setText(e.target.value)}
         onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && dirty) save() }}
@@ -720,17 +729,17 @@ function CredentialsPanel({ credentials }) {
 
 function otherActivityBlocks(data) {
   const blocks = []
-  if (data.http.paths.length) blocks.push({ key: 'paths', label: 'HTTP paths', items: data.http.paths, accent: '#8fa88f', term: r => mqlTerm('path', r.value) })
-  if (data.http.user_agents.length) blocks.push({ key: 'ua', label: 'User agents', items: data.http.user_agents, accent: '#8fa88f', term: r => mqlTerm('user-agent', r.value) })
-  if (data.ftp_files.length) blocks.push({ key: 'ftp', label: 'FTP file operations', items: data.ftp_files, accent: '#b18aa0' })
-  if (data.mqtt.length) blocks.push({ key: 'mqtt', label: 'MQTT', items: data.mqtt, accent: '#b59a75' })
+  if (data.http.paths.length) blocks.push({ key: 'paths', label: 'HTTP paths', items: data.http.paths, accent: PROTOCOL_COLORS.http, term: r => mqlTerm('path', r.value) })
+  if (data.http.user_agents.length) blocks.push({ key: 'ua', label: 'User agents', items: data.http.user_agents, accent: PROTOCOL_COLORS.http, term: r => mqlTerm('user-agent', r.value) })
+  if (data.ftp_files.length) blocks.push({ key: 'ftp', label: 'FTP file operations', items: data.ftp_files, accent: PROTOCOL_COLORS.ftp })
+  if (data.mqtt.length) blocks.push({ key: 'mqtt', label: 'MQTT', items: data.mqtt, accent: PROTOCOL_COLORS.mqtt })
   if (data.modbus_writes > 0) blocks.push({ key: 'modbus', modbusWrites: data.modbus_writes })
   return blocks
 }
 
 function OtherActivity({ ip, blocks }) {
   const navigate = useNavigate()
-  const go = q => navigate(`/search?q=${encodeURIComponent(`ip:${ip} AND ${q}`)}&range=all`)
+  const go = q => navigate(`/search?q=${encodeURIComponent(`${mqlTerm('ip', ip)} AND ${q}`)}&range=all`)
   return (
     <Section title="Other activity">
       <div className="panel-scroll max-h-[360px] -mr-3 pr-1 space-y-4">

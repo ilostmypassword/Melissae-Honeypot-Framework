@@ -28,6 +28,18 @@ def setting(name: str, default: str = "") -> str:
     return load_env().get(name, default)
 
 
+def int_setting(name: str, default: int, lo: int, hi: int) -> int:
+    raw = setting(name, str(default))
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        value = None
+    if value is None or not lo <= value <= hi:
+        print(f"[config] {name}={raw!r} is not a number between {lo} and {hi}, using {default}")
+        return default
+    return value
+
+
 def mongo_uri() -> str:
     explicit = os.getenv("MONGO_URI")
     if explicit:

@@ -82,6 +82,7 @@ async function getJson(path, params) {
     err.data = data
     throw err
   }
+  if (data === null) throw new Error('Unreadable answer from the API')
   return data
 }
 
@@ -147,7 +148,10 @@ let inspektorStatusCache = null
 let inspektorStatusInflight = null
 
 function normalizeStatus(data) {
-  if (!data || typeof data !== 'object') return { ...INSPEKTOR_DOWN }
+  if (!data || typeof data !== 'object') {
+    const known = inspektorStatusCache?.value
+    return known && !known.failed ? { ...known, stale: true } : { ...INSPEKTOR_DOWN, failed: true }
+  }
   return {
     enabled: Boolean(data.enabled),
     ready: Boolean(data.ready),
@@ -171,7 +175,7 @@ export function fetchInspektorStatus({ refresh = false } = {}) {
     .catch(() => null)
     .then(data => {
       const value = normalizeStatus(data)
-      const at = value.stale ? Date.now() - STATUS_FRESH_MS + STATUS_STALE_RECHECK_MS - 500 : Date.now()
+      const at = value.stale || value.failed ? Date.now() - STATUS_FRESH_MS + STATUS_STALE_RECHECK_MS - 500 : Date.now()
       inspektorStatusCache = { value, at, checkedAt: new Date().toISOString() }
       return cachedInspektorStatus()
     })
@@ -247,17 +251,8 @@ export function fetchAlertGroups({ status, sensor_id, range, limit } = {}) {
   return getJson('/alerts/groups', { status, sensor_id, range, limit })
 }
 
-// Update a single alert's status (new / acknowledged / resolved)
-export async function updateAlertStatus(alertId, status) {
-  const res = await fetch(`${API_BASE}/alerts/${encodeURIComponent(alertId)}/status`, {
-    method: 'POST',
-    headers: JSON_WRITE_HEADERS,
-    body: JSON.stringify({ status }),
-  })
-  if (!res.ok) throw new Error(`API error ${res.status}`)
-  return res.json()
-}
-
+export const ALERTS_CHANGED = 'melissae:alerts-changed'
+const notifyAlertsChanged = () => window.dispatchEvent(new Event(ALERTS_CHANGED))
 
 export async function updateAlertsBulk(ids, status) {
   const CHUNK = 500
@@ -273,6 +268,7 @@ export async function updateAlertsBulk(ids, status) {
     const json = await res.json()
     updated += json.updated || 0
   }
+  notifyAlertsChanged()
   return { status: 'ok', updated }
 }
 

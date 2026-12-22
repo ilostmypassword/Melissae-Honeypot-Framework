@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
-import { fetchSensors, fetchAlertCounts } from '../api'
-import { every } from '../utils'
+import { ALERTS_CHANGED, fetchSensors, fetchAlertCounts } from '../api'
+import { IS_MAC, every } from '../utils'
 import { useInspektor } from '../context/InspektorContext'
 import { FleetContext } from '../context/FleetContext'
 import CommandPalette from './CommandPalette'
@@ -83,7 +83,12 @@ export default function Layout({ children }) {
     }
     tick()
     const stop = every(tick, ALERT_BADGE_REFRESH)
-    return () => { cancelled = true; stop() }
+    window.addEventListener(ALERTS_CHANGED, tick)
+    return () => {
+      cancelled = true
+      stop()
+      window.removeEventListener(ALERTS_CHANGED, tick)
+    }
   }, [])
 
   useEffect(() => {
@@ -102,6 +107,8 @@ export default function Layout({ children }) {
     return () => { cancelled = true; stop() }
   }, [])
 
+  const fillsWindow = /^\/inspektor\/?$/.test(location.pathname)
+
   const issues = useMemo(() => fleetIssues(sensors, now), [sensors, now])
 
   const badgeValue = key => {
@@ -114,6 +121,9 @@ export default function Layout({ children }) {
   return (
     <FleetContext.Provider value={sensors}>
     <div className="min-h-screen flex">
+      <a href="#content" className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] btn">
+        Skip to content
+      </a>
 
       {sidebarOpen && (
         <div
@@ -124,8 +134,8 @@ export default function Layout({ children }) {
       )}
 
 
-      <nav style={{ viewTransitionName: 'melissae-sidebar' }} className={`w-[230px] bg-surface-secondary border-r border-border flex flex-col fixed top-0 left-0 h-screen z-50 transition-transform duration-300 ease-in-out
-        ${sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}>
+      <nav aria-label="Main" style={{ viewTransitionName: 'melissae-sidebar' }} className={`w-[230px] bg-surface-secondary border-r border-border flex flex-col fixed top-0 left-0 h-screen z-50 transition-[transform,visibility] duration-300 ease-in-out
+        ${sidebarOpen ? 'translate-x-0' : '-translate-x-full invisible lg:visible lg:translate-x-0'}`}>
 
         <div className="flex items-center justify-between gap-3 px-5 py-5">
           <div className="flex items-center gap-3 min-w-0">
@@ -155,13 +165,13 @@ export default function Layout({ children }) {
         <div className="px-3 pt-4">
           <button
             type="button"
-            onClick={() => setPaletteOpen(true)}
+            onClick={() => { setSidebarOpen(false); setPaletteOpen(true) }}
             className="w-full flex items-center gap-2 px-3 py-2 rounded-lg bg-surface-tertiary border border-border text-[12px] text-text-muted hover:text-text-secondary hover:border-border-light transition-colors"
             aria-label="Open command palette"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><line x1="16.5" y1="16.5" x2="21" y2="21" /></svg>
             <span className="flex-1 text-left">Quick jump</span>
-            <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface border border-border">Ctrl K</kbd>
+            <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface border border-border">{IS_MAC ? '⌘ K' : 'Ctrl K'}</kbd>
           </button>
         </div>
 
@@ -188,6 +198,7 @@ export default function Layout({ children }) {
                       key={item.to}
                       to={item.to}
                       viewTransition
+                      aria-current={isActive ? 'page' : undefined}
                       className={`flex items-center gap-3 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors group ${
                         isActive
                           ? 'bg-surface-hover text-text-primary'
@@ -197,7 +208,7 @@ export default function Layout({ children }) {
                       <item.icon active={isActive} />
                       <span className="truncate flex-1">{item.label}</span>
                       {badgeCount > 0 && (
-                        <span className={`shrink-0 ml-auto inline-flex items-center justify-center min-w-[18px] h-[18px] px-1.5 rounded-full text-[11px] font-medium tabular-nums leading-none ${badgeTone}`}>
+                        <span aria-label={`${badgeCount} pending`} className={`shrink-0 ml-auto inline-flex items-center justify-center min-w-[18px] h-[18px] px-1.5 rounded-full text-[11px] font-medium tabular-nums leading-none ${badgeTone}`}>
                           {badgeCount > 99 ? '99+' : badgeCount}
                         </span>
                       )}
@@ -212,19 +223,20 @@ export default function Layout({ children }) {
 
         <div className="px-5 py-4 border-t border-border">
           <p className="text-[11px] text-text-muted tabular-nums">
-            Melissae v2.10
+            Melissae v2.11
           </p>
         </div>
       </nav>
 
 
-      <div className="flex-1 flex flex-col min-w-0 lg:ml-[230px]">
+      <div className={`flex-1 flex flex-col min-w-0 lg:ml-[230px] ${fillsWindow ? 'h-dvh' : ''}`}>
 
         <header className="lg:hidden flex items-center gap-3 px-4 py-3 bg-surface-secondary border-b border-border sticky top-0 z-30">
           <button
             onClick={() => setSidebarOpen(true)}
             className="p-2 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface-hover/50 transition-colors"
             aria-label="Open menu"
+            aria-expanded={sidebarOpen}
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
           </button>
@@ -234,7 +246,7 @@ export default function Layout({ children }) {
 
         <HealthBanner issues={issues} />
 
-        <main className="flex-1 px-4 py-5 sm:px-8 sm:py-6 min-w-0 w-full max-w-[1680px] mx-auto">
+        <main id="content" tabIndex={-1} className={`flex-1 px-4 py-5 sm:px-8 sm:py-6 min-w-0 w-full max-w-[1680px] mx-auto outline-none ${fillsWindow ? 'min-h-0 flex flex-col overflow-y-auto' : ''}`}>
           {children}
         </main>
       </div>

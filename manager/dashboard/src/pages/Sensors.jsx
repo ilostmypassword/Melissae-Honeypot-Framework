@@ -1,7 +1,11 @@
 import { useState, useEffect } from 'react'
+import { Link } from 'react-router-dom'
 import { fetchSensors } from '../api'
 import { every, formatTimestampUTC, parseTimestampValue } from '../utils'
+import { useLatestRequest } from '../hooks'
+import LoadError from '../components/LoadError'
 import PageTabs from '../components/PageTabs'
+import UpdatedAgo from '../components/UpdatedAgo'
 
 const REFRESH_INTERVAL = 15_000
 
@@ -25,33 +29,29 @@ export default function Sensors() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [lastRefresh, setLastRefresh] = useState(null)
-  const [secondsAgo, setSecondsAgo] = useState(0)
+  const startRequest = useLatestRequest()
 
   const load = async (showLoader = false) => {
+    const isCurrent = startRequest()
     if (showLoader) setLoading(true)
     try {
       const data = await fetchSensors()
+      if (!isCurrent()) return
+      if (!Array.isArray(data)) throw new Error('Unexpected answer from the API')
       setSensors(data)
       setLastRefresh(Date.now())
       setError(null)
     } catch (err) {
-      setError(err.message)
+      if (isCurrent()) setError(err.message)
     } finally {
-      setLoading(false)
+      if (isCurrent()) setLoading(false)
     }
   }
 
   useEffect(() => {
     load(true)
     return every(() => load(false), REFRESH_INTERVAL)
-  }, [])
-
-  useEffect(() => {
-    const t = setInterval(() => {
-      if (lastRefresh) setSecondsAgo(Math.floor((Date.now() - lastRefresh) / 1000))
-    }, 1000)
-    return () => clearInterval(t)
-  }, [lastRefresh])
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (loading) {
     return (
@@ -66,20 +66,15 @@ export default function Sensors() {
     )
   }
 
-  if (error) {
-    return (
-      <div className="glass-card text-verdict-malicious p-6 text-center border-verdict-malicious/20 animate-fade-in">
-        <div className="font-medium">Unable to load sensors</div>
-        <div className="text-sm mt-1 opacity-60">{error}</div>
-      </div>
-    )
+  if (error && !lastRefresh) {
+    return <LoadError title="Unable to load sensors" message={error} onRetry={() => load(true)} />
   }
 
   const healthy = sensors.filter(a => a.status === 'healthy').length
   const total = sensors.length
 
   const reachableSensors = sensors.filter(a => a.status !== 'unreachable')
-  const allModules = reachableSensors.flatMap(a => a.last_health?.modules || [])
+  const allModules = reachableSensors.flatMap(a => Array.isArray(a.last_health?.modules) ? a.last_health.modules : [])
   const modulesRunning = allModules.filter(m => m.status === 'running').length
   const modulesTotal = allModules.length
 
@@ -91,11 +86,12 @@ export default function Sensors() {
           <>
             {total} registered · {healthy} healthy
             {modulesTotal > 0 && <> · {modulesRunning}/{modulesTotal} modules running</>}
-            {' · '}{secondsAgo < 5 ? 'updated just now' : `updated ${secondsAgo}s ago`}
+            {' · '}<UpdatedAgo at={lastRefresh} />
           </>
         }
       />
 
+      {error && <LoadError stale message={error} onRetry={() => load(false)} />}
 
       {sensors.length === 0 ? (
         <div className="glass-card p-12 text-center">
@@ -120,9 +116,10 @@ function SensorCard({ sensor }) {
   const status = sensor.status || 'unknown'
   const dotColor = statusColors[status] || 'bg-gray-500'
   const isUnreachable = status === 'unreachable'
+  const awaitsFirstContact = status === 'enrolled' || status === 'pending'
 
   const health = sensor.last_health || {}
-  const modules = health.modules || []
+  const modules = Array.isArray(health.modules) ? health.modules : []
   const uptime = health.uptime_seconds
   const version = health.version
   const pending = health.buffer?.pending_logs
@@ -130,15 +127,17 @@ function SensorCard({ sensor }) {
   const egress = health.egress_firewall?.state
   const lastPush = health.last_push || sensor.last_push
 
+  const eventsUrl = `/search?q=&sensor=${encodeURIComponent(sensor.sensor_id)}&range=24h`
+
   const running = modules.filter(m => m.status === 'running')
   const stopped = modules.filter(m => m.status !== 'running')
 
   return (
     <div className={`glass-card-hover p-5 flex flex-col gap-4 ${isUnreachable ? 'opacity-60' : ''}`}>
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
           <span className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />
-          <span className="font-semibold text-sm text-text-primary truncate">{sensor.sensor_id}</span>
+          <span className="font-semibold text-sm text-text-primary truncate" title={sensor.sensor_id}>{sensor.sensor_id}</span>
         </div>
         <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full border ${
           status === 'healthy'    ? 'border-verdict-benign/25 bg-verdict-benign/10 text-verdict-benign' :
@@ -198,7 +197,7 @@ function SensorCard({ sensor }) {
               </span>
             )}
           </div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-1.5 [overflow-wrap:anywhere]">
             {modules.map(m => {
               const isRunning = m.status === 'running'
               return (
@@ -227,10 +226,24 @@ function SensorCard({ sensor }) {
       )}
 
 
-      {modules.length === 0 && status !== 'enrolled' && status !== 'pending' && !isUnreachable && (
+      {awaitsFirstContact && (
+        <div className="text-[11px] text-text-muted border-t border-white/5 pt-3">
+          {status === 'pending'
+            ? 'Waiting for its installation. Run the command printed by enroll on the sensor: its token lasts 10 minutes, then the sensor must be enrolled again.'
+            : 'Certificate delivered, first health check to come. The manager must be able to reach port 8444 of the sensor.'}
+        </div>
+      )}
+
+      {modules.length === 0 && !awaitsFirstContact && !isUnreachable && (
         <div className="text-[10px] text-text-muted italic border-t border-white/5 pt-3">
           No module data — waiting for health check
         </div>
+      )}
+
+      {!awaitsFirstContact && (
+        <Link to={eventsUrl} className="mt-auto text-[11px] font-semibold text-accent hover:text-accent-hover">
+          Events of the last 24h →
+        </Link>
       )}
     </div>
   )

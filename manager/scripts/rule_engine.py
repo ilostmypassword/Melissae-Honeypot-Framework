@@ -5,6 +5,7 @@ import os
 import re
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -14,7 +15,7 @@ from pymongo.errors import PyMongoError
 
 from melissae_config import mongo_uri
 
-from mql import _eval as _eval_query, compile_query
+from mql import QueryError, _eval as _eval_query, compile_query
 
 MONGO_URI = mongo_uri()
 DB_NAME = os.getenv("MONGO_DB", "melissae")
@@ -24,6 +25,10 @@ RULES_DIR = os.getenv("MELISSAE_RULES_DIR",
 VALID_SEVERITIES = ("low", "medium", "high", "critical")
 
 ALERT_RETENTION_DAYS = 90
+
+MAX_CATCH_UP = timedelta(hours=24)
+ARRIVAL_MARGIN = timedelta(seconds=30)
+MAX_LOGS_PER_RUN = 50000
 
 _LOOKBACK_RE = re.compile(r"^\s*(\d+)\s*([smhd])\s*$", re.IGNORECASE)
 
@@ -61,6 +66,8 @@ def _expand_cron_field(field: str, lo: int, hi: int) -> set:
             base = piece
         if base == "*" or base == "":
             start, end = lo, hi
+        elif base.isdigit() and "/" in piece:
+            start, end = int(base), hi
         elif "-" in base:
             a, b = base.split("-", 1)
             try:
@@ -81,18 +88,28 @@ def _expand_cron_field(field: str, lo: int, hi: int) -> set:
     return result
 
 
+@lru_cache(maxsize=256)
+def _parse_cron(expr: str) -> Optional[Tuple[set, set, set, set, set]]:
+    parts = expr.split()
+    if len(parts) != 5:
+        return None
+    return (
+        _expand_cron_field(parts[0], 0, 59),
+        _expand_cron_field(parts[1], 0, 23),
+        _expand_cron_field(parts[2], 1, 31),
+        _expand_cron_field(parts[3], 1, 12),
+        {d % 7 for d in _expand_cron_field(parts[4], 0, 7)},
+    )
+
+
 # Minimal 5-field cron matcher (minute hour dom month dow). dow: 0=Sunday
 def cron_matches(expr: str, dt: datetime) -> bool:
     if not expr or not isinstance(expr, str):
         return False
-    parts = expr.split()
-    if len(parts) != 5:
+    fields = _parse_cron(expr)
+    if fields is None:
         return False
-    minutes  = _expand_cron_field(parts[0], 0, 59)
-    hours    = _expand_cron_field(parts[1], 0, 23)
-    doms     = _expand_cron_field(parts[2], 1, 31)
-    months   = _expand_cron_field(parts[3], 1, 12)
-    dows     = _expand_cron_field(parts[4], 0, 6)
+    minutes, hours, doms, months, dows = fields
     return (
         dt.minute in minutes
         and dt.hour in hours
@@ -100,6 +117,18 @@ def cron_matches(expr: str, dt: datetime) -> bool:
         and dt.month in months
         and (dt.weekday() + 1) % 7 in dows  # Python: Mon=0 → cron Sun=0
     )
+
+
+def cron_due(expr: str, last_run: Optional[datetime], now: datetime) -> bool:
+    if last_run is None or last_run >= now:
+        return cron_matches(expr, now)
+    minute = now
+    oldest = max(last_run, now - MAX_CATCH_UP)
+    while minute > oldest:
+        if cron_matches(expr, minute):
+            return True
+        minute -= timedelta(minutes=1)
+    return False
 
 
 # Validate a parsed YAML rule and normalize its fields
@@ -116,8 +145,13 @@ def _validate_rule(raw: Dict, source: str) -> Optional[Dict]:
         print(f"[rule_engine] {rid}: missing mql, skipped")
         return None
     schedule = raw.get("schedule", "*/1 * * * *")
-    if not isinstance(schedule, str) or len(schedule.split()) != 5:
+    if not isinstance(schedule, str) or not all(_parse_cron(schedule) or [None]):
         print(f"[rule_engine] {rid}: invalid schedule, skipped")
+        return None
+    try:
+        compile_query(mql_query.strip())
+    except QueryError as e:
+        print(f"[rule_engine] {rid}: invalid mql, skipped: {e}")
         return None
     severity = str(raw.get("severity", "medium")).lower()
     if severity not in VALID_SEVERITIES:
@@ -188,7 +222,7 @@ def _parse_log_datetime(log: Dict) -> Optional[datetime]:
         try:
             dt = datetime.fromisoformat(raw)
             return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
-        except ValueError:
+        except (ValueError, OverflowError):
             pass
 
     date = log.get("date")
@@ -198,11 +232,11 @@ def _parse_log_datetime(log: Dict) -> Optional[datetime]:
         try:
             dt = datetime.fromisoformat(raw)
             return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
-        except ValueError:
+        except (ValueError, OverflowError):
             try:
                 dt = datetime.strptime(f"{date.strip()} {str(hour).strip()[:8]}", "%Y-%m-%d %H:%M:%S")
                 return dt.replace(tzinfo=timezone.utc)
-            except ValueError:
+            except (ValueError, OverflowError):
                 return None
     return None
 
@@ -231,12 +265,26 @@ def _log_unique_id(log: Dict) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-# Fetch logs newer than (now - lookback), by event time OR arrival time: a log
+def _parse_iso(value) -> Optional[datetime]:
+    return _parse_log_datetime({"timestamp": value})
+
+
+def _rule_cutoff(rule: Dict, last_run: Optional[datetime], now: datetime) -> datetime:
+    lookback = parse_lookback(rule.get("lookback", "5m"))
+    cutoff = now - lookback
+    if last_run is None or last_run >= now:
+        return cutoff
+    since = max(last_run, now - MAX_CATCH_UP) - ARRIVAL_MARGIN
+    if rule["threshold"] > 1:
+        since -= lookback
+    return min(cutoff, since)
+
+
+# Fetch the logs newer than the cutoff, by event time OR arrival time: a log
 # that reaches the manager after a sensor backlog has an old event timestamp
 # but must still get one evaluation pass (alert ids make re-evaluation
-# idempotent). Uses date+hour fallback.
-def _fetch_logs(db, lookback: timedelta) -> List[Dict]:
-    cutoff_dt = datetime.now(timezone.utc) - lookback
+# idempotent). Returns (event time, arrival time, log) tuples.
+def _fetch_logs(db, cutoff_dt: datetime) -> List[Tuple[Optional[datetime], str, Dict]]:
     cutoff_iso = _format_utc_iso(cutoff_dt)
     cutoff_date = cutoff_dt.strftime("%Y-%m-%d")
     query = {
@@ -249,26 +297,50 @@ def _fetch_logs(db, lookback: timedelta) -> List[Dict]:
     # Sort newest-first before applying the cap: without it Mongo returns an
     # arbitrary (oldest-first) subset once the day exceeds the limit, and the
     # logs inside the actual lookback window never reach the rules
-    logs = list(db["logs"].find(query).sort("timestamp", -1).limit(50000))
+    logs = list(db["logs"].find(query).sort("timestamp", -1).limit(MAX_LOGS_PER_RUN))
+    if len(logs) == MAX_LOGS_PER_RUN:
+        print(f"[rule_engine] more than {MAX_LOGS_PER_RUN} events since {cutoff_iso}: "
+              "only the newest are evaluated")
     out = []
     for log in logs:
-        dt = _parse_log_datetime(log)
-        if dt and dt >= cutoff_dt:
-            out.append(log)
-            continue
         ingested = log.get("ingested_at")
-        if isinstance(ingested, str) and ingested >= cutoff_iso:
-            out.append(log)
+        out.append((_parse_log_datetime(log), ingested if isinstance(ingested, str) else "", log))
     return out
 
 
-# Run a single rule against the DB; returns (alerts_emitted, groups_triggered)
-def execute_rule(rule: Dict, db, now: datetime,
-                 logs_cache: Optional[Dict[timedelta, List[Dict]]] = None) -> Tuple[int, int]:
+def _burst(entries: List[Tuple[Optional[datetime], Dict]], threshold: int,
+           lookback: timedelta) -> List[Dict]:
+    if len(entries) < threshold:
+        return []
+    if threshold <= 1:
+        return [log for _, log in entries]
+    undated = [log for dt, log in entries if dt is None]
+    dated = sorted(((dt, log) for dt, log in entries if dt is not None), key=lambda e: e[0])
+    kept: List[Dict] = list(undated) if len(undated) >= threshold else []
+    left, taken = 0, 0
+    for right in range(len(dated)):
+        while dated[right][0] - dated[left][0] > lookback:
+            left += 1
+        if right - left + 1 >= threshold:
+            start = max(left, taken)
+            kept.extend(log for _, log in dated[start:right + 1])
+            taken = right + 1
+    return kept
+
+
+# Run a single rule against the DB; returns (alerts_emitted, groups_triggered), None on failure
+def execute_rule(rule: Dict, db, now: datetime, last_run: Optional[datetime] = None,
+                 logs: Optional[List] = None) -> Optional[Tuple[int, int]]:
     if not rule.get("enabled", True):
         return (0, 0)
 
-    emitted, groups = _evaluate_rule(rule, db, now, logs_cache)
+    cutoff = _rule_cutoff(rule, last_run, now)
+    try:
+        emitted, groups = _evaluate_rule(
+            rule, db, now, cutoff, _fetch_logs(db, cutoff) if logs is None else logs)
+    except PyMongoError as e:
+        print(f"[rule_engine] {rule['id']}: failed, will retry: {e}")
+        return None
 
     now_iso = _format_utc_iso(now)
     fields = {"rule_id": rule["id"], "last_run_at": now_iso}
@@ -286,40 +358,28 @@ def execute_rule(rule: Dict, db, now: datetime,
     return (emitted, groups)
 
 
-def _evaluate_rule(rule: Dict, db, now: datetime,
-                   logs_cache: Optional[Dict[timedelta, List[Dict]]]) -> Tuple[int, int]:
+def _evaluate_rule(rule: Dict, db, now: datetime, cutoff: datetime,
+                   logs: List[Tuple[Optional[datetime], str, Dict]]) -> Tuple[int, int]:
 
-    lookback = parse_lookback(rule.get("lookback", "5m"))
-    if logs_cache is not None and lookback in logs_cache:
-        logs = logs_cache[lookback]
-    else:
-        logs = _fetch_logs(db, lookback)
-        if logs_cache is not None:
-            logs_cache[lookback] = logs
-
+    cutoff_iso = _format_utc_iso(cutoff)
     tree = compile_query(rule["mql"])
-    matched: List[Dict] = []
-    for log in logs:
+    group_field = rule["group_by"]
+    grouped: Dict[str, List[Tuple[Optional[datetime], Dict]]] = defaultdict(list)
+    for dt, ingested, log in logs:
+        if not ((dt and dt >= cutoff) or ingested >= cutoff_iso):
+            continue
         try:
             if _eval_query(tree, log):
-                matched.append(log)
+                grouped[str(log.get(group_field) or "_unknown")].append((dt, log))
         except Exception as e:
             # Skip the offending log; aborting here would let a single
             # malformed document silence the whole rule
             print(f"[rule_engine] {rule['id']}: MQL eval error on log "
                   f"{log.get('_id', '?')}: {e}")
 
-    if not matched:
-        return (0, 0)
-
-    group_field = rule["group_by"]
-    grouped: Dict[str, List[Dict]] = defaultdict(list)
-    for log in matched:
-        key = str(log.get(group_field) or "_unknown")
-        grouped[key].append(log)
-
-    threshold = rule["threshold"]
-    triggered_groups = {k: v for k, v in grouped.items() if len(v) >= threshold}
+    lookback = parse_lookback(rule.get("lookback", "5m"))
+    triggered_groups = {k: burst for k, v in grouped.items()
+                        if (burst := _burst(v, rule["threshold"], lookback))}
     if not triggered_groups:
         return (0, 0)
 
@@ -367,27 +427,26 @@ def _evaluate_rule(rule: Dict, db, now: datetime,
                 {"_id": aid},
                 {
                     "$setOnInsert": {
-                        "_id": aid,
+                        **doc,
                         "status": "new",
                         "created_at": event_time,
                         "expires_at": now + timedelta(days=ALERT_RETENTION_DAYS),
                     },
-                    "$set": doc,
                 },
                 upsert=True,
             ))
 
-    if not ops:
-        return (0, 0)
+    result = db["alerts"].bulk_write(ops, ordered=False)
+    return (result.upserted_count, len(triggered_groups))
 
-    try:
-        result = db["alerts"].bulk_write(ops, ordered=False)
-        emitted = result.upserted_count
-    except PyMongoError as e:
-        print(f"[rule_engine] {rule['id']}: bulk_write failed: {e}")
-        return (0, 0)
 
-    return (emitted, len(triggered_groups))
+def _last_runs(db) -> Dict[str, datetime]:
+    out = {}
+    for doc in db["rule_runs"].find({}, {"last_run_at": 1}):
+        dt = _parse_iso(doc.get("last_run_at"))
+        if dt:
+            out[doc["_id"]] = dt
+    return out
 
 
 # Entry point: run all rules due to fire at `now` (default: utcnow())
@@ -411,14 +470,19 @@ def run_due_rules(now: Optional[datetime] = None,
 
     _ensure_indexes(db)
 
-    due = [r for r in rules if r["enabled"] and cron_matches(r["schedule"], now)]
-    total_alerts = 0
-    logs_cache: Dict[timedelta, List[Dict]] = {}
-    for rule in due:
-        emitted, _groups = execute_rule(rule, db, now, logs_cache)
-        total_alerts += emitted
+    try:
+        last_runs = _last_runs(db)
+        due = [r for r in rules if r["enabled"] and cron_due(r["schedule"], last_runs.get(r["id"]), now)]
+        if not due:
+            return {"due": 0, "executed": 0, "alerts": 0}
+        logs = _fetch_logs(db, min(_rule_cutoff(r, last_runs.get(r["id"]), now) for r in due))
+    except PyMongoError as e:
+        print(f"[rule_engine] cannot read logs: {e}")
+        return {"due": 0, "executed": 0, "alerts": 0}
 
-    return {"due": len(due), "executed": len(due), "alerts": total_alerts}
+    results = [execute_rule(rule, db, now, last_runs.get(rule["id"]), logs) for rule in due]
+    done = [r for r in results if r is not None]
+    return {"due": len(due), "executed": len(done), "alerts": sum(emitted for emitted, _ in done)}
 
 
 def _ensure_indexes(db) -> None:

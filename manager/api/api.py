@@ -2,6 +2,7 @@ from flask import Flask, Response, jsonify, request
 from flask_cors import CORS
 from pymongo import MongoClient, UpdateOne
 from pymongo.errors import PyMongoError
+from werkzeug.exceptions import HTTPException
 import base64
 import hashlib
 import ipaddress
@@ -18,7 +19,7 @@ import urllib.error
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
-from mql import search_terms, to_mongo
+from mql import QueryError, search_terms, to_mongo
 import skill_catalog
 
 app = Flask(__name__)
@@ -39,6 +40,22 @@ def _csrf_protect():
     if request.headers.get(CSRF_HEADER) != "1":
         return jsonify({"error": "Missing or invalid CSRF header"}), 403
     return None
+
+
+@app.errorhandler(HTTPException)
+def _http_error(e):
+    return jsonify({"error": e.description if e.code == 413 else e.name}), e.code
+
+
+@app.errorhandler(Exception)
+def _unexpected_error(e):
+    app.logger.exception("Unhandled error on %s %s", request.method, request.path)
+    return jsonify({"error": "Internal error"}), 500
+
+
+@app.errorhandler(QueryError)
+def _query_error(e):
+    return jsonify({"error": str(e)}), 400
 
 
 MONGO_URI = os.getenv("MONGO_URI", "mongodb://melissae_mongo:27017")
@@ -75,16 +92,28 @@ def _sanitize_text(val, max_len):
     return "".join(c for c in val if c.isprintable() or c in "\n\t")[:max_len]
 
 
-def _valid_ip(value):
+def _canonical_ip(value):
     try:
-        ipaddress.ip_address(value)
-        return True
+        addr = ipaddress.ip_address(value)
     except ValueError:
-        return False
+        return None
+    if addr.version == 6:
+        if addr.ipv4_mapped:
+            return str(addr.ipv4_mapped)
+        if addr.scope_id:
+            return str(ipaddress.IPv6Address(int(addr)))
+    return str(addr)
+
+
+def _page_args(args, default_limit, max_limit):
+    limit = max(1, min(int(args.get("limit", default_limit)), max_limit))
+    return limit, max(0, min(int(args.get("skip", 0)), MAX_SEARCH_SKIP))
 
 MAX_LOG_KEYS = 32
 _LOG_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _SERVER_LOG_KEYS = {"_id", "hash", "sensor_id", "ingested_at"}
+_TEXT_LOG_KEYS = {"protocol", "action", "ip", "path", "user", "user-agent", "cve", "kind",
+                  "date", "hour", "timestamp", "time", "datetime"}
 
 
 def _sanitize_log_entry(entry):
@@ -93,6 +122,8 @@ def _sanitize_log_entry(entry):
     sanitized = {}
     for k, v in entry.items():
         if not isinstance(k, str) or not _LOG_KEY_RE.match(k) or k in _SERVER_LOG_KEYS:
+            continue
+        if k in _TEXT_LOG_KEYS and not isinstance(v, str):
             continue
         if isinstance(v, str):
             sanitized[k] = _sanitize_str(v)
@@ -107,9 +138,8 @@ def _sanitize_log_entry(entry):
     for field in REQUIRED_LOG_FIELDS:
         if not isinstance(sanitized.get(field), str) or not sanitized[field]:
             return None
-    if not _valid_ip(sanitized["ip"]):
-        return None
-    return sanitized
+    sanitized["ip"] = _canonical_ip(sanitized["ip"])
+    return sanitized if sanitized["ip"] else None
 
 
 def _update_ip_stats(db, inserted_docs):
@@ -151,6 +181,9 @@ def _update_ip_stats(db, inserted_docs):
 def _compute_uid(log):
     key_fields = ['protocol', 'timestamp', 'date', 'hour', 'ip', 'port', 'action', 'path', 'user', 'user-agent']
     payload = {k: log.get(k) for k in key_fields if k in log}
+    rank = log.get("occurrence")
+    if isinstance(rank, int) and not isinstance(rank, bool) and rank > 1:
+        payload["occurrence"] = rank
     serialized = json.dumps(payload, sort_keys=True, ensure_ascii=True)
     return hashlib.sha256(serialized.encode('utf-8')).hexdigest()
 
@@ -171,7 +204,7 @@ def _parse_log_datetime(log):
         try:
             dt = datetime.fromisoformat(raw)
             return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
-        except ValueError:
+        except (ValueError, OverflowError):
             pass
 
     date = log.get("date")
@@ -181,16 +214,16 @@ def _parse_log_datetime(log):
         try:
             dt = datetime.fromisoformat(raw)
             return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
-        except ValueError:
+        except (ValueError, OverflowError):
             pass
         try:
             dt = datetime.strptime(f"{date.strip()} {str(hour).strip()[:8]}", "%Y-%m-%d %H:%M:%S")
             return dt.replace(tzinfo=timezone.utc)
-        except ValueError:
+        except (ValueError, OverflowError):
             try:
                 dt = datetime.fromisoformat(date.strip().replace("Z", "+00:00"))
                 return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
-            except ValueError:
+            except (ValueError, OverflowError):
                 return None
     return None
 
@@ -224,10 +257,8 @@ def _build_alert_query(args):
 
     ip_filter = args.get("ip")
     if ip_filter:
-        try:
-            ipaddress.ip_address(ip_filter)
-            query["ip"] = ip_filter
-        except ValueError:
+        query["ip"] = _canonical_ip(ip_filter)
+        if not query["ip"]:
             raise ValueError("Invalid IP")
 
     sensor_id = args.get("sensor_id")
@@ -279,8 +310,7 @@ def api_logs():
                 return jsonify({"error": "Invalid log_id"}), 400
             query["_id"] = cleaned
         try:
-            limit = max(1, min(int(request.args.get("limit", MAX_RESULTS_LOGS)), MAX_RESULTS_LOGS))
-            skip = max(0, int(request.args.get("skip", 0)))
+            limit, skip = _page_args(request.args, MAX_RESULTS_LOGS, MAX_RESULTS_LOGS)
         except (ValueError, TypeError):
             return jsonify({"error": "Invalid pagination parameters"}), 400
         data = list(
@@ -426,8 +456,7 @@ def _search_query(args):
 @app.route("/api/logs/search", methods=["GET"])
 def api_logs_search():
     try:
-        limit = max(1, min(int(request.args.get("limit", 100)), MAX_SEARCH_PAGE))
-        skip = max(0, min(int(request.args.get("skip", 0)), MAX_SEARCH_SKIP))
+        limit, skip = _page_args(request.args, 100, MAX_SEARCH_PAGE)
     except (ValueError, TypeError):
         return jsonify({"error": "Invalid pagination parameters"}), 400
     order = 1 if request.args.get("order") == "asc" else -1
@@ -448,19 +477,19 @@ def api_logs_search():
 @app.route("/api/logs/export", methods=["GET"])
 def api_logs_export():
     _, query = _search_query(request.args)
-    db = get_db()
+    cursor = (get_db()["logs"].find(query, _LOG_PROJECTION)
+              .sort("timestamp", -1).limit(MAX_EXPORT_LOGS).batch_size(2000))
+    try:
+        first = next(cursor, None)
+    except PyMongoError:
+        return jsonify({"error": "Database error"}), 500
 
     def generate():
         yield "["
-        first = True
-        try:
-            cursor = (db["logs"].find(query, _LOG_PROJECTION)
-                      .sort("timestamp", -1).limit(MAX_EXPORT_LOGS).batch_size(2000))
-            for doc in cursor:
-                yield ("" if first else ",") + json.dumps(doc, ensure_ascii=False, default=str)
-                first = False
-        except PyMongoError:
-            pass
+        if first is not None:
+            yield json.dumps(first, ensure_ascii=False, default=str)
+        for doc in cursor:
+            yield "," + json.dumps(doc, ensure_ascii=False, default=str)
         yield "]"
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -761,9 +790,8 @@ def _profile_activity(events):
 
 @app.route("/api/attackers/<ip>", methods=["GET"])
 def api_attacker_profile(ip):
-    try:
-        ip = str(ipaddress.ip_address(ip))
-    except ValueError:
+    ip = _canonical_ip(ip)
+    if not ip:
         return jsonify({"error": "Invalid IP address"}), 400
     try:
         db = get_db()
@@ -966,7 +994,7 @@ def api_campaigns():
 def api_campaign(cid):
     try:
         db = get_db()
-        doc = db["campaigns"].find_one({"_id": cid})
+        doc = db["campaigns"].find_one({"_id": cid}) if cid < 1 << 63 else None
         if not doc:
             target = _campaign_moved_to(db, cid)
             return jsonify({"error": "Unknown campaign", "merged_into": target}), 404
@@ -1049,9 +1077,8 @@ def api_notes():
 
 @app.route("/api/attackers/<ip>/note", methods=["POST"])
 def api_attacker_note(ip):
-    try:
-        ip = str(ipaddress.ip_address(ip))
-    except ValueError:
+    ip = _canonical_ip(ip)
+    if not ip:
         return jsonify({"error": "Invalid IP address"}), 400
     data = request.get_json(silent=True)
     raw = data.get("text") if isinstance(data, dict) else None
@@ -1273,8 +1300,7 @@ def api_threats():
         if verdict in ("malicious", "suspicious", "benign"):
             query["verdict"] = verdict
         try:
-            limit = max(1, min(int(request.args.get("limit", MAX_RESULTS_THREATS)), MAX_RESULTS_THREATS))
-            skip = max(0, int(request.args.get("skip", 0)))
+            limit, skip = _page_args(request.args, MAX_RESULTS_THREATS, MAX_RESULTS_THREATS)
         except (ValueError, TypeError):
             return jsonify({"error": "Invalid pagination parameters"}), 400
         data = list(db["threats"].find(query, {"_id": 0})
@@ -1343,6 +1369,7 @@ def api_ingest():
             uid = hashlib.sha256(
                 f"{sanitized['sensor_id']}|{_compute_uid(sanitized)}".encode("utf-8")
             ).hexdigest()
+            sanitized.pop("occurrence", None)
             if uid in seen:
                 duplicates += 1
                 continue
@@ -1373,6 +1400,10 @@ def api_ingest():
 
     except PyMongoError:
         return jsonify({"error": "Ingestion failed"}), 503
+
+def _geo_text(value, max_len=128):
+    return _sanitize_str(value, max_len) if isinstance(value, str) else ""
+
 
 @app.route("/api/geoip", methods=["POST"])
 def api_geoip():
@@ -1420,11 +1451,13 @@ def api_geoip():
                     method="POST",
                 )
                 with urllib.request.urlopen(req, timeout=3) as resp:
-                    api_result = json.loads(resp.read())
+                    api_result = json.loads(resp.read(1 << 20))
                     ops = []
                     for entry in api_result:
                         ip_addr = entry.get("query", "")
-                        cc = entry.get("countryCode", "??")
+                        if ip_addr not in batch:
+                            continue
+                        cc = _geo_text(entry.get("countryCode"), 3) or "??"
                         result[ip_addr] = cc
                         ops.append(UpdateOne(
                             {"_id": ip_addr},
@@ -1477,10 +1510,10 @@ def api_geoip_details(ip):
                     if api_result and isinstance(api_result, list):
                         entry = api_result[0]
                         doc = {
-                            "country": entry.get("countryCode", "??"),
-                            "country_name": entry.get("country", ""),
-                            "region_name": entry.get("regionName", ""),
-                            "city": entry.get("city", ""),
+                            "country": _geo_text(entry.get("countryCode"), 3) or "??",
+                            "country_name": _geo_text(entry.get("country")),
+                            "region_name": _geo_text(entry.get("regionName")),
+                            "city": _geo_text(entry.get("city")),
                             "cached_at": _utc_now_iso(),
                         }
                         cache.update_one({"_id": ip_str}, {"$set": doc}, upsert=True)
@@ -1596,8 +1629,7 @@ def api_alerts():
             return jsonify({"error": "Invalid query parameters"}), 400
 
         try:
-            limit = max(1, min(int(request.args.get("limit", 500)), MAX_RESULTS_ALERTS))
-            skip = max(0, int(request.args.get("skip", 0)))
+            limit, skip = _page_args(request.args, 500, MAX_RESULTS_ALERTS)
         except (ValueError, TypeError):
             return jsonify({"error": "Invalid pagination parameters"}), 400
 

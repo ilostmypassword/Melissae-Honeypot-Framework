@@ -13,6 +13,9 @@ import {
 import SensorTopology from '../components/SensorTopology'
 import { useScope } from '../context/ScopeContext'
 import { useFleet } from '../context/FleetContext'
+import { useLatestRequest } from '../hooks'
+import LoadError from '../components/LoadError'
+import UpdatedAgo from '../components/UpdatedAgo'
 import { every } from '../utils'
 
 const REFRESH_INTERVAL = 30_000
@@ -31,10 +34,11 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [lastRefresh, setLastRefresh] = useState(null)
-  const [secondsAgo, setSecondsAgo] = useState(0)
+  const startRequest = useLatestRequest()
   const navigate = useNavigate()
 
   const loadData = useCallback(async (showLoading = false) => {
+    const isCurrent = startRequest()
     if (showLoading) setLoading(true)
     try {
       const [statsData, timelineData, trendData, logsData, groupsData, campaignData] = await Promise.all([
@@ -45,6 +49,7 @@ export default function Dashboard() {
         fetchAlertGroups({ ...params, status: 'new', limit: 50 }).catch(() => null),
         fetchCampaigns(params).catch(() => null),
       ])
+      if (!isCurrent()) return
       setStats(statsData)
       setTimeline(timelineData)
       setTrends(trendData)
@@ -54,23 +59,16 @@ export default function Dashboard() {
       setLastRefresh(Date.now())
       setError(null)
     } catch (err) {
-      setError(err.message)
+      if (isCurrent()) setError(err.message)
     } finally {
-      setLoading(false)
+      if (isCurrent()) setLoading(false)
     }
-  }, [params])
+  }, [params, startRequest])
 
   useEffect(() => {
     loadData(true)
     return every(() => loadData(false), REFRESH_INTERVAL)
   }, [loadData])
-
-  useEffect(() => {
-    const t = setInterval(() => {
-      if (lastRefresh) setSecondsAgo(Math.floor((Date.now() - lastRefresh) / 1000))
-    }, 1000)
-    return () => clearInterval(t)
-  }, [lastRefresh])
 
   const recentAlertGroups = newAlertGroups.groups
   const hiddenAlertGroups = Math.max(0, newAlertGroups.total - recentAlertGroups.length)
@@ -80,7 +78,7 @@ export default function Dashboard() {
   const goSearch = term => navigate(`/search?q=${encodeURIComponent(term)}`)
 
   if (loading && !stats) return <LoadingState />
-  if (error && !stats) return <ErrorState message={error} />
+  if (error && !stats) return <LoadError message={error} onRetry={() => loadData(true)} />
 
   const s = stats || { totalLogs: 0, uniqueIPs: 0, protocols: {}, cveLogs: 0 }
   const intrusions = (s.successSSH || 0) + (s.successFTP || 0) + (s.successTelnet || 0)
@@ -94,9 +92,12 @@ export default function Dashboard() {
   return (
     <div className="space-y-6 animate-fade-in">
 
-      <PageTabs title="Overview" meta={secondsAgo < 5 ? 'Updated just now' : `Updated ${secondsAgo}s ago`} />
+      <PageTabs title="Overview" meta={<UpdatedAgo at={lastRefresh} />} />
+
+      {error && <LoadError stale message={error} onRetry={() => loadData(true)} />}
 
 
+      <div aria-busy={loading} className={`space-y-6 transition-opacity ${loading ? 'opacity-60' : ''}`}>
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <StatCard value={s.totalLogs} label="Events" trend={showTrends ? trends?.events : null}
           onClick={() => navigate('/search')} />
@@ -168,10 +169,10 @@ export default function Dashboard() {
           <SensorTopology
             sensors={sensors}
             logs={recentLogs}
-            onModuleClick={(protocol, sensorId) => {
-              setScope({ sensor: sensorId })
-              goSearch(`protocol:${protocol}`)
-            }}
+            resetKey={sensor}
+            onModuleClick={(protocol, sensorId) => navigate(
+              `/search?q=${encodeURIComponent(`protocol:${protocol}`)}&sensor=${encodeURIComponent(sensorId)}`,
+            )}
           />
         </div>
       </div>
@@ -220,6 +221,7 @@ export default function Dashboard() {
           </div>
         </div>
       )}
+      </div>
     </div>
   )
 }
@@ -236,16 +238,6 @@ function LoadingState() {
         <div className="skeleton h-72 rounded-xl" />
         <div className="lg:col-span-2 skeleton h-72 rounded-xl" />
       </div>
-    </div>
-  )
-}
-
-
-function ErrorState({ message }) {
-  return (
-    <div className="glass-card text-verdict-malicious p-6 text-center border-verdict-malicious/20 animate-fade-in">
-      <div className="font-medium">Unable to load data</div>
-      <div className="text-sm mt-1 opacity-60">{message}</div>
     </div>
   )
 }

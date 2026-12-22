@@ -92,6 +92,17 @@
     scrollbar-width: none;
   }
 
+  .map-marker { outline: none; }
+  .map-marker:focus-visible > circle { stroke: #d8dee7; stroke-opacity: 1; }
+
+  .topo-node { outline: none; }
+  .topo-node:focus-visible > rect { stroke: #d8dee7; stroke-width: 2.5; }
+
+  .row-link {
+    @apply cursor-pointer focus-visible:outline-none focus-visible:bg-surface-hover/60
+      focus-visible:shadow-[inset_2px_0_0_#7f8ea3];
+  }
+
   .panel-scroll {
     overflow-y: auto;
     scrollbar-gutter: stable;

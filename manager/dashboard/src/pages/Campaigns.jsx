@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { fetchCampaigns } from '../api'
+import LoadError from '../components/LoadError'
 import PageTabs from '../components/PageTabs'
 import { ProtocolTag } from '../components/Tags'
 import { AttributionTag, CampaignTitle, ConfidenceTag, StageTag, StatusTag, VerdictBar } from '../components/CampaignBits'
 import { useScope } from '../context/ScopeContext'
-import { countryFlag, formatNumber, formatTimestampUTC, timeAgo, timestampToMs } from '../utils'
+import { countryFlag, formatNumber, formatTimestampUTC, rowLink, timeAgo, timestampToMs } from '../utils'
 
 const PAGE = 50
 const SORTS = {
@@ -41,6 +42,8 @@ function CampaignList() {
   const sort = SORTS[searchParams.get('sort')] ? searchParams.get('sort') : 'recent'
   const show = STATUS_FILTERS[searchParams.get('show')] ? searchParams.get('show') : ''
   const [shown, setShown] = useState(PAGE)
+  const [attempt, setAttempt] = useState(0)
+  const retry = () => setAttempt(n => n + 1)
 
   useEffect(() => {
     let cancelled = false
@@ -49,7 +52,7 @@ function CampaignList() {
       .then(data => { if (!cancelled) setState({ data, loading: false, error: null }) })
       .catch(err => { if (!cancelled) setState(s => ({ ...s, loading: false, error: err.message })) })
     return () => { cancelled = true }
-  }, [params])
+  }, [params, attempt])
 
   const setParam = (key, value) => {
     setSearchParams(prev => {
@@ -93,10 +96,7 @@ function CampaignList() {
     return (
       <>
         {header}
-        <div className="glass-card text-verdict-malicious p-6 text-center border-verdict-malicious/20">
-          <div className="font-medium">Unable to load campaigns</div>
-          <div className="text-sm mt-1 opacity-60">{state.error}</div>
-        </div>
+        <LoadError title="Unable to load campaigns" message={state.error} onRetry={retry} />
       </>
     )
   }
@@ -104,11 +104,13 @@ function CampaignList() {
   return (
     <>
       {header}
+      {state.error && <LoadError stale message={state.error} onRetry={retry} />}
       <div className="flex flex-wrap items-center gap-3">
         <input
           type="search"
           value={filter}
           onChange={e => setParam('filter', e.target.value)}
+          aria-label="Filter campaigns"
           placeholder="Filter by name, #id, evidence, rule, country, protocol or sensor…"
           className="flex-1 min-w-[220px] bg-surface-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-border-light"
         />
@@ -147,7 +149,7 @@ function CampaignList() {
         </div>
       )}
 
-      <div className="glass-card overflow-hidden">
+      <div className={`glass-card overflow-hidden transition-opacity ${state.loading ? 'opacity-60' : ''}`} aria-busy={state.loading}>
         {campaigns.length === 0 ? (
           <div className="px-6 py-12 text-center space-y-2 max-w-xl mx-auto">
             <div className="text-sm text-text-secondary">No campaign in this scope yet.</div>
@@ -157,10 +159,10 @@ function CampaignList() {
             </p>
           </div>
         ) : rows.length === 0 ? (
-          <div className="px-6 py-12 text-center text-text-muted text-sm">No campaign matches.</div>
+          <div className="px-6 py-12 text-center text-text-muted text-sm">No campaign matches the filters.</div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="w-full min-w-[820px] text-sm">
               <thead>
                 <tr className="border-b border-border bg-surface-tertiary/50 text-[11px] text-text-muted">
                   <th className="px-3 py-2.5 text-left">Campaign</th>
@@ -175,8 +177,8 @@ function CampaignList() {
                 {rows.slice(0, shown).map(c => (
                   <tr
                     key={c.id}
-                    onClick={() => navigate(`/campaigns/${c.id}`)}
-                    className="border-b border-border/40 hover:bg-surface-hover/30 transition-colors cursor-pointer align-top"
+                    {...rowLink(() => navigate(`/campaigns/${c.id}`))}
+                    className="row-link border-b border-border/40 hover:bg-surface-hover/30 transition-colors align-top"
                   >
                     <td className="px-3 py-3 max-w-[460px]">
                       <div className="flex items-baseline gap-2 min-w-0">

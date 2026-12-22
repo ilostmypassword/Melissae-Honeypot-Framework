@@ -1,14 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { compareLogTimestampsDesc } from '../utils'
-
-const PROTOCOL_COLOR = {
-  ssh:    '#6f96ad',
-  http:   '#8fa88f',
-  ftp:    '#b18aa0',
-  modbus: '#958bb0',
-  mqtt:   '#b59a75',
-  telnet: '#ad8582',
-}
+import { IS_MAC, compareLogTimestampsDesc, PROTOCOL_COLORS } from '../utils'
 
 const CANVAS_W = 1200
 const CANVAS_H = 300
@@ -67,7 +58,7 @@ function sensorProtocols(sensor) {
   const map = new Map()
   for (const m of sensor.last_health?.modules || []) {
     const proto = moduleProtocol(m.name)
-    if (proto === 'proxy') continue
+    if (proto === 'proxy' || proto === 'sensor') continue
     const isRunning = m.status === 'running'
     const entry = map.get(proto) || { protocol: proto, running: false, names: [] }
     entry.running = entry.running || isRunning
@@ -191,14 +182,16 @@ function computeLayout(graph) {
   return pos
 }
 
-// Compute the {tx, ty, s} that fits all current nodes inside the canvas.
+const canvasScale = r => Math.max(r.width / CANVAS_W, r.height / CANVAS_H)
+
 function visibleCanvas(el) {
   const r = el?.getBoundingClientRect?.()
   if (!r || r.width <= 0 || r.height <= 0) return { w: CANVAS_W, h: CANVAS_H }
-  const k = Math.max(r.width / CANVAS_W, r.height / CANVAS_H)
+  const k = canvasScale(r)
   return { w: Math.min(CANVAS_W, r.width / k), h: Math.min(CANVAS_H, r.height / k) }
 }
 
+// Compute the {tx, ty, s} that fits all current nodes inside the canvas.
 function computeFitView(positions, dimsLookup, visible = { w: CANVAS_W, h: CANVAS_H }) {
   const ids = Object.keys(positions)
   if (ids.length === 0) return null
@@ -233,7 +226,7 @@ function graphSignature(sensors) {
     .join('|')
 }
 
-export default function SensorTopology({ sensors = [], logs = [], onModuleClick }) {
+export default function SensorTopology({ sensors = [], logs = [], resetKey, onModuleClick }) {
   const svgRef = useRef(null)
   const wrapperRef = useRef(null)
 
@@ -307,9 +300,10 @@ export default function SensorTopology({ sensors = [], logs = [], onModuleClick 
     const svg = svgRef.current
     if (!svg) return { x: 0, y: 0 }
     const r = svg.getBoundingClientRect()
+    const k = canvasScale(r)
     return {
-      x: ((clientX - r.left) / r.width) * CANVAS_W,
-      y: ((clientY - r.top) / r.height) * CANVAS_H,
+      x: (clientX - r.left - r.width / 2) / k + CANVAS_W / 2,
+      y: (clientY - r.top - r.height / 2) / k + CANVAS_H / 2,
     }
   }, [])
 
@@ -317,6 +311,11 @@ export default function SensorTopology({ sensors = [], logs = [], onModuleClick 
     x: (sx - viewRef.current.tx) / viewRef.current.s,
     y: (sy - viewRef.current.ty) / viewRef.current.s,
   }), [])
+
+  const openModule = id => {
+    const meta = graph[id]
+    if (meta) onModuleClick?.(meta.proto.protocol, meta.sensorId)
+  }
 
   const onPointerDownNode = (e, id) => {
     e.stopPropagation()
@@ -333,7 +332,6 @@ export default function SensorTopology({ sensors = [], logs = [], onModuleClick 
       offY: world.y - cur.y,
     }
     setDraggingId(id)
-    setAutoFit(false)
     e.currentTarget.setPointerCapture?.(e.pointerId)
   }
 
@@ -347,7 +345,6 @@ export default function SensorTopology({ sensors = [], logs = [], onModuleClick 
       origTy: view.ty,
     }
     setIsPanning(true)
-    setAutoFit(false)
     e.currentTarget.setPointerCapture?.(e.pointerId)
   }
 
@@ -362,6 +359,7 @@ export default function SensorTopology({ sensors = [], logs = [], onModuleClick 
         const cur = positions[drag.id]
         if (cur && (Math.abs(world.x - drag.offX - cur.x) > 4 || Math.abs(world.y - drag.offY - cur.y) > 4)) {
           drag.moved = true
+          setAutoFit(false)
         }
       }
       if (drag.moved) {
@@ -373,9 +371,11 @@ export default function SensorTopology({ sensors = [], logs = [], onModuleClick 
     } else if (drag.kind === 'pan') {
       const svg = svgRef.current
       if (!svg) return
-      const r = svg.getBoundingClientRect()
-      const dx = ((e.clientX - drag.startX) / r.width) * CANVAS_W
-      const dy = ((e.clientY - drag.startY) / r.height) * CANVAS_H
+      const k = canvasScale(svg.getBoundingClientRect())
+      const dx = (e.clientX - drag.startX) / k
+      const dy = (e.clientY - drag.startY) / k
+      if (dx === 0 && dy === 0) return
+      setAutoFit(false)
       setView(v => ({ ...v, tx: drag.origTx + dx, ty: drag.origTy + dy }))
     }
   }
@@ -390,9 +390,8 @@ export default function SensorTopology({ sensors = [], logs = [], onModuleClick 
     if (!drag) return
 
     if (drag.kind === 'node') {
-      if (!drag.moved && drag.id.startsWith('mod:')) {
-        const [, sensorId, proto] = drag.id.split(':')
-        if (onModuleClick) onModuleClick(proto, sensorId)
+      if (!drag.moved && e.type === 'pointerup' && drag.id.startsWith('mod:')) {
+        openModule(drag.id)
         return
       }
       if (drag.moved) {
@@ -405,6 +404,7 @@ export default function SensorTopology({ sensors = [], logs = [], onModuleClick 
     const svg = svgRef.current
     if (!svg) return
     const handler = e => {
+      if (!e.ctrlKey && !e.metaKey) return
       e.preventDefault()
       const svgPt = screenToSvg(e.clientX, e.clientY)
       setAutoFit(false)
@@ -418,7 +418,7 @@ export default function SensorTopology({ sensors = [], logs = [], onModuleClick 
     }
     svg.addEventListener('wheel', handler, { passive: false })
     return () => svg.removeEventListener('wheel', handler)
-  }, [screenToSvg])
+  }, [screenToSvg, visibleSensors.length === 0])
 
   const zoomBy = useCallback(factor => {
     setAutoFit(false)
@@ -466,7 +466,7 @@ export default function SensorTopology({ sensors = [], logs = [], onModuleClick 
         lines.modules.push({
           id: `link-${id}`,
           key: `${sensorId}:${proto}`,
-          color: PROTOCOL_COLOR[proto] || '#30363d',
+          color: PROTOCOL_COLORS[proto] || '#30363d',
           d: curvePath(aBot, modTop),
         })
       }
@@ -481,6 +481,8 @@ export default function SensorTopology({ sensors = [], logs = [], onModuleClick 
   const [packets, setPackets] = useState([])
   const connectionsRef = useRef(connections)
   useEffect(() => { connectionsRef.current = connections }, [connections])
+
+  useEffect(() => { seenRef.current = null }, [resetKey])
 
   useEffect(() => {
     const sigs = new Set(logs.map(logSig))
@@ -555,13 +557,13 @@ export default function SensorTopology({ sensors = [], logs = [], onModuleClick 
           No active sensors to display
         </div>
       ) : (
-        <div ref={wrapperRef} title="Drag to pan or move nodes · scroll to zoom · click a protocol to search" className="relative rounded-lg overflow-hidden border border-border bg-surface-tertiary/40 flex-1 min-h-[240px]">
+        <div ref={wrapperRef} title={`Drag to pan or move nodes · ${IS_MAC ? '⌘' : 'Ctrl'} + scroll to zoom · click a protocol to search`} className="relative rounded-lg overflow-hidden border border-border bg-surface-tertiary/40 flex-1 min-h-[240px]">
           <svg
             ref={svgRef}
             viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`}
             preserveAspectRatio="xMidYMid slice"
             className="block w-full h-full select-none absolute inset-0"
-            style={{ cursor, touchAction: 'none' }}
+            style={{ cursor, touchAction: 'pan-y' }}
             onPointerDown={onPointerDownBackground}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
@@ -618,6 +620,8 @@ export default function SensorTopology({ sensors = [], logs = [], onModuleClick 
                     proto={meta.proto}
                     flashing={flashing}
                     unreachable={a?.status === 'unreachable'}
+                    sensorId={meta.sensorId}
+                    onOpen={() => openModule(id)}
                     {...common}
                   />
                 )
@@ -637,6 +641,7 @@ function ToolbarBtn({ label, title, onClick }) {
       type="button"
       onClick={onClick}
       title={title}
+      aria-label={title}
       className="min-w-[26px] px-2 py-1 text-[11px] font-medium rounded-md text-text-muted hover:text-text-primary hover:bg-surface-hover transition-colors"
     >
       {label}
@@ -716,9 +721,9 @@ function SensorNode({ sensor, pos, dims, hovered, dragging, onPointerDown, onMou
   )
 }
 
-function ProtocolNode({ proto, pos, dims, unreachable, hovered, dragging, flashing, onPointerDown, onMouseEnter, onMouseLeave }) {
+function ProtocolNode({ proto, sensorId, onOpen, pos, dims, unreachable, hovered, dragging, flashing, onPointerDown, onMouseEnter, onMouseLeave }) {
   const { w, h, rx, font } = dims
-  const color = PROTOCOL_COLOR[proto.protocol] || '#8b949e'
+  const color = PROTOCOL_COLORS[proto.protocol] || '#8b949e'
   const isRunning = proto.running
   const opacity = unreachable ? 0.45 : isRunning ? 1 : 0.55
   const fill = flashing ? 'rgba(180,90,90,0.78)' : 'rgba(22,27,34,1)'
@@ -730,6 +735,12 @@ function ProtocolNode({ proto, pos, dims, unreachable, hovered, dragging, flashi
       transform={`translate(${pos.x - w / 2} ${pos.y - h / 2})`}
       style={{ cursor: unreachable ? 'default' : (dragging ? 'grabbing' : 'pointer'), opacity }}
       onPointerDown={unreachable ? undefined : onPointerDown}
+      role="button"
+      tabIndex={unreachable ? -1 : 0}
+      aria-disabled={unreachable || undefined}
+      aria-label={`Search ${proto.protocol} events of ${sensorId}`}
+      onKeyDown={e => { if (e.key === 'Enter' && !unreachable) onOpen() }}
+      className="topo-node"
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
     >

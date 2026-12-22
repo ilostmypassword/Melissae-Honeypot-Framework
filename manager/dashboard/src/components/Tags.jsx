@@ -46,14 +46,14 @@ export function VerdictTag({ verdict }) {
 const severityDots = {
   low:      'bg-text-muted',
   medium:   'bg-verdict-suspicious',
-  high:     'bg-protocol-ftp',
+  high:     'bg-severity-high',
   critical: 'bg-verdict-malicious',
 }
 
 const severityText = {
   low:      'text-text-secondary',
   medium:   'text-verdict-suspicious',
-  high:     'text-protocol-ftp',
+  high:     'text-severity-high',
   critical: 'text-verdict-malicious',
 }
 
@@ -61,7 +61,7 @@ const severityText = {
 export function SeverityTag({ severity }) {
   const key = severity?.toLowerCase() || 'medium'
   return (
-    <span className={`inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap ${severityText[key] || 'text-text-secondary'}`}>
+    <span className={`inline-flex align-middle items-center gap-1.5 text-xs font-medium whitespace-nowrap ${severityText[key] || 'text-text-secondary'}`}>
       <span className={`w-1.5 h-1.5 rounded-full ${severityDots[key] || 'bg-text-muted'}`} aria-hidden="true" />
       {capitalize(severity || 'unknown')}
     </span>
@@ -84,7 +84,7 @@ const alertStatusDots = {
 export function AlertStatusTag({ status }) {
   const key = status?.toLowerCase() || 'new'
   return (
-    <span className={`inline-flex items-center gap-1.5 text-xs whitespace-nowrap ${alertStatusStyles[key] || 'text-text-secondary'}`}>
+    <span className={`inline-flex align-middle items-center gap-1.5 text-xs whitespace-nowrap ${alertStatusStyles[key] || 'text-text-secondary'}`}>
       <span className={`w-1.5 h-1.5 rounded-full ${alertStatusDots[key] || 'bg-text-muted'}`} aria-hidden="true" />
       {capitalize(status || 'new')}
     </span>
