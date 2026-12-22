@@ -13,6 +13,7 @@ import yaml
 from pymongo import MongoClient, UpdateOne
 from pymongo.errors import PyMongoError
 
+import trusted_ips
 from melissae_config import mongo_uri
 
 from mql import QueryError, _eval as _eval_query, compile_query
@@ -330,14 +331,17 @@ def _burst(entries: List[Tuple[Optional[datetime], Dict]], threshold: int,
 
 # Run a single rule against the DB; returns (alerts_emitted, groups_triggered), None on failure
 def execute_rule(rule: Dict, db, now: datetime, last_run: Optional[datetime] = None,
-                 logs: Optional[List] = None) -> Optional[Tuple[int, int]]:
+                 logs: Optional[List] = None,
+                 trusted: Optional[trusted_ips.TrustedIps] = None) -> Optional[Tuple[int, int]]:
     if not rule.get("enabled", True):
         return (0, 0)
 
     cutoff = _rule_cutoff(rule, last_run, now)
     try:
+        if trusted is None:
+            trusted = trusted_ips.load(db)
         emitted, groups = _evaluate_rule(
-            rule, db, now, cutoff, _fetch_logs(db, cutoff) if logs is None else logs)
+            rule, db, now, cutoff, _fetch_logs(db, cutoff) if logs is None else logs, trusted)
     except PyMongoError as e:
         print(f"[rule_engine] {rule['id']}: failed, will retry: {e}")
         return None
@@ -359,7 +363,8 @@ def execute_rule(rule: Dict, db, now: datetime, last_run: Optional[datetime] = N
 
 
 def _evaluate_rule(rule: Dict, db, now: datetime, cutoff: datetime,
-                   logs: List[Tuple[Optional[datetime], str, Dict]]) -> Tuple[int, int]:
+                   logs: List[Tuple[Optional[datetime], str, Dict]],
+                   trusted: trusted_ips.TrustedIps) -> Tuple[int, int]:
 
     cutoff_iso = _format_utc_iso(cutoff)
     tree = compile_query(rule["mql"])
@@ -367,6 +372,8 @@ def _evaluate_rule(rule: Dict, db, now: datetime, cutoff: datetime,
     grouped: Dict[str, List[Tuple[Optional[datetime], Dict]]] = defaultdict(list)
     for dt, ingested, log in logs:
         if not ((dt and dt >= cutoff) or ingested >= cutoff_iso):
+            continue
+        if trusted and trusted.ignores(log.get("ip"), _format_utc_iso(dt) if dt else None):
             continue
         try:
             if _eval_query(tree, log):
@@ -475,12 +482,13 @@ def run_due_rules(now: Optional[datetime] = None,
         due = [r for r in rules if r["enabled"] and cron_due(r["schedule"], last_runs.get(r["id"]), now)]
         if not due:
             return {"due": 0, "executed": 0, "alerts": 0}
+        trusted = trusted_ips.load(db)
         logs = _fetch_logs(db, min(_rule_cutoff(r, last_runs.get(r["id"]), now) for r in due))
     except PyMongoError as e:
         print(f"[rule_engine] cannot read logs: {e}")
         return {"due": 0, "executed": 0, "alerts": 0}
 
-    results = [execute_rule(rule, db, now, last_runs.get(rule["id"]), logs) for rule in due]
+    results = [execute_rule(rule, db, now, last_runs.get(rule["id"]), logs, trusted) for rule in due]
     done = [r for r in results if r is not None]
     return {"due": len(due), "executed": len(done), "alerts": sum(emitted for emitted, _ in done)}
 

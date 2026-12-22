@@ -79,6 +79,7 @@ Arguments go to pytest, for example `./tests/run.sh -k MLS008` for a single rule
 | `test_log_parser.py` | The logs in `samples/` give the events listed in `expected_events.yml` |
 | `test_api.py` | Pagination, filters and error codes, against a real MongoDB |
 | `test_pipeline.py` | The path from the sample logs to the verdicts |
+| `test_trusted_ips.py` | Trusted addresses get no alert, score, campaign or export, and invalid or too wide entries are refused |
 
 GitHub Actions runs the tests on every pull request, checks the shell scripts and builds the manager images. To run these two checks locally:
 

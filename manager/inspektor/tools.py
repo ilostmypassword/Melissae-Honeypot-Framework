@@ -11,6 +11,7 @@ from pymongo.database import Database
 from pymongo.errors import PyMongoError
 
 import skill_catalog
+import trusted_ips
 
 DB: Optional[Database] = None
 KILLCHAIN_LIMIT: int = 200
@@ -37,6 +38,15 @@ _UNTRUSTED_TAG_RE = re.compile(r"<\s*/?\s*untrusted_honeypot_data\s*>", re.IGNOR
 def _untrusted(text: str) -> str:
     cleaned = _UNTRUSTED_TAG_RE.sub("[tag removed]", text)
     return f"{_UNTRUSTED_OPEN}\n{cleaned}\n{_UNTRUSTED_CLOSE}"
+
+
+def _trust_notice(ip: str) -> str:
+    entry = trusted_ips.load(DB).match(ip)
+    if not entry:
+        return ""
+    comment = f" (operator comment: {entry['comment']})" if entry["comment"] else ""
+    return (f"{ip} is on the operator's trusted list through {entry['entry']}{comment}: it belongs to the operator, "
+            "so it has no score, no alert and no campaign. Do not present it as an attacker.\n\n")
 
 
 @tool
@@ -141,9 +151,10 @@ def get_threat(ip: str) -> str:
     try:
         threat = DB["threats"].find_one({"ip": str(ip)}, {"_id": 0})
         note = DB["ip_notes"].find_one({"_id": str(ip)})
+        trust = _trust_notice(str(ip))
     except PyMongoError as e:
         return f"Database error: {e}"
-    body = _untrusted(_as_json(threat) if threat else f"No threat record found for {ip}.")
+    body = trust + _untrusted(_as_json(threat) if threat and not trust else f"No threat record found for {ip}.")
     if note and note.get("text"):
         body += ("\n\nAnalyst note (written by the operator, trusted, "
                  f"updated {note.get('updated_at', 'unknown')}):\n{note['text']}")
@@ -171,6 +182,7 @@ def get_killchain(ip: str) -> str:
             .limit(KILLCHAIN_LIMIT)
         )
         logs.reverse()
+        trust = _trust_notice(str(ip))
     except PyMongoError as e:
         return f"Database error while reading kill-chain: {e}"
 
@@ -194,7 +206,7 @@ def get_killchain(ip: str) -> str:
         if entry.get("user-agent"):
             parts.append(f"ua={entry['user-agent']}")
         lines.append(" | ".join(str(p) for p in parts if p))
-    return _untrusted("\n".join(lines))
+    return trust + _untrusted("\n".join(lines))
 
 
 @tool
@@ -255,10 +267,14 @@ def search_logs(field: str, value: str, limit: int = 25) -> str:
             .sort("timestamp", -1)
             .limit(lim)
         )
+        trusted = trusted_ips.load(DB)
     except PyMongoError as e:
         return f"Database error: {e}"
     if not docs:
         return _untrusted(f"No logs found for {f}={value}.")
+    for doc in docs:
+        if trusted.match(doc.get("ip")):
+            doc["trusted_by_operator"] = True
     return _untrusted(_as_json(docs))
 
 
@@ -310,7 +326,8 @@ def get_log_overview(top_ips: int = 15) -> str:
     event the sensors captured, including sources not (yet) scored into `threats`.
     Returns total events, the number of DISTINCT source IPs actually seen, a
     per-protocol breakdown, a per-sensor breakdown, and the busiest source IPs
-    (each flagged `tracked_in_threats` true/false). Use this in briefings and
+    (each flagged `tracked_in_threats` true/false, and `trusted_by_operator` for
+    the operator's own addresses, which are never scored). Use this in briefings and
     whenever you need to know what the sensors have truly seen — never rely on
     `threats` or `total_tracked_ips` alone to judge how much activity exists or
     whether a sensor is silent."""
@@ -341,10 +358,11 @@ def get_log_overview(top_ips: int = 15) -> str:
             {"$sort": {"events": -1}},
             {"$limit": n},
         ]))
-        distinct_ips = next(iter(logs.aggregate([
-            {"$group": {"_id": "$ip"}},
-            {"$count": "n"},
-        ])), {}).get("n", 0)
+        trusted = trusted_ips.load(DB)
+        distinct_ips = trusted_seen = 0
+        for row in logs.aggregate([{"$group": {"_id": "$ip"}}]):
+            distinct_ips += 1
+            trusted_seen += bool(trusted.match(row["_id"]))
     except PyMongoError as e:
         return f"Database error: {e}"
 
@@ -357,7 +375,8 @@ def get_log_overview(top_ips: int = 15) -> str:
         "total_events": total,
         "distinct_source_ips": distinct_ips,
         "tracked_in_threats": len(tracked),
-        "untracked_source_ips": max(distinct_ips - len(tracked), 0),
+        "untracked_source_ips": max(distinct_ips - trusted_seen - len(tracked), 0),
+        "trusted_source_ips": trusted_seen,
         "by_protocol": {(d.get("_id") or "unknown"): d["count"] for d in by_protocol},
         "by_sensor": {(d.get("_id") or "unknown"): d["count"] for d in by_sensor},
         "top_source_ips": [
@@ -367,6 +386,7 @@ def get_log_overview(top_ips: int = 15) -> str:
                 "protocols": [p for p in (d.get("protocols") or []) if p],
                 "sensors": [a for a in (d.get("sensors") or []) if a],
                 "tracked_in_threats": d.get("_id") in tracked,
+                "trusted_by_operator": bool(trusted.match(d.get("_id"))),
             }
             for d in top
         ],

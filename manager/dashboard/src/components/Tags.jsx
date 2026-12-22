@@ -43,6 +43,18 @@ export function VerdictTag({ verdict }) {
   )
 }
 
+export function TrustedTag({ entry }) {
+  const detail = entry ? `: ${entry.entry}${entry.comment ? ` · ${entry.comment}` : ''}` : ''
+  return (
+    <span
+      className="inline-block px-1.5 py-0.5 rounded-md text-[10px] font-medium font-sans leading-none bg-verdict-benign/10 text-verdict-benign shrink-0"
+      title={`On your trusted list${detail}. This address raises no alert and has no score.`}
+    >
+      Trusted
+    </span>
+  )
+}
+
 const severityDots = {
   low:      'bg-text-muted',
   medium:   'bg-verdict-suspicious',

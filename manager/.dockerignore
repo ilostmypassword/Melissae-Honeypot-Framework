@@ -1,4 +1,11 @@
 *
 !api/api.py
 !scripts/mql.py
-!inspektor/skill_catalog.py
+!scripts/trusted_ips.py
+!inspektor/*.py
+!inspektor/*.txt
+!inspektor/config.yml
+!inspektor/pyproject.toml
+!inspektor/uv.lock
+!inspektor/prompts
+!inspektor/skills

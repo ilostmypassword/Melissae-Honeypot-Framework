@@ -5,6 +5,7 @@ from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
 import ip_stats
+import trusted_ips
 from melissae_config import int_setting, mongo_uri
 
 MONGO_URI = mongo_uri()
@@ -19,6 +20,7 @@ def purge_old_logs():
         client = MongoClient(MONGO_URI)
         db = client[DB_NAME]
         result = db["logs"].delete_many({"timestamp": {"$lt": cutoff_iso}})
+        trusted_ips.forget_removed(db, cutoff_iso)
         if result.deleted_count:
             print(f"[purge_iocs] Deleted {result.deleted_count} log(s) older than "
                   f"{LOG_RETENTION_DAYS}d (cutoff {cutoff_iso})")

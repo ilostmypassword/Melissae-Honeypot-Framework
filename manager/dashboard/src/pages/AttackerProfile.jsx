@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { fetchAttacker, fetchInspektorStatus, saveNote, updateAlertsBulk } from '../api'
 import { useInspektor } from '../context/InspektorContext'
-import { AlertStatusTag, ProtocolTag, SeverityTag, VerdictTag } from '../components/Tags'
+import { AlertStatusTag, ProtocolTag, SeverityTag, TrustedTag, VerdictTag } from '../components/Tags'
 import { useDocumentTitle, useLatestRequest } from '../hooks'
 import RankedList from '../components/RankedList'
 import { CampaignTitle } from '../components/CampaignBits'
@@ -140,11 +140,13 @@ export default function AttackerProfile() {
       {tab === 'overview' && (
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-5 items-start">
           <div className="xl:col-span-2 space-y-5 min-w-0">
-            <ScoreBreakdown rows={data.score_breakdown} threat={threat} campaign={data.campaign} />
+            {data.trusted
+              ? <TrustedPanel ip={data.ip} trusted={data.trusted} />
+              : <ScoreBreakdown rows={data.score_breakdown} threat={threat} campaign={data.campaign} />}
             <ActivityTimeline events={data.events} truncated={data.events_truncated} total={data.total_events} />
           </div>
           <div className="space-y-5 min-w-0">
-            <AlertsPanel alerts={data.alerts} busy={busy} onTriage={triage} />
+            {!data.trusted && <AlertsPanel alerts={data.alerts} busy={busy} onTriage={triage} />}
             <NoteEditor ip={data.ip} initial={data.note} onSaved={note => setData(d => ({ ...d, note }))} />
           </div>
         </div>
@@ -216,6 +218,7 @@ function Header({ data, threat, onSearch }) {
           <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="text-xl font-semibold font-mono text-text-primary break-all">{data.ip}</h1>
             {threat.verdict && <VerdictTag verdict={threat.verdict} />}
+            {data.trusted && <TrustedTag entry={data.trusted} />}
             <button onClick={copyIp} className="text-[11px] text-text-muted hover:text-text-primary" title="Copy IP" aria-label="Copy IP">
               {copied ? '✓ copied' : 'copy'}
             </button>
@@ -247,7 +250,7 @@ function Header({ data, threat, onSearch }) {
       <div className="flex flex-wrap items-center gap-2 md:justify-end">
         {inspektorReady && <button onClick={askInspektor} disabled={inspektorBusy} className="btn-primary">Ask Inspektor</button>}
         <button onClick={onSearch} className="btn">All logs</button>
-        <button onClick={exportStix} className="btn">Export STIX</button>
+        {!data.trusted && <button onClick={exportStix} className="btn">Export STIX</button>}
         {isPublic && <LookupMenu ip={data.ip} />}
       </div>
     </div>
@@ -278,6 +281,32 @@ function LookupMenu({ ip }) {
         ))}
       </div>
     </details>
+  )
+}
+
+
+function TrustedPanel({ ip, trusted }) {
+  return (
+    <Section title="Trusted address" subtitle="No alert, no score, no campaign and no STIX export. Its logs are kept.">
+      <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 text-xs">
+        <dt className="text-text-muted">Listed as</dt>
+        <dd className="font-mono text-text-primary break-all">{trusted.entry}</dd>
+        {trusted.comment && (
+          <>
+            <dt className="text-text-muted">Comment</dt>
+            <dd className="text-text-primary break-words">{trusted.comment}</dd>
+          </>
+        )}
+        <dt className="text-text-muted">Added</dt>
+        <dd className="text-text-primary">{formatTimestampUTC(trusted.added_at)}</dd>
+      </dl>
+      <p className="mt-4 text-xs text-text-secondary">
+        To make {trusted.entry === ip ? 'it' : 'this range'} count again, run this command on the manager host:
+      </p>
+      <code className="mt-2 block rounded-lg border border-border bg-surface-tertiary px-3 py-2 text-xs text-text-primary break-all">
+        ./melissae-manager.sh trusted remove {trusted.entry}
+      </code>
+    </Section>
   )
 }
 

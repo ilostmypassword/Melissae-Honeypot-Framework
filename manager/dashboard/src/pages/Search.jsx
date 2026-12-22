@@ -216,7 +216,7 @@ export default function Search() {
                       <td className="px-3 py-2 font-mono text-text-secondary whitespace-nowrap">{formatLogTimestampUTC(r).replace(' UTC', '')}</td>
                       <td className="px-3 py-2 text-text-muted whitespace-nowrap">{r.sensor_id || '—'}</td>
                       <td className="px-3 py-2"><ProtocolTag protocol={r.protocol} /></td>
-                      <td className="px-3 py-2 whitespace-nowrap"><IpLink ip={r.ip} /></td>
+                      <td className="px-3 py-2 whitespace-nowrap"><IpLink ip={r.ip} trusted={r.trusted} /></td>
                       {columns.map(c => (
                         <td key={c.key} className={`px-3 py-2 text-text-secondary ${c.className || ''}`} title={r[c.key] || ''}>
                           <Highlight text={r[c.key]} terms={terms} />
