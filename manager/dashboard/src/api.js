@@ -86,8 +86,8 @@ async function getJson(path, params) {
   return data
 }
 
-export function fetchThreats({ sensor_id, range, verdict } = {}) {
-  return getJson('/threats', { sensor_id, range, verdict })
+export function fetchThreats({ sensor_id, range, verdict, campaign } = {}) {
+  return getJson('/threats', { sensor_id, range, verdict, campaign })
 }
 
 export function searchLogs({ q, sensor_id, range, limit, skip, order } = {}) {

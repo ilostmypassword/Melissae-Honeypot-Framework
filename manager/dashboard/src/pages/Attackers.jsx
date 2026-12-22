@@ -124,10 +124,10 @@ function ListView() {
       .sort(SORTS[sort])
   }, [threats, notes, verdict, filter, sort])
 
-  const exportStix = () => {
+  const exportStix = async () => {
     if (rows.length === 0) return
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, -5)
-    downloadJson(buildStixBundle(rows), `melissae-iocs_stix_${stamp}.json`)
+    downloadJson(await buildStixBundle(rows), `melissae-iocs_stix_${stamp}.json`)
   }
 
   if (loading && threats.length === 0) return <Skeleton />

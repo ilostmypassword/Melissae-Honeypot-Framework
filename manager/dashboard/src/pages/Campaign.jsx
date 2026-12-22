@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { fetchCampaign, fetchInspektorStatus } from '../api'
+import { fetchCampaign, fetchInspektorStatus, fetchThreats } from '../api'
 import { useInspektor } from '../context/InspektorContext'
 import IpLink from '../components/IpLink'
 import { useDocumentTitle } from '../hooks'
@@ -258,6 +258,7 @@ function Header({ data }) {
   const { send, busy: inspektorBusy } = useInspektor()
   const [inspektorReady, setInspektorReady] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [exportState, setExportState] = useState('')
   const members = data.members || []
   const duration = (timestampToMs(data.last_seen) || 0) - (timestampToMs(data.first_seen) || 0)
   const mql = members.map(m => mqlTerm('ip', m.ip)).join(' OR ')
@@ -281,7 +282,16 @@ function Header({ data }) {
     navigate('/inspektor')
   }
 
-  const exportStix = () => downloadJson(buildCampaignStixBundle(data), `melissae-campaign-${data.id}_stix.json`)
+  const exportStix = async () => {
+    setExportState('busy')
+    try {
+      const threats = await fetchThreats({ campaign: data.id })
+      downloadJson(await buildCampaignStixBundle(data, threats), `melissae-campaign-${data.id}_stix.json`)
+      setExportState('')
+    } catch {
+      setExportState('failed')
+    }
+  }
 
   return (
     <div className="glass-card p-5 flex flex-col md:flex-row md:items-center gap-5">
@@ -320,7 +330,9 @@ function Header({ data }) {
           <button onClick={() => navigate(`/search?q=${encodeURIComponent(mql)}&range=all`)} className="btn">All logs</button>
         )}
         <button onClick={copyIps} className="btn">{copied ? '✓ Copied' : 'Copy IPs'}</button>
-        <button onClick={exportStix} className="btn">Export STIX</button>
+        <button onClick={exportStix} disabled={exportState === 'busy'} className="btn">
+          {{ busy: 'Exporting…', failed: 'Export failed, retry' }[exportState] || 'Export STIX'}
+        </button>
       </div>
     </div>
   )
