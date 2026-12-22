@@ -13,7 +13,7 @@ COPY pyproject.toml ./
 COPY uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
 
-COPY inspektor.py tools.py skill_catalog.py config.yml ./
+COPY inspektor.py bedrock_model.py retired-models.txt tools.py skill_catalog.py config.yml ./
 COPY prompts/ ./prompts/
 COPY skills/ ./skills/
 

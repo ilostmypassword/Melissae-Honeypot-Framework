@@ -622,6 +622,7 @@ cmd_update() {
             ;;
         *)
             warn "Services left stopped. Run 'start' when ready."
+            _warn_retired_model
             ;;
     esac
 }
@@ -1304,6 +1305,7 @@ cmd_destroy() {
     success "Manager stack destroyed"
 }
 
+RETIRED_MODELS_FILE="$WORKING_DIRECTORY/inspektor/retired-models.txt"
 INSPEKTOR_LEGACY_ENV_KEYS="AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN"
 INSPEKTOR_ENV_KEYS="COMPOSE_PROFILES|AWS_BEARER_TOKEN_BEDROCK|AWS_REGION|BEDROCK_MODEL_ID|${INSPEKTOR_LEGACY_ENV_KEYS}"
 
@@ -1316,6 +1318,20 @@ _migrate_inspektor_env() {
     if grep -q "^COMPOSE_PROFILES=inspektor" "$ENV_FILE" && ! grep -q -E "^AWS_BEARER_TOKEN_BEDROCK=.+" "$ENV_FILE"; then
         warn "Inspektor has no Bedrock API key: run the 'inspektor' command to set one"
     fi
+    _warn_retired_model
+}
+
+_model_is_retired() {
+    [ -n "$1" ] && [ -s "$RETIRED_MODELS_FILE" ] && grep -q -F -f "$RETIRED_MODELS_FILE" <<< "$1"
+}
+
+_warn_retired_model() {
+    local model
+    [ "$(_env_get COMPOSE_PROFILES)" = "inspektor" ] || return 0
+    model=$(_env_get BEDROCK_MODEL_ID)
+    _model_is_retired "$model" || return 0
+    warn "Inspektor uses $model, which AWS has retired: it cannot answer anymore"
+    warn "Run the 'inspektor' command and press Enter at the model prompt to use the default model"
 }
 
 _disable_inspektor_env() {
@@ -1341,17 +1357,39 @@ _configure_inspektor() {
             ;;
     esac
 
-    local api_key aws_region aws_model
+    local api_key aws_region aws_model current_key current_region current_model key_hint=""
+    current_key=$(_env_get AWS_BEARER_TOKEN_BEDROCK)
+    current_region=$(_env_get AWS_REGION)
+    current_model=$(_env_get BEDROCK_MODEL_ID)
+    [ -z "$current_key" ] || key_hint=" [Enter keeps the current one]"
     while true; do
-        read -r -s -p "Bedrock API key: " api_key; echo
+        read -r -s -p "Bedrock API key${key_hint}: " api_key || { echo; return 1; }
+        echo
         api_key=$(printf '%s' "$api_key" | tr -d '[:space:]')
+        api_key=${api_key:-$current_key}
         [ -n "$api_key" ] && break
         warn "API key cannot be empty"
     done
-    read -r -p "AWS Region [us-east-1]: " aws_region
-    aws_region=${aws_region:-us-east-1}
-    read -r -p "Bedrock Model ID [anthropic.claude-3-5-sonnet-20240620-v1:0]: " aws_model
-    aws_model=${aws_model:-anthropic.claude-3-5-sonnet-20240620-v1:0}
+    current_region=${current_region:-us-east-1}
+    read -r -p "AWS Region [${current_region}]: " aws_region
+    aws_region=$(printf '%s' "$aws_region" | tr -d '[:space:]')
+    aws_region=${aws_region:-$current_region}
+
+    if _model_is_retired "$current_model"; then
+        warn "$current_model has been retired by AWS: press Enter to use the default model"
+        current_model=""
+    fi
+    if [ -n "$current_model" ]; then
+        read -r -p "Bedrock Model ID [${current_model}] ('default' = Claude Sonnet 5.5): " aws_model
+    else
+        read -r -p "Bedrock Model ID [default: Claude Sonnet 5.5]: " aws_model
+    fi
+    aws_model=$(printf '%s' "$aws_model" | tr -d '[:space:]')
+    aws_model=${aws_model:-$current_model}
+    [ "$aws_model" != "default" ] || aws_model=""
+    if _model_is_retired "$aws_model"; then
+        warn "$aws_model has been retired by AWS: Inspektor will not be able to answer"
+    fi
 
     printf '%s\n' \
         "COMPOSE_PROFILES=inspektor" \

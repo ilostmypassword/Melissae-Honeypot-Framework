@@ -41,6 +41,12 @@ export default function Inspektor() {
     return () => clearTimeout(id)
   }, [status, checkStatus])
 
+  const wasBusy = useRef(busy)
+  useEffect(() => {
+    if (wasBusy.current && !busy && (error || status?.modelIssue)) checkStatus(true)
+    wasBusy.current = busy
+  }, [busy, error, status, checkStatus])
+
   const usable = Boolean(status?.enabled && status?.configured && status?.ready)
   const starting = Boolean(status?.enabled && status?.configured && !status?.ready)
 
@@ -162,6 +168,7 @@ export default function Inspektor() {
         </div>
       </div>
 
+      {MODEL_ISSUES[status.modelIssue] && <ModelIssue issue={MODEL_ISSUES[status.modelIssue]} model={status.model} />}
 
       <div
         ref={scrollRef}
@@ -224,6 +231,23 @@ export default function Inspektor() {
   )
 }
 
+
+function ModelIssue({ issue, model }) {
+  return (
+    <section
+      role="alert"
+      aria-labelledby="inspektor-model-issue"
+      className="mb-4 shrink-0 max-h-[45vh] overflow-y-auto rounded-xl border border-verdict-suspicious/30 bg-verdict-suspicious/10 px-4 py-3 space-y-2 text-[13px] text-text-secondary"
+    >
+      <h2 id="inspektor-model-issue" className="font-semibold text-verdict-suspicious">{issue.title}</h2>
+      {model && (
+        <p>Configured model: <code className="font-mono text-xs text-text-primary break-all">{model}</code></p>
+      )}
+      <p>{issue.fix}</p>
+      {issue.wizard && <CommandLine command={SETUP_COMMAND} />}
+    </section>
+  )
+}
 
 function InspektorLoadingState() {
   return (
@@ -357,6 +381,33 @@ function InspektorSetupGuide({ status, checking, onRetry }) {
 
 function checkedLabel(iso) {
   return Date.now() - Date.parse(iso) < 10000 ? 'just now' : timeAgo(iso)
+}
+
+const MODEL_ISSUES = {
+  retired: {
+    title: 'AWS has retired this model: Inspektor cannot answer',
+    fix: 'On the manager host, run the setup wizard again and press Enter at the model prompt to use the default model.',
+    wizard: true,
+  },
+  access: {
+    title: 'This AWS account has no access to the model',
+    fix: 'Open the model in the Amazon Bedrock console and request access, or run the setup wizard again to choose another model.',
+    wizard: true,
+  },
+  region: {
+    title: 'This model cannot be called from the configured region',
+    fix: 'Most models need an inference profile ID that matches the region, such as eu.anthropic… or us.anthropic…. Run the setup wizard again and type “default” at the model prompt, or enter another ID.',
+    wizard: true,
+  },
+  key: {
+    title: 'Amazon Bedrock rejected the API key',
+    fix: 'The key may be expired or revoked. Create a new one in the AWS console, then run the setup wizard again to enter it.',
+    wizard: true,
+  },
+  setting: {
+    title: 'The model rejects the temperature setting',
+    fix: 'Recent Claude models no longer accept it. Remove “temperature” from manager/inspektor/config.yml, then restart the manager.',
+  },
 }
 
 const PHASES = {
