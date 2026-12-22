@@ -152,6 +152,21 @@ def test_ssh_usernames_without_password_attempt(parse, logged, user):
     assert parse("ssh", ssh(1, f"Invalid user {logged} from {IP} port 40001")) == [(user, None, "Login failed")]
 
 
+def test_telnet_bruteforce_with_one_attempt_per_connection(parse):
+    passwords = ["123456", "babygirl", "p w", "", "uest"]
+    started = [telnet(n, f"pam_audit(login:auth): {attempt('guest', p, None)}", pid=60 + n)
+               for n, p in enumerate(passwords)]
+    refused = [telnet(n + 10, message, pid=60 + n) for n in reversed(range(len(passwords))) for message in (
+        f"FAILED LOGIN (1) on '/dev/pts/{n}' from '{IP}' FOR 'UNKNOWN', Authentication failure",
+        f"TOO MANY LOGIN TRIES (1) on '/dev/pts/{n}' from '{IP}' FOR 'UNKNOWN'",
+        "pam_unix(login:session): session closed for user guest",
+        "pam_warn(login:session): function=[pam_sm_close_session] flags=0 service=[login] "
+        f"terminal=[/dev/pts/{n}] user=[guest] ruser=[<unknown>] rhost=[{IP}]")]
+    assert parse("telnet", *started, wait=True) == []
+    assert parse("telnet", *refused, wait=True) == [("guest", p, "Login failed") for p in reversed(passwords)]
+    assert parse("telnet") == []
+
+
 @pytest.mark.parametrize("logged, user", [
     ("admin'; x", "admin'; x"), ("x' FOR 'y', z", "x' FOR 'y', z"), ("unknown", "unknown"), ("UNKNOWN", None),
 ])

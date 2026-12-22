@@ -109,6 +109,8 @@ Never commit real attacker data. Use the documentation addresses `192.0.2.0/24`,
 
 Keep the logs out of the attacker's reach: the session user must not be able to write or delete the authentication log, and `/dev/log` must stay closed to it (see `modules/telnet/startup.sh`). The parser accepts a shell command only from an IP that logged in to the same module less than 24 hours before, so forged lines in `commands.log` cannot blame an arbitrary address. Also disable reverse DNS in the daemon (`UseDNS no`, `hosts: files`): the login lines must carry the client IP, not a hostname the attacker controls.
 
+The Telnet decoys close the connection after one failed login (`LOGIN_RETRIES 1`). Keep it that way: when `login:` comes back on the same connection, hydra sends an empty username and the previous username without its first letter as the password, so the real passwords of its list are never tried.
+
 ### A detection rule
 
 Add `rules/MLSxxx.yml` using the next free id. Follow the existing rules:

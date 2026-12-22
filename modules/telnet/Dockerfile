@@ -60,6 +60,8 @@ RUN sed -i '/pam_loginuid\|pam_securetty\|pam_lastlog/s/^/#/' /etc/pam.d/login &
     echo 'LOG_OK_LOGINS yes' >> /etc/login.defs && \
     sed -i 's/^LOG_UNKFAIL_ENAB.*/LOG_UNKFAIL_ENAB yes/' /etc/login.defs && \
     grep -q '^LOG_UNKFAIL_ENAB yes' /etc/login.defs && \
+    sed -i 's/^LOGIN_RETRIES.*/LOGIN_RETRIES 1/' /etc/login.defs && \
+    grep -q '^LOGIN_RETRIES 1$' /etc/login.defs && \
     sed -i 's/^hosts:.*/hosts:          files/' /etc/nsswitch.conf
 
 COPY modules/shell/rsyslog-audit.conf /etc/rsyslog.d/10-audit.conf
