@@ -12,7 +12,7 @@ import { ProtocolTag, TrustedTag, VerdictTag } from '../components/Tags'
 import { useScope } from '../context/ScopeContext'
 import { buildStixBundle, downloadJson } from '../stix'
 import {
-  countryFlag, formatNumber, formatTimestampUTC, mqlTerm, rowLink, timeAgo, timestampToMs, PROTOCOL_COLORS,
+  countryFlag, formatNumber, formatTimestampUTC, mqlTerm, networkLabel, rowLink, timeAgo, timestampToMs, PROTOCOL_COLORS,
 } from '../utils'
 
 const TABS = [
@@ -107,12 +107,15 @@ function ListView() {
 
   const rows = useMemo(() => {
     const needle = filter.trim().toLowerCase()
+    const asn = Number(needle.match(/^as ?(\d{1,10})$/)?.[1])
+    const knownNetwork = threats.some(t => t.geo?.asn === asn)
     return threats
       .filter(t => !verdict || String(t.verdict || '').toLowerCase() === verdict)
       .filter(t => {
         if (!needle) return true
+        if (knownNetwork) return t.geo?.asn === asn
         const hay = [
-          t.ip, t.geo?.country, t.geo?.city, t.geo?.org, t.geo?.isp,
+          t.ip, t.geo?.country, t.geo?.city, t.geo?.org, t.geo?.isp, networkLabel(t.geo),
           ...(t.tags || []), ...(t.rules || []).map(r => `${r.id} ${r.name}`), notes[t.ip]?.text,
           t.campaign && `#${t.campaign.id} campaign ${t.campaign.name}`,
         ].filter(Boolean).join(' ').toLowerCase()
@@ -155,7 +158,7 @@ function ListView() {
           value={filter}
           onChange={e => setParam('filter', e.target.value)}
           aria-label="Filter attackers"
-          placeholder="Filter by IP, country, ISP, rule, tag, campaign or note…"
+          placeholder="Filter by IP, country, ISP, AS number or name, rule, tag, campaign or note…"
           className="flex-1 min-w-[220px] bg-surface-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-border-light"
         />
         <select
@@ -229,7 +232,7 @@ function ListView() {
                           )}
                         </div>
                       </td>
-                      <td className="px-3 py-2.5 text-xs text-text-secondary whitespace-nowrap max-w-[180px] truncate" title={t.geo?.org || t.geo?.isp || ''}>
+                      <td className="px-3 py-2.5 text-xs text-text-secondary whitespace-nowrap max-w-[180px] truncate" title={[t.geo?.org || t.geo?.isp, networkLabel(t.geo)].filter(Boolean).join(' · ')}>
                         {flag && <span className="mr-1.5">{flag}</span>}
                         {t.geo?.country || <span className="text-text-muted">private / unknown</span>}
                       </td>
