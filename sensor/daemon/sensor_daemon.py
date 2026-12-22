@@ -188,6 +188,10 @@ def drain_buffer(buffer: LogBuffer, client: PushClient, batch_size: int):
             client.push_batch(batch)
         except requests.HTTPError as e:
             status = e.response.status_code if e.response is not None else None
+            if status == 400 and 'json' not in e.response.headers.get('Content-Type', ''):
+                raise requests.HTTPError(
+                    "certificate refused by the manager (expired or revoked), logs are kept",
+                    response=e.response) from e
             if status not in (400, 413):
                 raise
             if len(batch) > 1:
