@@ -45,6 +45,7 @@ These are the open priorities for the next releases. Comment on (or open) an iss
 | `sensor/` | Sensor daemon, `docker-compose.yml`, `melissae-sensor.sh` |
 | `modules/` | One folder per honeypot module (Dockerfile, config, logs) |
 | `rules/` | YAML detection rules (`MLSxxx.yml`) loaded by the rule engine |
+| `tests/` | Automated tests, sample logs and rule events |
 
 ## Development Setup
 
@@ -60,6 +61,34 @@ npm run dev
 
 The Vite dev server proxies `/api` to `http://localhost:5000`, so the API must be reachable there.
 
+## Tests
+
+Run the whole suite with one command. It only needs Docker, and starts its own temporary MongoDB:
+
+```bash
+./tests/run.sh
+```
+
+Arguments go to pytest, for example `./tests/run.sh -k MLS008` for a single rule.
+
+| File | What it checks |
+|------|----------------|
+| `test_rules.py` | Every rule loads, triggers on its `match` events and stays silent on its `ignore` events (`rule_events.yml`) |
+| `test_mql.py` | The rule engine and the dashboard search return the same results for a query |
+| `test_scoring.py` | Scores, verdict thresholds and campaign boost |
+| `test_log_parser.py` | The logs in `samples/` give the events listed in `expected_events.yml` |
+| `test_api.py` | Pagination, filters and error codes, against a real MongoDB |
+| `test_pipeline.py` | The path from the sample logs to the verdicts |
+
+GitHub Actions runs the tests on every pull request, checks the shell scripts and builds the manager images. To run these two checks locally:
+
+```bash
+git ls-files -z '*.sh' | xargs -0 docker run --rm -v "$PWD:/mnt:ro" koalaman/shellcheck:v0.12.0 -S warning
+(cd manager && docker compose --profile inspektor build)
+```
+
+Never commit real attacker data. Use the documentation addresses `192.0.2.0/24`, `198.51.100.0/24` and `203.0.113.0/24`.
+
 ## Adding Things
 
 ### A honeypot module
@@ -68,6 +97,7 @@ The Vite dev server proxies `/api` to `http://localhost:5000`, so the API must b
 2. Add the service to `sensor/docker-compose.yml` (container name `melissae_<name>`, dashes replaced by underscores) with `cap_drop`, `no-new-privileges` and resource limits. Modules that hand out a shell go on the `melissae_shells` network, which has no outbound access.
 3. Register it in `MODULE_REGISTRY` in `sensor/melissae-sensor.sh` (`name|service|port|description`).
 4. Add a parser in `sensor/daemon/log_parser.py` and list it in `MODULE_PARSERS`. Build each event with `create_entry()`: set `kind="command"` on executed commands and `cve=` on CVE decoys. Check that the events show up in the dashboard search.
+5. Add a sample log in `tests/samples/` and the events it must give in `tests/expected_events.yml`.
 
 Keep the logs out of the attacker's reach: the session user must not be able to write or delete the authentication log, and `/dev/log` must stay closed to it (see `modules/telnet/startup.sh`). The parser accepts a shell command only from an IP that logged in to the same module less than 24 hours before, so forged lines in `commands.log` cannot blame an arbitrary address. Also disable reverse DNS in the daemon (`UseDNS no`, `hosts: files`): the login lines must carry the client IP, not a hostname the attacker controls.
 
@@ -92,7 +122,7 @@ tags: [bruteforce, ssh]
 mitre: [T1110]
 ```
 
-Check that the MQL query returns the expected events in the dashboard search before submitting. Besides the event fields (`ip`, `protocol`, `action`, `user`, `path`, `cve`…), MQL accepts `status` (HTTP status code) and `kind` (`command` for shell commands), e.g. `protocol:telnet AND kind:command`.
+Then add the rule to `tests/rule_events.yml`, with at least one event that triggers it (`match`) and one close event that does not (`ignore`). Check that the MQL query returns the expected events in the dashboard search before submitting. Besides the event fields (`ip`, `protocol`, `action`, `user`, `path`, `cve`…), MQL accepts `status` (HTTP status code) and `kind` (`command` for shell commands), e.g. `protocol:telnet AND kind:command`.
 
 ### An Inspektor skill
 
@@ -116,7 +146,7 @@ For large changes, open an issue first to align on the approach.
 
 1. Fork the repository and branch off `v2.11`, named after the type and issue: `feat/54-pdf-report`, `fix/61-sensor-enroll`, `doc/57-contributing`.
 2. Keep commits small and focused, with a short imperative message that references the issue, e.g. `Improve PDF report formatting (#54)`.
-3. Test end-to-end: install, enroll a sensor, enable the module, check the dashboard.
+3. Run `./tests/run.sh`, then test end-to-end: install, enroll a sensor, enable the module, check the dashboard.
 4. Open a PR against `v2.11` that includes:
    - what changed and the linked issue (`Closes #<number>`)
    - for modules: the protocol/port used and a sample log entry

@@ -1,0 +1,5 @@
+2026-06-01 10:03:00 | Device type: SIEMENS
+2026-06-01 10:03:01 | 203.0.113.40 | Connection established
+2026-06-01 10:03:01 | 203.0.113.40 | Read request - Read Holding Registers
+2026-06-01 10:03:02 | 203.0.113.40 | Write request - Write Single Register
+2026-06-01 10:03:03 | 203.0.113.40 | Connection closed

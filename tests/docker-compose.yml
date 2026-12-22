@@ -1,0 +1,21 @@
+services:
+
+  mongo:
+    image: mongo:4.4
+    tmpfs:
+      - /data/db
+    healthcheck:
+      test: ["CMD", "mongo", "--quiet", "--eval", "quit(db.adminCommand({ping: 1}).ok ? 0 : 1)"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
+  tests:
+    build: .
+    environment:
+      - MONGO_URI=mongodb://mongo:27017
+    volumes:
+      - ..:/repo:ro
+    depends_on:
+      mongo:
+        condition: service_healthy

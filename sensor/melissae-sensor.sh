@@ -24,7 +24,6 @@ RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[0;33m'
 BLUE='\033[0;34m'
-MAGENTA='\033[0;35m'
 CYAN='\033[0;36m'
 WHITE='\033[1;37m'
 GRAY='\033[0;90m'
@@ -397,16 +396,16 @@ _mod_field() {
 _mod_enabled() {
     local name="$1"
     if [ ! -f "$CONFIG_FILE" ]; then return 1; fi
-    awk -v mod="$name" '
+    grep -qi "true" < <(awk -v mod="$name" '
         /^  [a-zA-Z]/ { current = $1; gsub(/:/, "", current) }
         current == mod && /enabled:/ { print $2; exit }
-    ' "$CONFIG_FILE" | grep -qi "true"
+    ' "$CONFIG_FILE")
 }
 
 _mod_running() {
     local service="$1"
     ensure_compose_cmd 2>/dev/null || return 1
-    "${compose_cmd[@]}" ps --format '{{.Service}}' 2>/dev/null | grep -qx "$service"
+    grep -qx "$service" < <("${compose_cmd[@]}" ps --format '{{.Service}}' 2>/dev/null)
 }
 
 _detect_conflicts() {
@@ -844,7 +843,7 @@ cmd_status() {
     while IFS='|' read -r svc state health; do
         [ -z "$svc" ] && continue
         local icon color
-        if echo "$state" | grep -Eqi "up|running"; then
+        if grep -Eqi "up|running" <<< "$state"; then
             icon="●"; color="${GREEN}"
         else
             icon="○"; color="${RED}"

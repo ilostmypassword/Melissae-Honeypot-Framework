@@ -1,0 +1,14 @@
+Mon Jun  1 10:01:00 2026 [pid 27] CONNECT: Client "203.0.113.20"
+Mon Jun  1 10:01:00 2026 [pid 27] FTP response: Client "203.0.113.20", "220 FTP server ready."
+Mon Jun  1 10:01:01 2026 [pid 26] [backup] FAIL LOGIN: Client "203.0.113.20"
+Mon Jun  1 10:01:04 2026 [pid 26] [share] OK LOGIN: Client "203.0.113.20"
+Mon Jun  1 10:01:05 2026 [pid 27] [share] FTP command: Client "203.0.113.20", "PASV"
+Mon Jun  1 10:01:05 2026 [pid 27] [share] FTP command: Client "203.0.113.20", "LIST"
+Mon Jun  1 10:01:06 2026 [pid 27] [share] FTP command: Client "203.0.113.20", "STOR mal ware.sh"
+Mon Jun  1 10:01:06 2026 [pid 27] [share] FTP response: Client "203.0.113.20", "150 Ok to send data."
+Mon Jun  1 10:01:06 2026 [pid 27] [share] OK UPLOAD: Client "203.0.113.20", "/mal ware.sh", 10 bytes, 10.83Kbyte/sec
+Mon Jun  1 10:01:07 2026 [pid 27] [share] FTP command: Client "203.0.113.20", "RETR secret.txt"
+Mon Jun  1 10:01:07 2026 [pid 27] [share] FTP response: Client "203.0.113.20", "550 Failed to open file."
+Mon Jun  1 10:01:07 2026 [pid 27] [share] FAIL DOWNLOAD: Client "203.0.113.20", "/secret.txt", 0.00Kbyte/sec
+Mon Jun  1 10:01:08 2026 [pid 27] [share] FTP command: Client "203.0.113.20", "DELE mal ware.sh"
+Mon Jun  1 10:01:09 2026 [pid 27] [share] FTP command: Client "203.0.113.20", "QUIT"
