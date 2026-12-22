@@ -1,26 +1,17 @@
-# Melissae Honeypot Framework
-
-<p align="center">
-  <img width="320" height="320" alt="Melissae Logo" src="https://github.com/user-attachments/assets/6aeb5230-8f2e-427d-aa38-4d23519ede2e" />
-</p>
+<h1 align="center"><img width="260" src="docs/logo.svg" alt="Melissae Honeypot Framework" /></h1>
 
 <p align="center">
   <em>A distributed honeypot framework that lures attackers, scores them, and tells you the story of the attack.</em>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.11-brightgreen?style=flat-square" alt="Version" />
-  <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=white" alt="React" />
-  <img src="https://img.shields.io/badge/Vite-6-646CFF?style=flat-square&logo=vite&logoColor=white" alt="Vite" />
-  <img src="https://img.shields.io/badge/Tailwind-3.4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white" alt="Tailwind" />
-  <img src="https://img.shields.io/badge/Flask-3-000000?style=flat-square&logo=flask&logoColor=white" alt="Flask" />
-  <img src="https://img.shields.io/badge/MongoDB-4.4-47A248?style=flat-square&logo=mongodb&logoColor=white" alt="MongoDB" />
+  <img src="https://img.shields.io/badge/version-2.12-brightgreen?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker" />
-  <img src="https://img.shields.io/badge/Nginx-mTLS-009639?style=flat-square&logo=nginx&logoColor=white" alt="Nginx mTLS" />
   <img src="https://img.shields.io/badge/Python-3-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python" />
+  <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=white" alt="React" />
+  <img src="https://img.shields.io/badge/MongoDB-4.4-47A248?style=flat-square&logo=mongodb&logoColor=white" alt="MongoDB" />
   <img src="https://img.shields.io/badge/mTLS-ECDSA%20P--384-FF6F00?style=flat-square&logo=letsencrypt&logoColor=white" alt="mTLS" />
   <img src="https://img.shields.io/badge/AWS%20Bedrock-AI-FF9900?style=flat-square&logo=amazonaws&logoColor=white" alt="AWS Bedrock" />
-  <img src="https://img.shields.io/badge/LangChain-Agent-1C3C3C?style=flat-square&logo=langchain&logoColor=white" alt="LangChain" />
 </p>
 
 <p align="center">
@@ -35,98 +26,68 @@
 
 Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, a verdict on every attacker, and an AI analyst that explains what just happened.**
 
-- **Manager / sensor fleet** : Deploy lightweight sensors anywhere, manage them from a single hive.
-- **Zero-trust by default** : Every sensor talks to the manager over mTLS (ECDSA P-384), enrolled with one-time tokens.
-- **Unique decoys** : Each sensor draws its own accounts, hostname, web page and FTP ports, so no two sensors share a fingerprint.
-- **Rule-based scoring** : 23 YAML detection rules rate each IP from 0 to 100 (benign · suspicious · malicious).
-- **Trusted IPs** : List your own scanners and monitoring tools with the `trusted` manager command. They raise no alert and get no score, and their logs stay searchable.
-- **Notifications** : Sends alerts to Discord, Slack or any JSON endpoint, from the severity you choose, and tells you when a sensor goes down or comes back. Alerts are grouped by rule and IP, so a brute-force sends one message. Set it up with the `webhook set` manager command.
-- **Password capture** : Records the username and password of every SSH, Telnet and FTP login attempt, shows the most used ones, and keeps passwords out of the external API, STIX exports and Inspektor. Can be turned off on each sensor.
-- **Campaign clustering** : Links IPs that share a payload host, a shell script, a toolkit fingerprint, a credential dictionary or rare username/password pairs into campaigns, explains why they are linked, tracks how they grow and merge, flags known frameworks such as ARTEX, and raises the score of an IP whose campaign already counts a malicious member.
-- **Read-only API** : Give each external tool its own token with the `tokens` manager command. It can read the threats, attackers and campaigns under `/api/v1/`, or only what changed since its last read. It cannot change anything and can be revoked at any time.
-- **Inspektor AI** : Optional threat analyst on Amazon Bedrock + LangChain; chat with your hive, export PDF briefings, browse the skills it follows. Enabled at install or later with the `inspektor` manager command, using a Bedrock API key.
-- **Investigation dashboard** : Attacker profiles with shell session replay and extracted IOCs, campaign pages, keyboard-driven alert triage, server-side search with logical operators, GeoIP map, network operator (AS) of each attacker, fleet health, STIX 2.1 export (stable IDs, indicators expire 30 days after the last activity) and a `Ctrl/⌘+K` command palette.
-- **8 honeypot modules** : Web (Nginx/Apache), SSH, FTP, Telnet, Modbus/ICS, MQTT, plus CVE decoys: CVE-2026-24061 (Telnet auth bypass) and CVE-2021-41773 / CVE-2021-42013 (Apache path traversal to CGI command execution).
+**Deceive**
+- **8 decoys** : Web, SSH, FTP, Telnet, Modbus/ICS, MQTT and two CVE decoys. Each sensor draws its own accounts, hostname and web page, so no two look alike.
+- **Sensor fleet** : Deploy sensors anywhere and run them from one manager, over mTLS with one-time enrollment tokens.
+- **Password capture** : Records the username and password of every SSH, Telnet and FTP login attempt.
 
-<br>
+**Detect**
+- **Scoring** : 23 YAML rules rate each IP from 0 to 100 (benign · suspicious · malicious).
+- **Campaigns** : Links IPs that share a payload, a script, a toolkit or a credential list, and explains why.
+- **Notifications** : Sends grouped alerts and sensor outages to Discord, Slack or any JSON endpoint.
+- **Trusted IPs** : Your own scanners raise no alert and get no score.
+
+**Investigate**
+- **Dashboard** : Session replay, IOCs, alert triage, search, GeoIP map and network operator (AS) of each attacker.
+- **Inspektor AI** : Optional analyst on Amazon Bedrock. Chat with your hive and export PDF briefings.
+- **Integrations** : STIX 2.1 export and a read-only API with one revocable token per tool.
 
 <details open>
 <summary><strong>📊 Overview</strong></summary>
 <br>
-<p align="center">
-  <img width="1920" height="935" alt="Overview: KPIs with campaigns, new alerts, live topology, daily activity" src="docs/screenshots/overview.png" />
-</p>
+<img alt="Overview: KPIs, new alerts, live topology and daily activity" src="docs/screenshots/overview.png" />
 </details>
 
 <details>
-<summary><strong>🚨 Alert triage &amp; detection rules</strong></summary>
+<summary><strong>🚨 Alerts &amp; detection rules</strong></summary>
 <br>
-<p align="center">
-  <img width="1920" height="935" alt="Alert queue grouped by rule and source, new since last visit" src="docs/screenshots/alerts.png" />
-</p>
-<p align="center">
-  <img width="1920" height="935" alt="Detection rules with severity, score and trigger" src="docs/screenshots/rules.png" />
-</p>
+<img alt="Alert queue grouped by rule and source" src="docs/screenshots/alerts.png" />
+<img alt="Detection rules with severity, score and trigger" src="docs/screenshots/rules.png" />
 </details>
 
 <details>
 <summary><strong>🕵️ Attacker profile &amp; session replay</strong></summary>
 <br>
-<p align="center">
-  <img width="1920" height="935" alt="Attacker profile: verdict breakdown, activity timeline, alerts and analyst note" src="docs/screenshots/attacker-profile.png" />
-</p>
-<p align="center">
-  <img width="1920" height="935" alt="Shell sessions grouped per protocol with visits, tagged commands and replay" src="docs/screenshots/session-replay.png" />
-</p>
+<img alt="Attacker profile: verdict breakdown, network operator, timeline, alerts and analyst note" src="docs/screenshots/attacker-profile.png" />
+<img alt="Shell session replay with tagged commands" src="docs/screenshots/session-replay.png" />
 </details>
 
 <details>
-<summary><strong>🌍 Attackers, GeoIP map &amp; insights</strong></summary>
+<summary><strong>🌍 Attackers, map &amp; insights</strong></summary>
 <br>
-<p align="center">
-  <img width="1920" height="935" alt="Attackers list with verdicts, scores and STIX export" src="docs/screenshots/attackers.png" />
-</p>
-<p align="center">
-  <img width="1920" height="935" alt="GeoIP attack origins map" src="docs/screenshots/attack-map.png" />
-</p>
-<p align="center">
-  <img width="1920" height="935" alt="Insights: logins, Modbus writes, most active attackers, countries" src="docs/screenshots/insights.png" />
-</p>
+<img alt="Attackers list with verdicts, scores and STIX export" src="docs/screenshots/attackers.png" />
+<img alt="GeoIP map of attack origins" src="docs/screenshots/attack-map.png" />
+<img alt="Insights: most active addresses, countries, usernames and passwords tried" src="docs/screenshots/insights.png" />
 </details>
 
 <details>
-<summary><strong>🕸️ Campaigns</strong></summary>
+<summary><strong>🕸️ Campaigns &amp; search</strong></summary>
 <br>
-<p align="center">
-  <img width="1920" height="935" alt="Campaign page: why the IPs are linked, composition, activity, shared commands and indicators" src="docs/screenshots/campaign.png" />
-</p>
-</details>
-
-<details>
-<summary><strong>🔎 Search</strong></summary>
-<br>
-<p align="center">
-  <img width="1920" height="935" alt="Server-side search with logical operators" src="docs/screenshots/search.png" />
-</p>
+<img alt="Campaign page: why the IPs are linked, composition and activity" src="docs/screenshots/campaign.png" />
+<img alt="Search with logical operators, passwords included" src="docs/screenshots/search.png" />
 </details>
 
 <details>
 <summary><strong>🛰️ Sensors</strong></summary>
 <br>
-<p align="center">
-  <img width="1920" height="935" alt="Sensor fleet health, modules and egress firewall status" src="docs/screenshots/sensors.png" />
-</p>
+<img alt="Sensor fleet health, modules and egress firewall status" src="docs/screenshots/sensors.png" />
 </details>
 
 <details>
 <summary><strong>🐝 Inspektor AI &amp; skills</strong></summary>
 <br>
-<p align="center">
-  <img width="1920" height="935" alt="Inspektor AI briefing and chat" src="docs/screenshots/inspektor.png" />
-</p>
-<p align="center">
-  <img width="1920" height="935" alt="Skills page: the procedures Inspektor follows and the tools each one uses" src="docs/screenshots/skills.png" />
-</p>
+<img alt="Inspektor AI briefing and chat" src="docs/screenshots/inspektor.png" />
+<img alt="Skills page: the procedures Inspektor follows and the tools it uses" src="docs/screenshots/skills.png" />
 </details>
 
 ---
@@ -181,7 +142,7 @@ sensor:my-sensor [0 active] > enable <module>
 sensor:my-sensor [0 active] > start
 ```
 
-> The SSH, Telnet and FTP decoys record the passwords tried by attackers. To stop recording them, add `RECORD_PASSWORDS=no` to `sensor/.env` and run `start` again. Usernames are still recorded.
+> The SSH, Telnet and FTP decoys record the passwords tried by attackers. To stop recording them, add `RECORD_PASSWORDS=no` to `sensor/.env` and run `start` again. Usernames are still recorded. Passwords never appear in the read-only API, STIX exports or Inspektor.
 
 ### 3. Open the dashboard
 
@@ -189,13 +150,16 @@ sensor:my-sensor [0 active] > start
 https://<manager-ip>
 ```
 
-### 4. Get notified (optional)
+### 4. Optional extras
 
-```text
-manager [3 active] > webhook set
-```
+| Manager command | What it does |
+|---|---|
+| `webhook set` | Send alerts to Discord, Slack or a JSON endpoint |
+| `trusted add <ip\|range>` | Never raise alerts for your own scanners |
+| `tokens create <name>` | Give a tool read-only access to `/api/v1/` |
+| `inspektor` | Enable the AI analyst with a Bedrock API key |
 
-> Each message shows the rule, severity, IP, sensor, time, number of events and last action, with a link to the attacker page. The webhook URL is kept in `manager/.env`, where you can also change two settings: `WEBHOOK_REPEAT_MINUTES` (pause before the same rule and IP is notified again, 60 by default) and `DASHBOARD_URL` (address used in the links, the manager address by default).
+> The webhook URL is kept in `manager/.env`, where you can also set `WEBHOOK_REPEAT_MINUTES` (pause before the same rule and IP is notified again, 60 by default) and `DASHBOARD_URL` (address used in the links).
 
 📚 Need more? See the [**full installation guide**](https://melissae-documentation.readthedocs.io/en/latest/getting-started.html).
 
@@ -203,29 +167,12 @@ manager [3 active] > webhook set
 
 ## Documentation
 
-| | Section | |
-|:---:|---|---|
-| 📋 | [Overview](https://melissae-documentation.readthedocs.io/en/latest/overview.html) | Features, capabilities, screenshots |
-| 🏗️ | [Architecture](https://melissae-documentation.readthedocs.io/en/latest/architecture.html) | Manager/sensor model, mTLS, PKI, workflow |
-| 📦 | [Modules](https://melissae-documentation.readthedocs.io/en/latest/modules.html) | Honeypot modules, log formats, configuration |
-| 📊 | [Dashboard](https://melissae-documentation.readthedocs.io/en/latest/dashboard.html) | Pages, search engine, threat intelligence |
-| 🎯 | [Scoring](https://melissae-documentation.readthedocs.io/en/latest/scoring.html) | Detection rules, signals, verdicts |
-| 🐝 | [Inspektor](https://melissae-documentation.readthedocs.io/en/latest/inspektor.html) | AI threat analyst |
-| 🚀 | [Getting Started](https://melissae-documentation.readthedocs.io/en/latest/getting-started.html) | Installation, enrollment, configuration |
-| ⌨️ | [CLI Reference](https://melissae-documentation.readthedocs.io/en/latest/cli-reference.html) | Manager and sensor commands |
-| 🤝 | [Contributing](https://melissae-documentation.readthedocs.io/en/latest/contributing.html) | Roadmap and how to contribute |
-
----
+[Overview](https://melissae-documentation.readthedocs.io/en/latest/overview.html) · [Architecture](https://melissae-documentation.readthedocs.io/en/latest/architecture.html) · [Modules](https://melissae-documentation.readthedocs.io/en/latest/modules.html) · [Dashboard](https://melissae-documentation.readthedocs.io/en/latest/dashboard.html) · [Scoring](https://melissae-documentation.readthedocs.io/en/latest/scoring.html) · [Inspektor](https://melissae-documentation.readthedocs.io/en/latest/inspektor.html) · [Getting Started](https://melissae-documentation.readthedocs.io/en/latest/getting-started.html) · [CLI Reference](https://melissae-documentation.readthedocs.io/en/latest/cli-reference.html) · [Contributing](https://melissae-documentation.readthedocs.io/en/latest/contributing.html)
 
 ## Contributing
 
-Contributions are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md) and join the hive on Discord:
-
-<p>
-  <a href="https://discord.gg/RXWn85cnYm"><img src="https://img.shields.io/badge/Discord-Join%20the%20hive-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord" /></a>
-</p>
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and join the hive on [Discord](https://discord.gg/RXWn85cnYm).
 
 ## Credits
 
-- [summoningshells](https://github.com/summoningshells)
-- [Mlh4040](https://github.com/Mlh4040)
+[summoningshells](https://github.com/summoningshells) · [Mlh4040](https://github.com/Mlh4040)
