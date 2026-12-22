@@ -663,7 +663,7 @@ CFGEOF
         --cacert "$CERTS_DIR/ca.crt" \
         "${manager_url}/api/ingest" 2>/dev/null)
 
-    if [ "$test_result" = "405" ] || [ "$test_result" = "200" ] || [ "$test_result" = "400" ]; then
+    if [ "$test_result" = "405" ] || [ "$test_result" = "200" ]; then
         success "mTLS connection verified (HTTP $test_result)"
     else
         warn "mTLS test returned HTTP $test_result — connection may not be ready yet"
@@ -1151,8 +1151,12 @@ cmd_test_connection() {
         "${manager_url}/api/ingest" 2>/dev/null)
 
     case "$http_code" in
-        200|400|405)
+        200|405)
             success "Connection OK (HTTP $http_code)"
+            ;;
+        400|403)
+            error "Certificate refused by the manager (expired or revoked): run 'certs renew' there ('enroll' if it was revoked), then 'install' here"
+            return 1
             ;;
         000)
             error "Connection failed — manager unreachable"
