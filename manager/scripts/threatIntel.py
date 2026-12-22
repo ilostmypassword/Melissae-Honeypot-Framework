@@ -24,7 +24,7 @@ import changes
 import ip_stats
 import migrations
 import trusted_ips
-from melissae_config import int_setting, mongo_uri
+from melissae_config import int_setting, mongo_uri, setting
 
 from rule_engine import run_due_rules
 
@@ -495,7 +495,20 @@ def _maybe_start_campaigns(db) -> None:
         print(f"[threatIntel] could not start campaign clustering: {e}")
 
 
+def _start_webhook(now: datetime) -> None:
+    if not setting("WEBHOOK_URL").strip():
+        return
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "webhook.py")
+    try:
+        subprocess.Popen([sys.executable, script, "run", now.isoformat()], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+                         close_fds=True)
+    except OSError as e:
+        print(f"[threatIntel] could not start the webhook notifications: {e}")
+
+
 def main() -> None:
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
     try:
         client = MongoClient(MONGO_URI)
         db = client[DB_NAME]
@@ -503,7 +516,8 @@ def main() -> None:
         print(f"[threatIntel] mongo connect failed: {e}")
         return
     migrations.run(db)
-    summary = run_due_rules(mongo_uri=MONGO_URI, db_name=DB_NAME)
+    summary = run_due_rules(now, mongo_uri=MONGO_URI, db_name=DB_NAME)
+    _start_webhook(now)
     _maybe_start_campaigns(db)
     try:
         touched = recompute_threats(db)

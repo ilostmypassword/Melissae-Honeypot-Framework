@@ -40,6 +40,7 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 - **Unique decoys** : Each sensor draws its own accounts, hostname, web page and FTP ports, so no two sensors share a fingerprint.
 - **Rule-based scoring** : 23 YAML detection rules rate each IP from 0 to 100 (benign · suspicious · malicious).
 - **Trusted IPs** : List your own scanners and monitoring tools with the `trusted` manager command. They raise no alert and get no score, and their logs stay searchable.
+- **Notifications** : Sends alerts to Discord, Slack or any JSON endpoint, from the severity you choose, and tells you when a sensor goes down or comes back. Alerts are grouped by rule and IP, so a brute-force sends one message. Set it up with the `webhook set` manager command.
 - **Password capture** : Records the username and password of every SSH, Telnet and FTP login attempt, shows the most used ones, and keeps passwords out of the external API, STIX exports and Inspektor. Can be turned off on each sensor.
 - **Campaign clustering** : Links IPs that share a payload host, a shell script, a toolkit fingerprint, a credential dictionary or rare username/password pairs into campaigns, explains why they are linked, tracks how they grow and merge, flags known frameworks such as ARTEX, and raises the score of an IP whose campaign already counts a malicious member.
 - **Read-only API** : Give each external tool its own token with the `tokens` manager command. It can read the threats, attackers and campaigns under `/api/v1/`, or only what changed since its last read. It cannot change anything and can be revoked at any time.
@@ -187,6 +188,14 @@ sensor:my-sensor [0 active] > start
 ```
 https://<manager-ip>
 ```
+
+### 4. Get notified (optional)
+
+```text
+manager [3 active] > webhook set
+```
+
+> Each message shows the rule, severity, IP, sensor, time, number of events and last action, with a link to the attacker page. The webhook URL is kept in `manager/.env`, where you can also change two settings: `WEBHOOK_REPEAT_MINUTES` (pause before the same rule and IP is notified again, 60 by default) and `DASHBOARD_URL` (address used in the links, the manager address by default).
 
 📚 Need more? See the [**full installation guide**](https://melissae-documentation.readthedocs.io/en/latest/getting-started.html).
 

@@ -84,6 +84,7 @@ Arguments go to pytest, for example `./tests/run.sh -k MLS008` for a single rule
 | `test_api_tokens.py` | Tokens only read threats, attackers and campaigns, and stop working once revoked or expired |
 | `test_sync.py` | External tools that ask for what changed miss nothing, even when scores change during the read |
 | `test_network_operator.py` | Attackers get their country and AS, older ones are completed gradually, and the ip-api.com limit is respected |
+| `test_webhook.py` | Notifications: one message per rule and IP, sensors down and back, retries, no burst after an outage, and neutralised attacker text in Discord, Slack and JSON |
 | `test_stix_dates.py` | Each attacker keeps its creation date, used in STIX exports |
 | `stix.test.mjs` | STIX exports keep the same IDs and dates, and an attacker is the same object in every export |
 
