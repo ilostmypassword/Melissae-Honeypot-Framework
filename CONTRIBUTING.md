@@ -77,6 +77,7 @@ Arguments go to pytest, for example `./tests/run.sh -k MLS008` for a single rule
 | `test_mql.py` | The rule engine and the dashboard search return the same results for a query |
 | `test_scoring.py` | Scores, verdict thresholds and campaign boost |
 | `test_log_parser.py` | The logs in `samples/` give the events listed in `expected_events.yml` |
+| `test_passwords.py` | Usernames and passwords of each login attempt: parsing, forged lines, storage, campaigns, and no password in the external API or Inspektor |
 | `test_api.py` | Pagination, filters and error codes, against a real MongoDB |
 | `test_pipeline.py` | The path from the sample logs to the verdicts |
 | `test_trusted_ips.py` | Trusted addresses get no alert, score, campaign or export, and invalid or too wide entries are refused |

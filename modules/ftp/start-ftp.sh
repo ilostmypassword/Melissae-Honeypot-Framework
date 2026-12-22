@@ -5,7 +5,9 @@ secret="${ACCOUNT_SECRET:-}"
 pasv_min="${PASV_MIN:-}"
 pasv_max="${PASV_MAX:-}"
 pasv_address="${PASV_ADDRESS:-}"
-unset ACCOUNT_NAME ACCOUNT_SECRET PASV_MIN PASV_MAX PASV_ADDRESS
+trace="${LOGIN_TRACE:-}"
+log_gid="${LOG_GID:-}"
+unset LOGIN_TRACE LOG_GID ACCOUNT_NAME ACCOUNT_SECRET PASV_MIN PASV_MAX PASV_ADDRESS
 
 if [[ ! "$account" =~ ^[a-z][a-z0-9_-]{0,31}$ ]] || [ -z "$secret" ]; then
     echo "start-ftp: ACCOUNT_NAME/ACCOUNT_SECRET missing or invalid" >&2
@@ -17,7 +19,13 @@ mkdir -p "/home/vsftpd/$account"
 chown "$account:$account" "/home/vsftpd/$account"
 
 touch /var/log/vsftpd.log
-chmod 644 /var/log/vsftpd.log
+[[ "$log_gid" =~ ^[0-9]+$ ]] || log_gid=0
+chown "root:$log_gid" /var/log/vsftpd.log
+chmod 0640 /var/log/vsftpd.log
+
+case "${trace,,}" in
+    yes|true|on|1) export LOGIN_TRACE=1 ;;
+esac
 
 options=()
 if [[ "$pasv_min" =~ ^[0-9]+$ && "$pasv_max" =~ ^[0-9]+$ ]] && [ "$pasv_min" -le "$pasv_max" ]; then

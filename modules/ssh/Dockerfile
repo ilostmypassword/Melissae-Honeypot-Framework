@@ -1,3 +1,23 @@
+FROM ubuntu:24.04 AS sshd
+
+ENV DEBIAN_FRONTEND=noninteractive DEB_BUILD_PROFILES="noudeb pkg.openssh.nognome" DEB_BUILD_OPTIONS=nocheck
+WORKDIR /usr/src
+
+RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends dpkg-dev && \
+    apt-get build-dep -y --no-install-recommends openssh && \
+    apt-get source openssh && \
+    mv openssh-*/ openssh
+
+COPY modules/logins/attempt.h modules/logins/openssh.patch openssh/
+RUN cd openssh && \
+    patch -p1 < openssh.patch && \
+    dh_autoreconf && \
+    debian/rules override_dh_auto_configure-arch && \
+    make -C debian/build-deb -j"$(nproc)" sshd && \
+    install -s -m 0755 debian/build-deb/sshd /sshd
+
 FROM ubuntu:24.04
 
 RUN apt-get update && \
@@ -26,6 +46,7 @@ RUN sed -i 's/__AUTH_LOG__/sshd.log/' /etc/rsyslog.d/10-audit.conf && \
     cat /tmp/bash-audit.sh >> /etc/bash.bashrc && rm -f /tmp/bash-audit.sh && \
     rsyslogd -N1 -f /etc/rsyslog.conf
 
+COPY --from=sshd /sshd /usr/sbin/sshd
 COPY modules/shell/prepare-host.sh /usr/local/sbin/prepare-host
 COPY modules/ssh/start-services.sh /usr/local/sbin/start-services
 RUN chmod 0700 /usr/local/sbin/prepare-host /usr/local/sbin/start-services

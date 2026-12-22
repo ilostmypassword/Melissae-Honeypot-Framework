@@ -4,6 +4,7 @@ import { fetchAttacker, fetchInspektorStatus, saveNote, updateAlertsBulk } from 
 import { useInspektor } from '../context/InspektorContext'
 import { AlertStatusTag, ProtocolTag, SeverityTag, TrustedTag, VerdictTag } from '../components/Tags'
 import { useDocumentTitle, useLatestRequest } from '../hooks'
+import Password, { LoginPair, isSearchable, loginTerm } from '../components/Password'
 import RankedList from '../components/RankedList'
 import { CampaignTitle } from '../components/CampaignBits'
 import { Empty, IocPanel, Section } from '../components/Panels'
@@ -595,6 +596,7 @@ function CmdTag({ tag }) {
 
 function RecentEvents({ events, total, onSearch }) {
   const latest = useMemo(() => [...events].reverse().slice(0, 200), [events])
+  const withPasswords = latest.some(e => typeof e.password === 'string')
   return (
     <Section
       title="Latest events"
@@ -609,6 +611,7 @@ function RecentEvents({ events, total, onSearch }) {
               <th className="px-2 py-2 text-left font-medium">Protocol</th>
               <th className="px-2 py-2 text-left font-medium">Sensor</th>
               <th className="px-2 py-2 text-left font-medium">User</th>
+              {withPasswords && <th className="px-2 py-2 text-left font-medium">Password</th>}
               <th className="px-2 py-2 pr-5 text-left font-medium">Action</th>
             </tr>
           </thead>
@@ -618,7 +621,8 @@ function RecentEvents({ events, total, onSearch }) {
                 <td className="px-5 py-1.5 font-mono text-text-muted whitespace-nowrap">{formatTimestampUTC(e.timestamp).replace(' UTC', '')}</td>
                 <td className="px-2 py-1.5"><ProtocolTag protocol={e.protocol} /></td>
                 <td className="px-2 py-1.5 font-mono text-text-muted whitespace-nowrap">{e.sensor_id || ''}</td>
-                <td className="px-2 py-1.5 font-mono text-text-secondary whitespace-nowrap">{e.user || ''}</td>
+                <td className="px-2 py-1.5 font-mono text-text-secondary max-w-[220px] truncate" title={e.user}>{e.user || ''}</td>
+                {withPasswords && <td className="px-2 py-1.5 font-mono text-text-secondary max-w-[220px] truncate" title={e.password}><Password value={e.password} /></td>}
                 <td className="px-2 py-1.5 pr-5 text-text-primary break-all">
                   {e.action}
                   {e.path && <span className="text-text-muted"> {e.path}</span>}
@@ -738,13 +742,15 @@ function TriageButton({ children, ...props }) {
 function Indicators({ data }) {
   const hasIocs = data.iocs.urls.length + data.iocs.domains.length + data.iocs.ips.length > 0
   const other = otherActivityBlocks(data)
-  if (!hasIocs && data.credentials.length === 0 && other.length === 0) {
+  if (!hasIocs && data.credentials.length === 0 && data.logins.length === 0 && other.length === 0) {
     return <div className="glass-card"><Empty>No indicator extracted for this attacker.</Empty></div>
   }
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
       {hasIocs && <IocPanel iocs={data.iocs} />}
       {data.credentials.length > 0 && <CredentialsPanel credentials={data.credentials} />}
+      {data.logins.length > 0 && <LoginsPanel ip={data.ip} logins={data.logins} />}
+      {data.passwords.length > 0 && <PasswordsPanel ip={data.ip} passwords={data.passwords} />}
       {other.length > 0 && <OtherActivity ip={data.ip} blocks={other} />}
     </div>
   )
@@ -769,6 +775,53 @@ function CredentialsPanel({ credentials }) {
   )
 }
 
+function useAttackerSearch(ip) {
+  const navigate = useNavigate()
+  return q => navigate(`/search?q=${encodeURIComponent(`${mqlTerm('ip', ip)} AND ${q}`)}&range=all`)
+}
+
+function LoginsPanel({ ip, logins }) {
+  const go = useAttackerSearch(ip)
+  return (
+    <Section title="Username and password pairs" subtitle={plural(logins.length, 'pair')}>
+      <div className="panel-scroll max-h-[360px] -mr-3 pr-1 divide-y divide-border/40">
+        {logins.map(login => {
+          const term = loginTerm(login)
+          const text = <LoginPair user={login.user} password={login.password} />
+          return (
+            <div key={JSON.stringify([login.user, login.password])} className="flex items-center gap-2 py-1.5 text-xs">
+              {login.protocols.map(p => <ProtocolTag key={p} protocol={p} />)}
+              {term
+                ? <button onClick={() => go(term)} className="flex-1 min-w-0 text-left font-mono text-text-primary truncate hover:text-accent-hover">{text}</button>
+                : <span className="flex-1 min-w-0 font-mono text-text-primary truncate">{text}</span>}
+              <span className="font-mono text-text-muted">×{login.attempts}</span>
+              {login.success
+                ? <span className="text-[11px] font-medium text-verdict-suspicious">accepted</span>
+                : <span className="text-[11px] text-text-muted">failed</span>}
+            </div>
+          )
+        })}
+      </div>
+    </Section>
+  )
+}
+
+function PasswordsPanel({ ip, passwords }) {
+  const go = useAttackerSearch(ip)
+  return (
+    <Section title="Passwords tried" subtitle={`${passwords.length} most used`}>
+      <div className="panel-scroll max-h-[360px] -mr-3 pr-1">
+        <RankedList
+          items={passwords.map(p => ({ ...p, searchable: isSearchable(p.value) }))}
+          accent="#c4a36a"
+          onSelect={p => go(mqlTerm('password', p.value))}
+          renderLabel={p => <Password value={p.value} />}
+        />
+      </div>
+    </Section>
+  )
+}
+
 
 function otherActivityBlocks(data) {
   const blocks = []
@@ -781,8 +834,7 @@ function otherActivityBlocks(data) {
 }
 
 function OtherActivity({ ip, blocks }) {
-  const navigate = useNavigate()
-  const go = q => navigate(`/search?q=${encodeURIComponent(`${mqlTerm('ip', ip)} AND ${q}`)}&range=all`)
+  const go = useAttackerSearch(ip)
   return (
     <Section title="Other activity">
       <div className="panel-scroll max-h-[360px] -mr-3 pr-1 space-y-4">

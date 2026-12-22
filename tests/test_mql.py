@@ -4,6 +4,7 @@ from mql import MAX_DEPTH, QueryError, _eval, compile_query, search_terms, to_mo
 
 LOGS = {
     "ssh-failed": {"protocol": "ssh", "action": "Login failed", "user": "root", "ip": "203.0.113.1", "port": 40022,
+                   "password": "(É) $ecret:1\\x0a",
                    "date": "2026-06-01", "hour": "09:15:00", "sensor_id": "paris"},
     "ssh-ok": {"protocol": "ssh", "action": "Login successful", "user": "android", "ip": "203.0.113.10",
                "port": 51000, "date": "2026-06-01", "hour": "19:00:00", "sensor_id": "lyon"},
@@ -45,6 +46,13 @@ QUERIES = [
     ('action:"| b)"', {"ssh-command"}),
     ('action:"AND done"', {"ssh-command"}),
     ("user:android", {"ssh-ok"}),
+    ("password:ecret", {"ssh-failed"}),
+    ('password:"(é) $ECRET:1"', {"ssh-failed"}),
+    ("password:$ecret:1\\x0a", {"ssh-failed"}),
+    ("password:.*", set()),
+    ("password:", set()),
+    ("NOT password:ecret", ALL - {"ssh-failed"}),
+    ("$ecret", {"ssh-failed"}),
     ("android", {"ssh-ok"}),
     ("ip:203.0.113.1", {"ssh-failed"}),
     ("ip:203.0.113.", SSH),

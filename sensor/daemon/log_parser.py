@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import codecs
 import errno
 import hashlib
 import json
@@ -17,6 +18,13 @@ SYSLOG_LINE_RE = re.compile(
 )
 
 SYSLOG_REPEATED_RE = re.compile(r'^message repeated (?P<times>\d+) times: \[ ?(?P<inner>.*)\]$')
+
+ATTEMPT = (rf'attempt from=(?P<ip>{_IPV4})(?: port=(?P<port>\d{{1,5}}))?'
+           r' user=(?P<user>(?:[0-9a-f]{2}){0,256})(?: secret=(?P<secret>(?:[0-9a-f]{2}){0,128}))?')
+SSH_ATTEMPT_RE = re.compile(ATTEMPT)
+FTP_ATTEMPT_RE = re.compile(
+    rf'(?P<ts>\w{{3}} \w{{3}} [\d ]?\d \d{{2}}:\d{{2}}:\d{{2}} \d{{4}}) \[pid (?P<pid>\d+)\] {ATTEMPT}')
+TELNET_ATTEMPT_RE = re.compile(rf'(?P<ts>\S+) \S+ login\[(?P<pid>\d+)\]: pam_audit\(login:auth\): {ATTEMPT}')
 
 SSH_MESSAGE_PATTERNS = [
     re.compile(
@@ -74,7 +82,7 @@ PATTERNS = {
         'source': 'telnet/auth.log',
         'patterns': {
             'failed_login': re.compile(
-                r'^(?P<datetime>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+\+\d{2}:\d{2})\s+\S+\s+login\[\d+\]:\s+FAILED LOGIN.*?from\s+\'(?P<ip>\d+\.\d+\.\d+\.\d+)\'(?:\s+FOR\s+\'(?P<user>[^\']+)\')?'
+                r'^(?P<datetime>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+\+\d{2}:\d{2})\s+\S+\s+login\[\d+\]:\s+FAILED LOGIN.*?from\s+\'(?P<ip>\d+\.\d+\.\d+\.\d+)\'(?:\s+FOR\s+\'(?P<user>.*)\'(?:, .*)?$)?'
             ),
             'pam_failure': re.compile(
                 r'^(?P<datetime>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+\+\d{2}:\d{2})\s+\S+\s+login\[\d+\]:\s+pam_unix\(login:auth\):\s+authentication failure.*?rhost=(?P<ip>\d+\.\d+\.\d+\.\d+)(?:\s+user=(?P<user>\S+))?'
@@ -100,7 +108,7 @@ PATTERNS = {
         'source': 'telnetd/auth.log',
         'patterns': {
             'failed_login': re.compile(
-                r'^(?P<datetime>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+\+\d{2}:\d{2})\s+\S+\s+login\[\d+\]:\s+FAILED LOGIN.*?from\s+\'(?P<ip>\d+\.\d+\.\d+\.\d+)\'(?:\s+FOR\s+\'(?P<user>[^\']+)\')?'
+                r'^(?P<datetime>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+\+\d{2}:\d{2})\s+\S+\s+login\[\d+\]:\s+FAILED LOGIN.*?from\s+\'(?P<ip>\d+\.\d+\.\d+\.\d+)\'(?:\s+FOR\s+\'(?P<user>.*)\'(?:, .*)?$)?'
             ),
             'root_login': re.compile(
                 r'^(?P<datetime>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+\+\d{2}:\d{2})\s+\S+\s+login\[\d+\]:\s+ROOT LOGIN.*?from\s+\'(?P<ip>\d+\.\d+\.\d+\.\d+)\''
@@ -176,11 +184,34 @@ def compute_uid(log: Dict) -> str:
     serialized = json.dumps(payload, sort_keys=True, ensure_ascii=True)
     return hashlib.sha256(serialized.encode('utf-8')).hexdigest()
 
+def printable(raw: bytes, limit: Optional[int] = None) -> str:
+    decoder = codecs.getincrementaldecoder('utf-8')('backslashreplace')
+    text = decoder.decode(raw, final=limit is None or len(raw) < limit)
+    return escape_unprintable(text)
+
+
+def escape_unprintable(text: str) -> str:
+    def escaped(char: str) -> str:
+        code = ord(char)
+        return f'\\x{code:02x}' if code < 0x80 else f'\\u{code:04x}' if code < 0x10000 else f'\\U{code:08x}'
+    return ''.join(c if c.isprintable() else escaped(c) for c in text)
+
+
+_VIS_RE = re.compile(rb'\\(\\|[0-3][0-7]{2})')
+
+
+def _ssh_username(logged: str) -> str:
+    raw = _VIS_RE.sub(lambda m: b'\\' if m.group(1) == b'\\' else bytes([int(m.group(1), 8)]),
+                      logged.encode('utf-8', errors='replace'))
+    return printable(raw)
+
+
 def create_entry(protocol: str, dt: datetime, ip: str, action: str,
                  path: str = None, user_agent: str = None,
                  user: Optional[str] = None, cve: Optional[str] = None,
                  port: Optional[int] = None, kind: Optional[str] = None,
-                 status: Optional[int] = None) -> Dict:
+                 status: Optional[int] = None,
+                 password: Optional[str] = None) -> Dict:
     if dt.tzinfo is not None:
         dt = dt.astimezone(timezone.utc)
     else:
@@ -200,8 +231,10 @@ def create_entry(protocol: str, dt: datetime, ip: str, action: str,
         entry["path"] = path
     if user_agent:
         entry["user-agent"] = user_agent
-    if user and user.lower() != 'unknown':
+    if user:
         entry["user"] = user
+    if password is not None:
+        entry["password"] = password
     if cve:
         entry["cve"] = cve
     if port is not None:
@@ -215,6 +248,7 @@ def create_entry(protocol: str, dt: datetime, ip: str, action: str,
 
 _PENDING_TTL = timedelta(seconds=60)
 _HELD_AT = '_held_at'
+_ATTEMPT = '_attempt'
 
 
 def _hold(pending: Dict[str, Dict], logs: List[Dict], key: str, entry: Dict) -> None:
@@ -229,12 +263,34 @@ def _flush_pending(pending: Dict[str, Dict], logs: List[Dict], key: Optional[str
         entry = pending.pop(key, None)
         if entry:
             entry.pop(_HELD_AT, None)
+            entry.pop(_ATTEMPT, None)
             logs.append(entry)
         return
     cutoff = datetime.now(timezone.utc) - _PENDING_TTL
     for k in [k for k, e in pending.items()
               if parse_iso8601_ts(e.get(_HELD_AT) or e['timestamp']) < cutoff]:
         _flush_pending(pending, logs, k)
+
+
+def _hold_attempt(pending: Dict[str, Dict], logs: List[Dict], key: str, protocol: str,
+                  dt: datetime, attempt: "re.Match") -> None:
+    port, secret = attempt.group('port'), attempt.group('secret')
+    _hold(pending, logs, key, {_ATTEMPT: True, **create_entry(
+        protocol, dt, attempt.group('ip'), 'Login failed',
+        user=printable(bytes.fromhex(attempt.group('user')), 256),
+        password=None if secret is None else printable(bytes.fromhex(secret), 128),
+        port=int(port) if port else None)})
+
+
+def _has_attempt(pending: Dict[str, Dict], key: Optional[str]) -> bool:
+    return _ATTEMPT in pending.get(key, {})
+
+
+def _take_attempt(pending: Dict[str, Dict], key: Optional[str], user: Optional[str]) -> Dict:
+    if not _has_attempt(pending, key):
+        return {'user': user}
+    held = pending.pop(key)
+    return {'user': held.get('user'), 'password': held.get('password')}
 
 
 def parse_iso8601_ts(datetime_str: str) -> datetime:
@@ -357,6 +413,16 @@ def parse_ssh_auth(logs_dir: str, file_states: Dict,
             msg = repeated.group('inner').rstrip()
             times = max(1, min(int(repeated.group('times')[:6]), MAX_REPEATED))
 
+        attempt = SSH_ATTEMPT_RE.fullmatch(msg)
+        if attempt:
+            dt = _parse_syslog_ts(header.group('ts'))
+            connection = f"{attempt.group('ip')}|{attempt.group('port')}"
+            if dt and not _has_attempt(pending, connection):
+                pending.pop(connection, None)
+            for _ in range(times if dt else 0):
+                _hold_attempt(pending, logs, connection, 'ssh', dt, attempt)
+            continue
+
         match = None
         for pattern in SSH_MESSAGE_PATTERNS:
             match = pattern.fullmatch(msg)
@@ -376,10 +442,14 @@ def parse_ssh_auth(logs_dir: str, file_states: Dict,
         else:
             action_desc = 'Login failed'
 
-        entry = create_entry('ssh', dt, match.group('ip'), action_desc,
-                             user=match.group('user') or None,
-                             port=int(match.group('port')))
         connection = f"{match.group('ip')}|{match.group('port')}"
+        credentials = {'user': _ssh_username(match.group('user'))}
+        if action.endswith('password'):
+            credentials = _take_attempt(pending, connection, credentials['user'])
+        elif _has_attempt(pending, connection):
+            _flush_pending(pending, logs, connection)
+        entry = create_entry('ssh', dt, match.group('ip'), action_desc,
+                             port=int(match.group('port')), **credentials)
         if action == 'Invalid user':
             _hold(pending, logs, connection, entry)
             continue
@@ -409,7 +479,8 @@ def _shell_command(line: str, legacy: "re.Pattern") -> Optional[tuple]:
             dt = parse_iso8601_ts(match.group('ts'))
         except ValueError:
             return None
-        return dt, match.group('ip'), match.group('user'), match.group('command').strip()
+        user = match.group('user')
+        return dt, match.group('ip'), None if user == 'unknown' else user, match.group('command').strip()
     match = legacy.match(line)
     if not match:
         return None
@@ -418,6 +489,8 @@ def _shell_command(line: str, legacy: "re.Pattern") -> Optional[tuple]:
     except ValueError:
         return None
     user = match.group('user') if 'user' in match.groupdict() else None
+    if user == 'unknown':
+        user = None
     return dt, match.group('ip'), user, re.sub(r'^\d+\s+', '', match.group('command').strip())
 
 
@@ -482,6 +555,14 @@ def parse_ftp(logs_dir: str, file_states: Dict,
     source = os.path.join(logs_dir, PATTERNS['ftp']['source'])
     for line in read_new_lines(source, file_states):
         line = line.rstrip('\r\n')
+        attempt = FTP_ATTEMPT_RE.fullmatch(line)
+        if attempt:
+            try:
+                dt = datetime.strptime(attempt.group('ts'), '%a %b %d %H:%M:%S %Y')
+            except ValueError:
+                continue
+            _hold_attempt(pending, logs, attempt.group('pid'), 'ftp', dt, attempt)
+            continue
         markers = line.count(_FTP_CLIENT_MARKER)
         if markers == 0:
             continue
@@ -534,7 +615,8 @@ def parse_ftp(logs_dir: str, file_states: Dict,
                 logs.append(create_entry('ftp', dt, ip, 'Connection established'))
             elif pattern_name == 'login':
                 status = 'Login successful' if match.group('status') == 'OK' else 'Login failed'
-                logs.append(create_entry('ftp', dt, ip, status, user=match.group('user')))
+                logs.append(create_entry('ftp', dt, ip, status,
+                                         **_take_attempt(pending, pid, match.group('user'))))
             break
     _flush_pending(pending, logs)
     return logs
@@ -640,8 +722,11 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
                         patterns_key: str = 'telnet',
                         cve: Optional[str] = None,
                         logins: Optional[Dict[str, str]] = None,
-                        module: str = 'telnet') -> List[Dict]:
+                        module: str = 'telnet',
+                        pending: Optional[Dict[str, Dict]] = None) -> List[Dict]:
     logs = []
+    if pending is None:
+        pending = {}
     p = PATTERNS[patterns_key]['patterns']
     last_ip = None
 
@@ -649,6 +734,11 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
         line = line.rstrip('\n')
         pid_match = TELNET_PID_RE.match(line)
         pid = pid_match.group('pid') if pid_match else None
+
+        attempt = TELNET_ATTEMPT_RE.fullmatch(line)
+        if attempt:
+            _hold_attempt(pending, logs, pid, 'telnet', parse_iso8601_ts(attempt.group('ts')), attempt)
+            continue
 
         rhost_match = TELNET_RHOST_RE.match(line)
         if rhost_match:
@@ -662,7 +752,8 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
                 dt = parse_iso8601_ts(m.group('datetime'))
                 ip = m.group('ip') if 'ip' in m.groupdict() else pid_to_ip.get(pid, last_ip)
                 note_shell_login(logins, module, ip, dt)
-                logs.append(create_entry('telnet', dt, ip, 'Root login successful', user='root', cve=cve))
+                logs.append(create_entry('telnet', dt, ip, 'Root login successful', cve=cve,
+                                         **_take_attempt(pending, pid, 'root')))
                 continue
 
         if 'session_opened' in p:
@@ -671,8 +762,8 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
                 if m.group('user') != 'root':
                     dt = parse_iso8601_ts(m.group('datetime'))
                     note_shell_login(logins, module, m.group('ip'), dt)
-                    logs.append(create_entry('telnet', dt, m.group('ip'), 'Login successful',
-                                             user=m.group('user'), cve=cve))
+                    logs.append(create_entry('telnet', dt, m.group('ip'), 'Login successful', cve=cve,
+                                             **_take_attempt(pending, pid, m.group('user'))))
                 continue
 
         if 'logged_in' in p:
@@ -680,15 +771,16 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
             if m:
                 dt = parse_iso8601_ts(m.group('datetime'))
                 note_shell_login(logins, module, m.group('ip'), dt)
-                logs.append(create_entry('telnet', dt, m.group('ip'), 'Login successful',
-                                         user=m.group('user'), cve=cve))
+                logs.append(create_entry('telnet', dt, m.group('ip'), 'Login successful', cve=cve,
+                                         **_take_attempt(pending, pid, m.group('user'))))
                 continue
 
         m = p['failed_login'].match(line)
         if m:
             dt = parse_iso8601_ts(m.group('datetime'))
-            user = m.group('user') if 'user' in m.groupdict() and m.group('user') else None
-            logs.append(create_entry('telnet', dt, m.group('ip'), 'Login failed', user=user))
+            user = m.group('user') if m.group('user') != 'UNKNOWN' else None
+            logs.append(create_entry('telnet', dt, m.group('ip'), 'Login failed',
+                                     **_take_attempt(pending, pid, user)))
             continue
 
         if 'pam_failure' in p:
@@ -696,13 +788,15 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
             if m and pid:
                 remember(pid_to_ip, pid, m.group('ip'))
 
+    _flush_pending(pending, logs)
     return logs
 
 def parse_telnet(logs_dir: str, file_states: Dict, pid_to_ip: Dict[str, str],
-                 logins: Optional[Dict[str, str]] = None) -> List[Dict]:
+                 logins: Optional[Dict[str, str]] = None,
+                 pending: Optional[Dict[str, Dict]] = None) -> List[Dict]:
     source = os.path.join(logs_dir, PATTERNS['telnet']['source'])
     lines = list(read_new_lines(source, file_states))
-    return _parse_telnet_lines(lines, pid_to_ip, 'telnet', logins=logins, module='telnet')
+    return _parse_telnet_lines(lines, pid_to_ip, 'telnet', logins=logins, module='telnet', pending=pending)
 
 def parse_telnet_commands(logs_dir: str, file_states: Dict,
                           logins: Optional[Dict[str, str]] = None) -> List[Dict]:
@@ -719,11 +813,12 @@ def parse_telnet_commands(logs_dir: str, file_states: Dict,
     return logs
 
 def parse_telnet_cve(logs_dir: str, file_states: Dict, pid_to_ip: Dict[str, str],
-                     logins: Optional[Dict[str, str]] = None) -> List[Dict]:
+                     logins: Optional[Dict[str, str]] = None,
+                     pending: Optional[Dict[str, Dict]] = None) -> List[Dict]:
     source = os.path.join(logs_dir, PATTERNS['telnet_cve_2026_24061']['source'])
     lines = list(read_new_lines(source, file_states))
     return _parse_telnet_lines(lines, pid_to_ip, 'telnet_cve_2026_24061', cve='CVE-2026-24061',
-                               logins=logins, module='cve-2026-24061')
+                               logins=logins, module='cve-2026-24061', pending=pending)
 
 def parse_telnet_cve_commands(logs_dir: str, file_states: Dict,
                               logins: Optional[Dict[str, str]] = None) -> List[Dict]:
@@ -850,9 +945,9 @@ def parse_all_modules(logs_dir: str, enabled_modules: Dict[str, str],
     extra_args = {
         parse_ssh_auth: (logins, ssh_pending),
         parse_ssh_commands: (logins,),
-        parse_telnet: (pid_to_ip, logins),
+        parse_telnet: (pid_to_ip, logins, state.setdefault('telnet_pending_logins', {})),
         parse_telnet_commands: (logins,),
-        parse_telnet_cve: (pid_to_ip, logins),
+        parse_telnet_cve: (pid_to_ip, logins, state.setdefault('telnetd_pending_logins', {})),
         parse_telnet_cve_commands: (logins,),
         parse_mqtt: (mqtt_client_ip_map, state.setdefault('mqtt_open_subscribe', {})),
         parse_ftp: (ftp_pid_to_ip, ftp_pending),

@@ -108,6 +108,7 @@ MAX_RESULTS_THREATS = 2000
 REQUIRED_LOG_FIELDS = {"protocol", "ip", "action"}
 
 MAX_FIELD_LEN = 4096
+MAX_PASSWORD_LEN = 512
 
 _mongo_client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=5000, maxPoolSize=50)
 
@@ -150,7 +151,8 @@ def _page_args(args, default_limit, max_limit):
 MAX_LOG_KEYS = 32
 _LOG_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _SERVER_LOG_KEYS = {"_id", "hash", "sensor_id", "ingested_at"}
-_TEXT_LOG_KEYS = {"protocol", "action", "ip", "path", "user", "user-agent", "cve", "kind",
+_CREDENTIAL_KEYS = {"user": MAX_FIELD_LEN, "password": MAX_PASSWORD_LEN}
+_TEXT_LOG_KEYS = {"protocol", "action", "ip", "path", "user", "password", "user-agent", "cve", "kind",
                   "date", "hour", "timestamp", "time", "datetime"}
 
 
@@ -163,7 +165,9 @@ def _sanitize_log_entry(entry):
             continue
         if k in _TEXT_LOG_KEYS and not isinstance(v, str):
             continue
-        if isinstance(v, str):
+        if k in _CREDENTIAL_KEYS:
+            sanitized[k] = "".join(c for c in v if c.isprintable())[:_CREDENTIAL_KEYS[k]]
+        elif isinstance(v, str):
             sanitized[k] = _sanitize_str(v)
         elif isinstance(v, bool) or v is None:
             sanitized[k] = v
@@ -612,6 +616,10 @@ def _threat_scope(args):
     return scope
 
 
+_WITH_PASSWORD = {"protocol": {"$in": ["ssh", "ftp", "telnet"]}, "kind": {"$ne": "command"},
+                  "password": {"$type": "string"}}
+
+
 @app.route("/api/insights", methods=["GET"])
 def api_insights():
     http = {"protocol": "http"}
@@ -623,6 +631,14 @@ def api_insights():
                                        "kind": {"$ne": "command"},
                                        "action": {"$regex": _LOGIN_ACTION_PATTERN, "$options": "i"},
                                        "user": {"$type": "string", "$ne": ""}}),
+            "passwords": _top("password", 20, _WITH_PASSWORD),
+            "logins": [
+                {"$match": _WITH_PASSWORD},
+                {"$group": {"_id": {"user": {"$ifNull": ["$user", ""]}, "password": "$password"},
+                            "count": {"$sum": 1}}},
+                {"$sort": {"count": -1, "_id": 1}},
+                {"$limit": 20},
+            ],
             "paths": _top("path", 10, {**http, "path": {"$type": "string", "$ne": ""}}),
             "user_agents": _top("user-agent", 10, {**http, "user-agent": {"$type": "string", "$ne": ""}}),
             "methods": _top("action", 8, {**http, "kind": {"$ne": "command"}}),
@@ -662,6 +678,8 @@ def api_insights():
         return jsonify({
             "top_ips": top_ips,
             "top_users": _ranked(facets.get("users", [])),
+            "top_passwords": [{"value": r["_id"], "count": r["count"]} for r in facets.get("passwords", [])],
+            "top_logins": [{**r["_id"], "count": r["count"]} for r in facets.get("logins", [])],
             "http_paths": _ranked(facets.get("paths", [])),
             "http_user_agents": _ranked(facets.get("user_agents", [])),
             "http_methods": _ranked(facets.get("methods", [])),
@@ -810,12 +828,22 @@ def _profile_alerts(db, ip):
 
 def _profile_activity(events):
     credentials, http_paths, http_user_agents, files, mqtt = {}, {}, {}, {}, {}
+    passwords, logins = {}, {}
     modbus_writes = 0
     for ev in events:
         proto = ev.get("protocol")
         action = str(ev.get("action") or "")
-        if ev.get("user") and proto in ("ssh", "ftp", "telnet") and ev.get("kind") != "command" \
-                and _AUTH_ACTION_RE.match(action):
+        is_login = proto in ("ssh", "ftp", "telnet") and ev.get("kind") != "command" \
+            and _AUTH_ACTION_RE.match(action)
+        if is_login and isinstance(ev.get("password"), str):
+            user, password = str(ev.get("user") or ""), ev["password"]
+            passwords[password] = passwords.get(password, 0) + 1
+            pair = logins.setdefault((user, password), {"user": user, "password": password, "protocols": set(),
+                                                        "attempts": 0, "success": False})
+            pair["protocols"].add(proto)
+            pair["attempts"] += 1
+            pair["success"] = pair["success"] or bool(_SUCCESS_RE.search(action))
+        if is_login and ev.get("user"):
             c = credentials.setdefault((proto, ev["user"]),
                                        {"protocol": proto, "user": ev["user"], "attempts": 0, "success": False})
             c["attempts"] += 1
@@ -835,6 +863,10 @@ def _profile_activity(events):
     creds = sorted(credentials.values(), key=lambda c: (not c["success"], -c["attempts"], c["user"]))
     return {
         "credentials": creds[:50],
+        "passwords": _ranked_counts(passwords, 20),
+        "logins": [{**pair, "protocols": sorted(pair["protocols"])} for pair in
+                   sorted(logins.values(), key=lambda p: (not p["success"], -p["attempts"], p["user"],
+                                                          p["password"]))[:50]],
         "http": {"paths": _ranked_counts(http_paths, 10), "user_agents": _ranked_counts(http_user_agents, 5)},
         "ftp_files": _ranked_counts(files, 20),
         "modbus_writes": modbus_writes,
@@ -2084,6 +2116,14 @@ def _without_trusted(value, trusted):
     return value
 
 
+def _without_passwords(value):
+    if isinstance(value, dict):
+        return {key: _without_passwords(item) for key, item in value.items() if key != "password"}
+    if isinstance(value, list):
+        return [_without_passwords(item) for item in value]
+    return value
+
+
 def _v1_threat(doc, trusted):
     campaign = doc.get("campaign")
     if campaign:
@@ -2159,7 +2199,8 @@ def v1_campaigns():
         db = get_db()
         docs, removed, page = _v1_page(db, "campaigns", "_id", int, _threat_scope(args), args, MAX_CAMPAIGNS,
                                        _CAMPAIGN_SUMMARY_FIELDS)
-        return jsonify({"campaigns": _without_trusted(_campaign_items(db, docs), trusted_ips.load(db)),
+        return jsonify({"campaigns": _without_trusted(_without_passwords(_campaign_items(db, docs)),
+                                                      trusted_ips.load(db)),
                         "removed": [{"id": r["key"], "removed_at": r["removed_at"],
                                      "merged_into": r["merged_into"] and _campaign_moved_to(db, r["key"])}
                                     for r in removed], **page})
@@ -2173,7 +2214,8 @@ def v1_campaign(cid):
     try:
         db = get_db()
         doc = _find_campaign(db, cid)
-        detail = _without_trusted(_campaign_detail(db, doc), trusted_ips.load(db)) if doc else None
+        detail = _without_trusted(_without_passwords(_campaign_detail(db, doc)),
+                                  trusted_ips.load(db)) if doc else None
         if not detail:
             return _unknown_campaign(db, cid)
     except PyMongoError:

@@ -1,0 +1,28 @@
+--- a/telnetd/term.c
++++ b/telnetd/term.c
+@@ -357,13 +357,14 @@
+ }
+ # endif
+ 
++static int seven_bits;
++
+ void
+ tty_binaryin (int on)
+ {
++  seven_bits = !on;
+   if (on)
+     termbuf.c_iflag &= ~ISTRIP;
+-  else
+-    termbuf.c_iflag |= ISTRIP;
+ }
+ 
+ void
+@@ -386,7 +387,7 @@
+ int
+ tty_isbinaryin (void)
+ {
+-  return !(termbuf.c_iflag & ISTRIP);
++  return !seven_bits && !(termbuf.c_iflag & ISTRIP);
+ }
+ 
+ int

@@ -6,6 +6,7 @@ import StatCard from '../components/StatCard'
 import IpLink from '../components/IpLink'
 import ErrorBoundary from '../components/ErrorBoundary'
 import LoadError from '../components/LoadError'
+import Password, { LoginPair, isSearchable, loginItem, loginTerm } from '../components/Password'
 import RankedList from '../components/RankedList'
 import WorldMap from '../components/WorldMap'
 import { ProtocolTag, TrustedTag, VerdictTag } from '../components/Tags'
@@ -458,12 +459,36 @@ function InsightsView() {
         </Panel>
       </div>
 
-      <Panel title="Usernames tried (SSH, FTP, Telnet)">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6">
-          <RankedList items={(data.top_users || []).slice(0, 10)} accent="#c4a36a" onSelect={r => goSearch(mqlTerm('user', r.value))} />
-          <RankedList items={(data.top_users || []).slice(10, 20)} scaleMax={data.top_users?.[0]?.count} accent="#c4a36a" onSelect={r => goSearch(mqlTerm('user', r.value))} empty="" />
+      {data.top_passwords?.length > 0 ? (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <Panel title="Usernames tried (SSH, FTP, Telnet)">
+            <RankedList items={data.top_users} accent="#c4a36a" onSelect={r => goSearch(mqlTerm('user', r.value))} />
+          </Panel>
+          <Panel title="Passwords tried">
+            <RankedList
+              items={data.top_passwords.map(r => ({ ...r, searchable: isSearchable(r.value) }))}
+              accent="#c4a36a"
+              onSelect={r => goSearch(mqlTerm('password', r.value))}
+              renderLabel={r => <Password value={r.value} />}
+            />
+          </Panel>
+          <Panel title="Username and password pairs">
+            <RankedList
+              items={data.top_logins.map(loginItem)}
+              accent="#c4a36a"
+              onSelect={r => goSearch(loginTerm(r))}
+              renderLabel={r => <LoginPair user={r.user} password={r.password} />}
+            />
+          </Panel>
         </div>
-      </Panel>
+      ) : (
+        <Panel title="Usernames tried (SSH, FTP, Telnet)">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6">
+            <RankedList items={(data.top_users || []).slice(0, 10)} accent="#c4a36a" onSelect={r => goSearch(mqlTerm('user', r.value))} />
+            <RankedList items={(data.top_users || []).slice(10, 20)} scaleMax={data.top_users?.[0]?.count} accent="#c4a36a" onSelect={r => goSearch(mqlTerm('user', r.value))} empty="" />
+          </div>
+        </Panel>
+      )}
 
       {(data.http_paths?.length > 0 || data.http_user_agents?.length > 0) && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

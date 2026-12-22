@@ -93,6 +93,8 @@ services:
       - PASV_ADDRESS=${FTP_PASV_ADDRESS:-}
       - UPLOADS_MAX_MB=${FTP_UPLOADS_MAX_MB:-512}
       - UPLOAD_FILE_MAX_MB=${FTP_FILE_MAX_MB:-100}
+      - LOG_GID=${LOG_GID:-0}
+      - LOGIN_TRACE=${RECORD_PASSWORDS-yes}
     ports:
       - "21:21"
       - "${FTP_PASV_MIN}-${FTP_PASV_MAX}:${FTP_PASV_MIN}-${FTP_PASV_MAX}"
@@ -118,6 +120,7 @@ services:
       - ACCOUNT_NAME=${SHELL_USER:?missing sensor persona, start the modules with melissae-sensor.sh}
       - ACCOUNT_SECRET=${SHELL_PASSWORD:?missing sensor persona, start the modules with melissae-sensor.sh}
       - LOG_GID=${LOG_GID:-0}
+      - LOGIN_TRACE=${RECORD_PASSWORDS-yes}
     ports:
       - "22:22"
     volumes:
@@ -198,6 +201,7 @@ services:
       - ACCOUNT_NAME=${SHELL_USER:?missing sensor persona, start the modules with melissae-sensor.sh}
       - ACCOUNT_SECRET=${SHELL_PASSWORD:?missing sensor persona, start the modules with melissae-sensor.sh}
       - LOG_GID=${LOG_GID:-0}
+      - LOGIN_TRACE=${RECORD_PASSWORDS-yes}
     ports:
       - "23:23"
     volumes:

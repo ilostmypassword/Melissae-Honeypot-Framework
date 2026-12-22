@@ -3,6 +3,7 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import ipaddress
+import json
 import math
 import os
 import re
@@ -42,6 +43,7 @@ STRONG_DF_RATIO = 0.8
 STRONG_GUARD_MIN_IPS = 50
 PAIR_BUDGET = 5_000_000
 MAX_TOKENS_PER_KIND = 300
+MAX_LOGIN_EVIDENCE = 5
 MIN_SEQUENCE = 4
 BRIDGE_MIN_WEIGHT = 1.5
 MAX_GAPS_PER_IP = 2000
@@ -64,6 +66,7 @@ KIND_LABELS = {
     "cmd": "Command",
     "ua": "User-agent",
     "userset": "Credential dictionary",
+    "login": "Username and password pair",
     "pathset": "HTTP path set",
     "ftp_file": "FTP upload",
     "ftp_payload": "Uploaded file (name and size)",
@@ -77,7 +80,7 @@ KIND_LABELS = {
 KIND_STRENGTH = {
     "dl_host": STRONG, "dl_url": STRONG, "cmdseq": STRONG, "ftp_payload": STRONG,
     "exfil_url": STRONG,
-    "cmd": MEDIUM, "ua": MEDIUM, "userset": MEDIUM, "pathset": MEDIUM,
+    "cmd": MEDIUM, "ua": MEDIUM, "userset": MEDIUM, "pathset": MEDIUM, "login": MEDIUM,
     "ftp_file": MEDIUM, "mqtt_topic": MEDIUM, "ref_ip": MEDIUM, "exfil_host": MEDIUM,
     "llm_host": MEDIUM,
     "user": WEAK, "path": WEAK, "tempo": WEAK, "netblock": WEAK,
@@ -98,6 +101,19 @@ COMMON_HOSTS = {
 LLM_HOSTS = {
     "api.openai.com", "api.anthropic.com", "api.deepseek.com", "open.bigmodel.cn", "api.x.ai",
     "generativelanguage.googleapis.com", "openrouter.ai", "xcai.pro",
+}
+COMMON_PASSWORDS = {
+    "", "0", "0000", "00000000", "1", "111111", "1111", "11111111", "112233", "123", "123123", "123321", "1234",
+    "12345", "123456", "1234567", "12345678", "123456789", "1234567890", "123qwe", "1q2w3e", "1q2w3e4r",
+    "1q2w3e4r5t", "1qaz2wsx", "666666", "888888", "54321", "654321", "7ujmko0admin", "7ujmko0vizxv", "abc123",
+    "admin", "admin1", "admin123", "admin1234", "admin@123", "administrator", "anko", "anonymous", "backup",
+    "centos", "changeme", "debian", "default", "demo", "dreambox", "fucker", "ftp", "git", "guest", "hi3518",
+    "hunt5759", "ikwb", "juantech", "jvbzd", "klv123", "klv1234", "letmein", "login", "master", "meinsm", "mysql",
+    "nagios", "oracle", "p@ssw0rd", "p@ssword", "pass", "pass123", "passw0rd", "password", "password1",
+    "password123", "postgres", "qwe123", "qwerty", "qwerty123", "raspberry", "realtek", "root", "root123",
+    "root@123", "secret", "service", "smcadmin", "supervisor", "support", "system", "tech", "test", "test123",
+    "tomcat", "toor", "ubnt", "ubuntu", "user", "user123", "vagrant", "vizxv", "welcome", "www", "xc3511",
+    "xmhdipc", "zlxx.", "zte521",
 }
 TRIVIAL_COMMANDS = {
     "uname -a", "uname -m", "uname -r", "uname -s", "uname -n", "uname -v", "uname -o", "uname -p",
@@ -275,7 +291,8 @@ def _is_command(doc: Dict) -> bool:
 class Profile:
     __slots__ = ("ip", "tokens", "first_seen", "last_seen", "protocols", "sensors", "events",
                  "commands", "raw_commands", "users", "uas", "paths", "urls", "hosts", "ips",
-                 "logins", "downloads", "details", "gaps", "exfil", "exfil_urls", "llm")
+                 "logins", "downloads", "details", "gaps", "exfil", "exfil_urls", "llm",
+                 "shared_logins")
 
     def __init__(self, ip: str):
         self.ip = ip
@@ -300,6 +317,7 @@ class Profile:
         self.exfil: Set[str] = set()
         self.llm: Set[str] = set()
         self.exfil_urls: Set[str] = set()
+        self.shared_logins = 0
 
     def add(self, kind: str, value: str) -> None:
         if value:
@@ -473,6 +491,25 @@ def collect_profiles(db, since_iso: str, ignored_hosts: Optional[Set[str]] = Non
         user = _clip(user.strip(), 64)
         if user and len(p.users) < MAX_TOKENS_PER_KIND:
             p.users.add(user)
+
+    for row in db["logs"].aggregate([
+        {"$match": {**window, "protocol": {"$in": list(AUTH_PROTOCOLS)}, "kind": {"$ne": "command"},
+                    "user": {"$type": "string", "$ne": ""}, "password": {"$type": "string"}}},
+        {"$group": {"_id": {"user": "$user", "password": "$password"}, "ips": {"$addToSet": "$ip"},
+                    "accepted": {"$max": {"$regexMatch": {"input": {"$ifNull": ["$action", ""]},
+                                                          "regex": "successful", "options": "i"}}}}},
+        {"$match": {"accepted": False, "ips.1": {"$exists": True}, f"ips.{MAX_PAIR_DF}": {"$exists": False}}},
+        {"$project": {"ips": 1, "shared_by": {"$size": "$ips"}}},
+        {"$sort": {"shared_by": 1, "_id": 1}},
+    ], allowDiskUse=True):
+        user, password = row["_id"]["user"], row["_id"]["password"]
+        if password.lower() in COMMON_PASSWORDS or password.lower() == user.lower():
+            continue
+        for ip in row["ips"]:
+            p = profile(ip)
+            if p is not None and p.shared_logins < MAX_TOKENS_PER_KIND:
+                p.shared_logins += 1
+                p.add("login", json.dumps([user, password]))
 
     for row in db["logs"].aggregate([
         {"$match": {**window, "protocol": "http", "kind": {"$ne": "command"}}},
@@ -791,6 +828,11 @@ def evidence_by_cluster(clusters: List[List[str]], shared: Dict[Tuple[str, str],
             })
     for evidence in rows:
         evidence.sort(key=lambda r: (-(r["weight"] * r["members"]), r["kind"], r["value"]))
+        logins = [r for r in evidence if r["kind"] == "login"]
+        for row in logins:
+            row["value"], row["password"] = json.loads(row["value"])
+        surplus = {id(r) for r in logins[MAX_LOGIN_EVIDENCE:]}
+        evidence[:] = [r for r in evidence if id(r) not in surplus]
         del evidence[30:]
     return rows
 
@@ -970,6 +1012,9 @@ def campaign_title(evidence: List[Dict], profiles: List[Profile], users: List[Di
         return {"kind": "HTTP tool", "focus": ua_label(row["value"])}
     if first("userset"):
         return {"kind": "Credential spraying", "focus": _listing([u["value"] for u in users], 3)}
+    if first("login"):
+        names = dict.fromkeys(e["value"] for e in evidence if e["kind"] == "login")
+        return {"kind": "Credential spraying", "focus": _listing(list(names), 3)}
     row = first("pathset")
     if row:
         return {"kind": "HTTP probing", "focus": _listing([p["value"] for p in paths], 2)}
