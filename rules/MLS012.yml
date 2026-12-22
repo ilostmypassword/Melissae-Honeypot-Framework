@@ -1,12 +1,12 @@
 id: MLS012
 name: Nmap scan
 description: >
-  Nmap scan detected based on user-agent string
+  Nmap scan detected based on user or path or user-agent string
 severity: low
 enabled: true
 schedule: "*/1 * * * *"
 lookback: 1m
-mql: 'protocol:http AND nmap'
+mql: 'user:nmap OR path:nmap OR user-agent:nmap'
 group_by: ip
 threshold: 1
 score: 5
