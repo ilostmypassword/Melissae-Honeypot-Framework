@@ -29,4 +29,13 @@ else
     options+=("-opasv_enable=NO")
 fi
 
-exec /usr/sbin/vsftpd /etc/vsftpd.conf "${options[@]}"
+/usr/sbin/vsftpd /etc/vsftpd.conf "${options[@]}" &
+server=$!
+/usr/local/sbin/ftp-guard "$server" &
+guard=$!
+trap 'kill -CONT "$server" 2>/dev/null; kill "$server" "$guard" 2>/dev/null; exit 0' TERM INT
+
+wait -n
+echo "start-ftp: a service stopped, leaving" >&2
+kill "$server" "$guard" 2>/dev/null
+exit 1

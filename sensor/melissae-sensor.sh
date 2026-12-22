@@ -350,7 +350,7 @@ cmd_persona() {
 get_running_count() {
     ensure_compose_cmd 2>/dev/null || { echo "0"; return; }
     local count
-    count=$("${compose_cmd[@]}" ps --format '{{.Service}}' 2>/dev/null | grep -c "melissae_" 2>/dev/null || true)
+    count=$("${compose_cmd[@]}" ps --format '{{.Service}}' 2>/dev/null | grep -v '^melissae_guard$' | grep -c "melissae_" 2>/dev/null || true)
     echo "${count:-0}" | tr -d '[:space:]'
 }
 

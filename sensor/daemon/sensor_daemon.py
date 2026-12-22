@@ -18,7 +18,7 @@ from pathlib import Path
 import requests
 import yaml
 
-from log_parser import parse_all_modules, load_file_states, save_file_states
+from log_parser import has_backlog, parse_all_modules, load_file_states, save_file_states
 
 logging.basicConfig(
     level=logging.INFO,
@@ -142,8 +142,10 @@ class LogBuffer:
 
     def check_size(self):
         try:
-            size_mb = os.path.getsize(self.db_path) / (1024 * 1024)
-            if size_mb > self.max_size_mb:
+            for _ in range(50):
+                size_mb = os.path.getsize(self.db_path) / (1024 * 1024)
+                if size_mb <= self.max_size_mb or not self.pending_count():
+                    break
                 log.warning(f"Buffer size {size_mb:.1f}MB exceeds limit {self.max_size_mb}MB — pruning oldest 10%")
                 with self.lock:
                     with self.conn:
@@ -420,8 +422,8 @@ class HealthHandler(BaseHTTPRequestHandler):
              '--format', '{{.Names}}'],
             capture_output=True, text=True, timeout=10
         )
-        known = {n for n in ls.stdout.strip().split('\n')
-                 if n and n not in NOT_DECOYS}
+        present = set(ls.stdout.split())
+        known = present - NOT_DECOYS
 
         if module == 'all':
             targets = list(known)
@@ -435,6 +437,9 @@ class HealthHandler(BaseHTTPRequestHandler):
         if not targets:
             return {'action': action, 'module': module, 'success': True,
                     'output': 'No matching containers'}
+
+        if action in ('start', 'restart') and GUARD_CONTAINER in present:
+            subprocess.run(['docker', 'start', GUARD_CONTAINER], capture_output=True, text=True, timeout=30)
 
         if action == 'start':
             cmd = ['docker', 'start'] + targets
@@ -554,7 +559,31 @@ def egress_firewall_status() -> dict:
     return {'state': state, 'since': parts[1] if len(parts) > 1 else None}
 
 
-NOT_DECOYS = {'melissae_sensor', 'melissae_mongo', 'melissae_api', 'melissae_dashboard', 'melissae_inspektor'}
+GUARD_CONTAINER = 'melissae_guard'
+NOT_DECOYS = {'melissae_sensor', GUARD_CONTAINER, 'melissae_mongo', 'melissae_api', 'melissae_dashboard', 'melissae_inspektor'}
+
+
+def disk_status(*paths: str) -> dict:
+    lowest = None
+    for path in paths:
+        try:
+            fs = os.statvfs(path)
+        except OSError:
+            continue
+        if fs.f_blocks and (lowest is None or fs.f_bavail * fs.f_frsize < lowest['free_bytes']):
+            lowest = {'free_bytes': fs.f_bavail * fs.f_frsize, 'total_bytes': fs.f_blocks * fs.f_frsize}
+    return lowest or {'free_bytes': None, 'total_bytes': None}
+
+
+def storage_guard_status() -> str:
+    try:
+        out = subprocess.check_output(
+            ['docker', 'ps', '--format', '{{.Names}}|{{.Status}}', '--filter', f'name=^{GUARD_CONTAINER}$'],
+            text=True, timeout=5
+        )
+    except (OSError, subprocess.SubprocessError):
+        return 'unknown'
+    return 'active' if '|Up' in out else 'inactive'
 
 
 def get_container_statuses() -> list:
@@ -658,6 +687,7 @@ def main():
             except (OSError, yaml.YAMLError, AttributeError) as e:
                 log.warning(f"Config reload failed, keeping current modules: {e}")
 
+        backlog = False
         try:
             new_logs = parse_all_modules(logs_dir, enabled_modules, parser_state)
             if new_logs:
@@ -668,6 +698,7 @@ def main():
                     raise
                 save_file_states(state_path, parser_state)
                 log.info(f"Parsed {len(new_logs)} new log entries")
+            backlog = has_backlog(parser_state)
         except Exception as e:
             log.error(f"Parse error: {e}")
 
@@ -698,6 +729,8 @@ def main():
             'uptime_seconds': int((datetime.now(timezone.utc) - start_time).total_seconds()),
             'modules': get_container_statuses(),
             'egress_firewall': egress_firewall_status(),
+            'disk': disk_status(logs_dir, os.path.dirname(buffer_db)),
+            'storage_guard': storage_guard_status(),
             'buffer': {
                 'pending_logs': pending,
                 'oldest_pending': buffer.oldest_pending(),
@@ -709,6 +742,8 @@ def main():
 
         elapsed = time.time() - loop_start
         sleep_time = max(0, (retry_delay if last_push_status == 'failed' else push_interval) - elapsed)
+        if backlog:
+            sleep_time = min(sleep_time, push_interval) if last_push_status == 'failed' else 0
         if running and sleep_time > 0:
             time.sleep(min(sleep_time, 1.0))
             remaining = sleep_time - 1.0

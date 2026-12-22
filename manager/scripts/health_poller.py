@@ -70,6 +70,8 @@ def clean_health(data) -> dict:
     buffer = _section(data, "buffer")
     firewall = _section(data, "egress_firewall")
     state = firewall.get("state")
+    disk = _section(data, "disk")
+    guard = data.get("storage_guard")
     return {
         "sensor_id": _text(data.get("sensor_id")),
         "status": data.get("status") if data.get("status") in SENSOR_STATUSES else "degraded",
@@ -80,6 +82,8 @@ def clean_health(data) -> dict:
                    "oldest_pending": _text(buffer.get("oldest_pending"))},
         "egress_firewall": {"state": state if state in ("active", "inactive") else "unknown",
                             "since": _text(firewall.get("since"))},
+        "disk": {"free_bytes": _count(disk.get("free_bytes")), "total_bytes": _count(disk.get("total_bytes"))},
+        "storage_guard": guard if guard in ("active", "inactive", "unknown") else None,
         "last_push": _text(data.get("last_push")),
         "last_push_status": _text(data.get("last_push_status")),
     }

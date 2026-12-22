@@ -14,7 +14,8 @@ RUN mkdir -p /var/run/vsftpd/empty
 
 COPY modules/ftp/conf/vsftpd.conf /etc/vsftpd.conf
 COPY modules/ftp/start-ftp.sh /usr/local/sbin/start-ftp
-RUN chmod 0700 /usr/local/sbin/start-ftp
+COPY modules/ftp/ftp-guard.sh /usr/local/sbin/ftp-guard
+RUN chmod 0700 /usr/local/sbin/start-ftp /usr/local/sbin/ftp-guard
 
 EXPOSE 21
 

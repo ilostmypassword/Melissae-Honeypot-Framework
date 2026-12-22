@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { formatNumber, timestampToMs } from '../utils'
+import { diskState, formatNumber, timestampToMs } from '../utils'
 
 const BUFFER_WARN = 10_000
 const POLLER_STALE_MS = 5 * 60_000
@@ -24,6 +24,13 @@ export function fleetIssues(sensors, now = Date.now()) {
     const pending = h.buffer?.pending_logs
     if (Number.isFinite(pending) && pending > BUFFER_WARN) {
       issues.push({ key: `buffer:${a.sensor_id}`, level: 'warning', sensor: a.sensor_id, text: `${a.sensor_id} holds ${formatNumber(pending)} unsent logs` })
+    }
+    const disk = diskState(h.disk)
+    if (disk && disk.level !== 'ok') {
+      issues.push({ key: `disk:${a.sensor_id}:${disk.level}`, level: disk.level, sensor: a.sensor_id, text: `${a.sensor_id} is low on disk space: ${disk.text} free` })
+    }
+    if (h.storage_guard === 'inactive' && (h.modules || []).some(m => m.status === 'running')) {
+      issues.push({ key: `guard:${a.sensor_id}`, level: 'critical', sensor: a.sensor_id, text: `${a.sensor_id}: storage guard stopped, logs can fill the disk` })
     }
     if (h.egress_firewall?.state === 'inactive') {
       issues.push({ key: `egress:${a.sensor_id}`, level: 'critical', sensor: a.sensor_id, text: `${a.sensor_id}: egress firewall inactive, attacker shells can reach the internet` })

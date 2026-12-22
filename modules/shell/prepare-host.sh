@@ -15,6 +15,10 @@ fi
 if [ -n "$account" ] && [ -n "$secret" ] && [ -w /etc/passwd ]; then
     id "$account" >/dev/null 2>&1 || useradd -m -s /bin/bash "$account"
     printf '%s:%s\n' "$account" "$secret" | chpasswd
+    home=$(getent passwd "$account" | cut -d: -f6)
+    if [ -n "$home" ] && [ ! -d "$home" ]; then
+        cp -a /etc/skel "$home" && chown -R "$account:$account" "$home" && chmod 0750 "$home"
+    fi
 fi
 
 group=adm

@@ -6,6 +6,29 @@ x-logging: &bounded-logs
 
 services:
 
+  melissae_guard:
+    build:
+      context: ./guard
+    container_name: melissae_guard
+    restart: unless-stopped
+    logging: *bounded-logs
+    user: "0:${LOG_GID:-0}"
+    environment:
+      - LOG_FILE_MAX_MB=${LOG_FILE_MAX_MB:-64}
+    volumes:
+      - ./logs:/logs
+      - telnetd_logs:/relay/telnetd
+    network_mode: none
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 16
+    mem_limit: 96m
+
   melissae_apache1:
     build:
       context: ..
@@ -45,6 +68,7 @@ services:
       - ../modules/web/conf/proxy.conf:/etc/nginx/nginx.conf:ro
       - ./logs/web:/var/log/nginx
     depends_on:
+      - melissae_guard
       - melissae_apache1
       - melissae_apache2
     security_opt:
@@ -57,6 +81,8 @@ services:
       context: ..
       dockerfile: modules/ftp/Dockerfile
     container_name: melissae_ftp
+    depends_on:
+      - melissae_guard
     restart: unless-stopped
     logging: *bounded-logs
     environment:
@@ -65,6 +91,8 @@ services:
       - PASV_MIN=${FTP_PASV_MIN:?missing sensor persona, start the modules with melissae-sensor.sh}
       - PASV_MAX=${FTP_PASV_MAX:?missing sensor persona, start the modules with melissae-sensor.sh}
       - PASV_ADDRESS=${FTP_PASV_ADDRESS:-}
+      - UPLOADS_MAX_MB=${FTP_UPLOADS_MAX_MB:-512}
+      - UPLOAD_FILE_MAX_MB=${FTP_FILE_MAX_MB:-100}
     ports:
       - "21:21"
       - "${FTP_PASV_MIN}-${FTP_PASV_MAX}:${FTP_PASV_MIN}-${FTP_PASV_MAX}"
@@ -81,6 +109,8 @@ services:
       context: ..
       dockerfile: modules/ssh/Dockerfile
     container_name: melissae_ssh
+    depends_on:
+      - melissae_guard
     restart: unless-stopped
     logging: *bounded-logs
     hostname: ${SHELL_HOSTNAME:?missing sensor persona, start the modules with melissae-sensor.sh}
@@ -101,6 +131,12 @@ services:
       - MKNOD
       - SETFCAP
       - SETPCAP
+    tmpfs:
+      - /home:rw,exec,nosuid,nodev,mode=755,size=64m,nr_inodes=8192
+      - /tmp:rw,exec,nosuid,nodev,mode=1777,size=32m,nr_inodes=4096
+      - /var/tmp:rw,exec,nosuid,nodev,mode=1777,size=16m,nr_inodes=4096
+      - /run/lock:rw,noexec,nosuid,nodev,mode=1777,size=4m,nr_inodes=1024
+    shm_size: 16m
     pids_limit: 256
     mem_limit: 256m
     cpus: 0.5
@@ -110,6 +146,8 @@ services:
       context: ..
       dockerfile: modules/modbus/Dockerfile
     container_name: melissae_modbus
+    depends_on:
+      - melissae_guard
     restart: unless-stopped
     logging: *bounded-logs
     ports:
@@ -124,6 +162,8 @@ services:
   melissae_mqtt:
     image: eclipse-mosquitto:2
     container_name: melissae_mqtt
+    depends_on:
+      - melissae_guard
     restart: unless-stopped
     logging: *bounded-logs
     user: root
@@ -149,6 +189,8 @@ services:
       context: ..
       dockerfile: modules/telnet/Dockerfile
     container_name: melissae_telnet
+    depends_on:
+      - melissae_guard
     restart: unless-stopped
     logging: *bounded-logs
     hostname: ${SHELL_HOSTNAME:?missing sensor persona, start the modules with melissae-sensor.sh}
@@ -169,6 +211,12 @@ services:
       - MKNOD
       - SETFCAP
       - SETPCAP
+    tmpfs:
+      - /home:rw,exec,nosuid,nodev,mode=755,size=64m,nr_inodes=8192
+      - /tmp:rw,exec,nosuid,nodev,mode=1777,size=32m,nr_inodes=4096
+      - /var/tmp:rw,exec,nosuid,nodev,mode=1777,size=16m,nr_inodes=4096
+      - /run/lock:rw,noexec,nosuid,nodev,mode=1777,size=4m,nr_inodes=1024
+    shm_size: 16m
     pids_limit: 256
     mem_limit: 256m
     cpus: 0.5
@@ -178,6 +226,8 @@ services:
       context: ..
       dockerfile: modules/cve/CVE-2026-24061/Dockerfile
     container_name: melissae_cve_2026_24061
+    depends_on:
+      - melissae_guard
     restart: unless-stopped
     logging: *bounded-logs
     hostname: ${SHELL_HOSTNAME:?missing sensor persona, start the modules with melissae-sensor.sh}
@@ -186,7 +236,7 @@ services:
     ports:
       - "23:23"
     volumes:
-      - ./logs/telnetd:/var/log
+      - telnetd_logs:/var/log
     cap_drop:
       - ALL
     cap_add:
@@ -219,6 +269,8 @@ services:
       context: ../modules/cve/CVE-2021-41773
       dockerfile: Dockerfile
     container_name: melissae_cve_2021_41773
+    depends_on:
+      - melissae_guard
     restart: unless-stopped
     logging: *bounded-logs
     hostname: www
@@ -256,3 +308,11 @@ networks:
     ipam:
       config:
         - subnet: 172.30.1.0/24
+
+volumes:
+  telnetd_logs:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=32m,nr_inodes=1024,nosuid,nodev,noexec"

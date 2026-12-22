@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { fetchSensors } from '../api'
-import { every, formatTimestampUTC, parseTimestampValue } from '../utils'
+import { diskState, every, formatTimestampUTC, parseTimestampValue } from '../utils'
 import { useLatestRequest } from '../hooks'
 import LoadError from '../components/LoadError'
 import PageTabs from '../components/PageTabs'
@@ -125,6 +125,8 @@ function SensorCard({ sensor }) {
   const pending = health.buffer?.pending_logs
   const oldestPending = health.buffer?.oldest_pending
   const egress = health.egress_firewall?.state
+  const disk = diskState(health.disk)
+  const guard = health.storage_guard
   const lastPush = health.last_push || sensor.last_push
 
   const eventsUrl = `/search?q=&sensor=${encodeURIComponent(sensor.sensor_id)}&range=24h`
@@ -171,6 +173,23 @@ function SensorCard({ sensor }) {
             value={pending > 0 && oldestPending ? `${pending} (since ${formatTime(oldestPending)})` : String(pending)}
             highlight={pending > 500}
             danger={pending > 10_000}
+          />
+        )}
+        {!isUnreachable && disk && (
+          <InfoCell
+            label="Free disk space"
+            value={disk.text}
+            highlight={disk.level === 'warning'}
+            danger={disk.level === 'critical'}
+          />
+        )}
+        {!isUnreachable && guard && (
+          <InfoCell
+            label="Storage guard"
+            value={guard}
+            highlight={guard === 'unknown'}
+            danger={guard === 'inactive'}
+            good={guard === 'active'}
           />
         )}
         {!isUnreachable && egress && (

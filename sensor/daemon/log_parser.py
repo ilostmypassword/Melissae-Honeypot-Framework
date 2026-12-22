@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import errno
 import hashlib
 import json
 import os
@@ -258,6 +259,20 @@ def save_file_states(state_path: str, state: Dict) -> None:
         json.dump(state, f)
     os.replace(tmp, state_path)
 
+def _next_data(f, offset: int, size: int) -> int:
+    seek_data = getattr(os, 'SEEK_DATA', None)
+    if seek_data is None or offset >= size:
+        return offset
+    try:
+        return f.seek(offset, seek_data)
+    except OSError as e:
+        return size if e.errno == errno.ENXIO else offset
+
+
+def has_backlog(state: Dict) -> bool:
+    return any(isinstance(s, dict) and s.get('backlog') for s in state.get('files', {}).values())
+
+
 def read_new_lines(source: str, file_states: Dict) -> List[str]:
     if not os.path.exists(source):
         return []
@@ -274,10 +289,26 @@ def read_new_lines(source: str, file_states: Dict) -> List[str]:
         # Reset on rotation: inode changed, file shrunk, or mtime went backward
         if inode != prev_inode or size < offset or mtime < prev_mtime:
             offset = 0
+            state = {}
 
-        with open(source, 'rb') as f:
-            f.seek(offset)
+        with open(source, 'rb', buffering=0) as f:
+            start = _next_data(f, offset, size)
+            f.seek(start)
             data = f.read(MAX_READ_BYTES)
+
+        gap = bool(state.get('gap'))
+        kept = data.lstrip(b'\0') if data.startswith(b'\0') else data
+        start += len(data) - len(kept)
+        if start > offset:
+            gap = True
+            print(f"[log_parser] {source}: {start - offset} bytes were dropped before being read "
+                  f"(log size limit reached)")
+        offset, data = start, kept
+        if gap and data:
+            first_nl = data.find(b'\n')
+            skipped = len(data) if first_nl == -1 else first_nl + 1
+            gap = first_nl == -1
+            offset, data = offset + skipped, data[skipped:]
 
         # Only consume complete lines: a line still being written (no trailing
         # newline yet) stays unread until the next pass, otherwise it would be
@@ -299,6 +330,10 @@ def read_new_lines(source: str, file_states: Dict) -> List[str]:
             'size': size,
             'inode': inode,
         }
+        if gap:
+            file_states[source]['gap'] = True
+        if size - new_offset >= MAX_READ_BYTES:
+            file_states[source]['backlog'] = True
         return lines
     except OSError as e:
         print(f"[log_parser] Unable to read {source}: {e}")
@@ -803,6 +838,9 @@ def number_identical_events(logs: List[Dict], seen: Dict[str, int]) -> List[Dict
 def parse_all_modules(logs_dir: str, enabled_modules: Dict[str, str],
                       state: Dict) -> List[Dict]:
     file_states = state.setdefault('files', {})
+    for entry in file_states.values():
+        if isinstance(entry, dict):
+            entry.pop('backlog', None)
     pid_to_ip = state.setdefault('telnet_pid_to_ip', {})
     mqtt_client_ip_map = state.setdefault('mqtt_client_ip_map', {})
     ftp_pid_to_ip = state.setdefault('ftp_pid_to_ip', {})

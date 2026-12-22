@@ -164,3 +164,15 @@ export function every(fn, ms) {
 }
 
 export const PROTOCOL_COLORS = { ssh: '#3987e5', ftp: '#d95926', http: '#199e70', modbus: '#c98500', mqtt: '#9085e9', telnet: '#d55181' }
+
+const GIB = 1024 ** 3
+
+export function diskState(disk) {
+  const free = disk?.free_bytes
+  const total = disk?.total_bytes
+  if (!Number.isFinite(free) || !Number.isFinite(total) || total <= 0) return null
+  const share = free / total
+  const level = free < GIB / 2 || share < 0.03 ? 'critical' : free < 2 * GIB || share < 0.1 ? 'warning' : 'ok'
+  const amount = free >= 10 * GIB ? `${Math.round(free / GIB)} GB` : `${(free / GIB).toFixed(1)} GB`
+  return { level, text: `${amount} (${Math.floor(share * 100)}%)` }
+}

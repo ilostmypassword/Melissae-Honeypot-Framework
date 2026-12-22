@@ -297,6 +297,8 @@ def get_sensors() -> str:
             ],
             "buffer": health.get("buffer"),
             "egress_firewall": (health.get("egress_firewall") or {}).get("state"),
+            "disk": health.get("disk"),
+            "storage_guard": health.get("storage_guard"),
             "error": d.get("error"),
         })
     return _untrusted(_as_json(out))
