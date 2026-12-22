@@ -140,7 +140,7 @@ export async function fetchInspektorReport() {
   return res.json()
 }
 
-const INSPEKTOR_DOWN = { enabled: false, ready: false, configured: false }
+const INSPEKTOR_DOWN = { enabled: false, ready: false, configured: false, model: null, modelIssue: null }
 const STATUS_TIMEOUT_MS = 6000
 const STATUS_FRESH_MS = 15000
 export const STATUS_STALE_RECHECK_MS = 1500
@@ -156,6 +156,8 @@ function normalizeStatus(data) {
     enabled: Boolean(data.enabled),
     ready: Boolean(data.ready),
     configured: Boolean(data.configured),
+    model: typeof data.model === 'string' ? data.model : null,
+    modelIssue: typeof data.model_issue === 'string' ? data.model_issue : null,
     stale: data.stale === true,
   }
 }

@@ -13,16 +13,18 @@ from pathlib import Path
 from typing import Dict, List
 
 import yaml
-import boto3
+from botocore.config import Config
 from flask import Flask, jsonify, request
 from langchain.agents import AgentExecutor, create_tool_calling_agent
-from langchain_aws import ChatBedrock
+from langchain_aws import ChatBedrockConverse
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
 import tools
+from bedrock_model import MODEL_ISSUES, default_model_id, is_retired, model_issue
 
 logging.basicConfig(
     level=logging.INFO,
@@ -49,9 +51,9 @@ DEFAULT_CONFIG: Dict = {
     "mongo": {"uri": "mongodb://melissae_mongo:27017", "db": "melissae"},
     "bedrock": {
         "region": "us-east-1",
-        "model_id": "anthropic.claude-3-5-sonnet-20240620-v1:0",
-        "temperature": 0.2,
-        "max_tokens": 2048,
+        "model_id": "",
+        "temperature": None,
+        "max_tokens": 16000,
     },
     "inspektor": {"killchain_limit": 200},
 }
@@ -84,7 +86,8 @@ def load_config(path: str) -> Dict:
     cfg["bedrock"]["region"] = os.getenv(
         "AWS_REGION", os.getenv("AWS_DEFAULT_REGION", cfg["bedrock"]["region"])
     )
-    cfg["bedrock"]["model_id"] = os.getenv("BEDROCK_MODEL_ID", cfg["bedrock"]["model_id"])
+    chosen = os.getenv("BEDROCK_MODEL_ID", "").strip() or str(cfg["bedrock"]["model_id"] or "").strip()
+    cfg["bedrock"]["model_id"] = chosen or default_model_id(cfg["bedrock"]["region"])
     return cfg
 
 
@@ -97,14 +100,17 @@ def build_system_prompt() -> str:
 
 
 def build_agent(cfg: Dict) -> AgentExecutor:
-    client = boto3.client("bedrock-runtime", region_name=cfg["bedrock"]["region"])
-    llm = ChatBedrock(
-        client=client,
-        model_id=cfg["bedrock"]["model_id"],
-        model_kwargs={
-            "temperature": cfg["bedrock"].get("temperature", 0.2),
-            "max_tokens": cfg["bedrock"].get("max_tokens", 2048),
-        },
+    bedrock = cfg["bedrock"]
+    options = {}
+    if bedrock.get("temperature") is not None:
+        options["temperature"] = float(bedrock["temperature"])
+    llm = ChatBedrockConverse(
+        model=bedrock["model_id"],
+        region_name=bedrock["region"],
+        max_tokens=int(bedrock.get("max_tokens") or 16000),
+        disable_streaming=False,
+        config=Config(read_timeout=150, retries={"mode": "standard", "max_attempts": 2}),
+        **options,
     )
     prompt = ChatPromptTemplate.from_messages([
         ("system", build_system_prompt()),
@@ -141,7 +147,7 @@ def store_report(db, markdown: str, threats: List[Dict]) -> Dict:
         "generated_at": _format_utc_iso(datetime.now(timezone.utc)),
         "threats_analyzed": len(threats),
         "counts": _verdict_counts(threats),
-        "model": os.getenv("BEDROCK_MODEL_ID", DEFAULT_CONFIG["bedrock"]["model_id"]),
+        "model": _STATE["cfg"]["bedrock"]["model_id"],
     }
     try:
         db[REPORT_COLLECTION].replace_one({"_id": "latest"}, doc, upsert=True)
@@ -209,10 +215,8 @@ def _trace_from_steps(result) -> List[Dict]:
         if not isinstance(item, tuple) or len(item) != 2:
             continue
         action, observation = item
-        thought = getattr(action, "log", "") or ""
-        # The LangChain `log` field often echoes the tool call; strip it
-        # so we only show the model's reasoning prose, when there is any.
-        thought = thought.strip()
+        message_log = getattr(action, "message_log", None) or []
+        thought = _extract_text({"output": message_log[-1].content}).strip() if message_log else ""
         trace.append({
             "step": idx + 1,
             "tool": getattr(action, "tool", "") or "",
@@ -226,7 +230,49 @@ def _trace_from_steps(result) -> List[Dict]:
 app = Flask("inspektor")
 
 _LOCK = threading.Lock()   # serialize LLM calls (one Bedrock conversation at a time)
-_STATE: Dict = {"cfg": None, "agent": None, "db": None, "ready": False, "configured": False}
+_STATE: Dict = {
+    "cfg": None, "agent": None, "db": None, "ready": False, "configured": False, "model_issue": None,
+}
+
+DECLINED_STOPS = {"refusal", "content_filtered", "guardrail_intervened"}
+
+
+class RequestDeclined(RuntimeError):
+    pass
+
+
+class _StopReason(BaseCallbackHandler):
+    def __init__(self):
+        self.value = ""
+
+    def on_llm_end(self, response, **kwargs):
+        for generations in response.generations:
+            for generation in generations:
+                message = getattr(generation, "message", None)
+                self.value = getattr(message, "response_metadata", {}).get("stopReason") or ""
+
+
+def ask_agent(inputs: Dict) -> Dict:
+    stop = _StopReason()
+    with _LOCK:
+        try:
+            result = _STATE["agent"].invoke(inputs, config={"callbacks": [stop]})
+        except Exception as e:
+            _STATE["model_issue"] = model_issue(e) or _STATE["model_issue"]
+            raise
+        _STATE["model_issue"] = None
+    if stop.value in DECLINED_STOPS:
+        raise RequestDeclined(stop.value)
+    return result
+
+
+def _failure(error: Exception, fallback: str):
+    if isinstance(error, RequestDeclined):
+        return jsonify({"error": "The model declined to answer this request. Rephrase it or narrow it down."}), 502
+    issue = model_issue(error)
+    if issue:
+        return jsonify({"error": MODEL_ISSUES[issue], "model_issue": issue}), 502
+    return jsonify({"error": fallback}), 502
 
 
 def _history_to_messages(history) -> List:
@@ -258,8 +304,7 @@ def generate_report() -> Dict:
         log.info("No threats to analyze; publishing idle briefing")
         return store_report(db, IDLE_BRIEFING, threats)
 
-    with _LOCK:
-        markdown = clean_briefing(_extract_text(_STATE["agent"].invoke({"input": KICKOFF})))
+    markdown = clean_briefing(_extract_text(ask_agent({"input": KICKOFF})))
     if not markdown:
         raise RuntimeError("Model returned an empty briefing")
 
@@ -273,6 +318,8 @@ def health():
     return jsonify({
         "status": "ok" if _STATE["ready"] else "starting",
         "configured": bool(_STATE.get("configured")),
+        "model": _STATE["cfg"]["bedrock"]["model_id"] if _STATE["cfg"] else None,
+        "model_issue": _STATE["model_issue"],
     })
 
 
@@ -284,7 +331,7 @@ def http_report():
         return jsonify(generate_report())
     except Exception as e:  # noqa: BLE001 - surface a clean error to the dashboard
         log.error("Report generation failed: %s", e)
-        return jsonify({"error": "Report generation failed"}), 502
+        return _failure(e, "Report generation failed")
 
 
 @app.post("/chat")
@@ -299,14 +346,13 @@ def http_chat():
 
     history = _history_to_messages(payload.get("history"))
     try:
-        with _LOCK:
-            result = _STATE["agent"].invoke({"input": message, "chat_history": history})
+        result = ask_agent({"input": message, "chat_history": history})
         reply = _extract_text(result).strip()
         trace = _trace_from_steps(result)
         return jsonify({"reply": reply or "(no answer)", "trace": trace})
     except Exception as e:  # noqa: BLE001
         log.error("Chat turn failed: %s", e)
-        return jsonify({"error": "Inspektor could not process this request"}), 502
+        return _failure(e, "Inspektor could not process this request")
 
 
 def init() -> None:
@@ -324,6 +370,9 @@ def init() -> None:
         "Inspektor init | model=%s region=%s",
         cfg["bedrock"]["model_id"], cfg["bedrock"]["region"],
     )
+    if is_retired(cfg["bedrock"]["model_id"]):
+        _STATE["model_issue"] = "retired"
+        log.warning("%s: %s", MODEL_ISSUES["retired"], cfg["bedrock"]["model_id"])
 
     while True:
         try:

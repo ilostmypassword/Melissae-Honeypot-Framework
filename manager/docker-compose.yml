@@ -64,7 +64,7 @@ services:
       - MONGO_URI=${MONGO_URI_INTERNAL:-mongodb://melissae_mongo:27017}
       - MONGO_DB=melissae
       - AWS_REGION=${AWS_REGION:-us-east-1}
-      - BEDROCK_MODEL_ID=${BEDROCK_MODEL_ID:-anthropic.claude-3-5-sonnet-20240620-v1:0}
+      - BEDROCK_MODEL_ID=${BEDROCK_MODEL_ID:-}
       - AWS_BEARER_TOKEN_BEDROCK=${AWS_BEARER_TOKEN_BEDROCK:-}
     volumes:
       - ./inspektor/config.yml:/app/config.yml:ro

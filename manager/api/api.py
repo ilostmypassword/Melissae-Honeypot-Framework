@@ -1117,7 +1117,8 @@ INSPEKTOR_DNS_TIMEOUT = 1.0
 INSPEKTOR_HEALTH_TIMEOUT = 2.0
 INSPEKTOR_STATUS_TTL_UP = 10.0
 INSPEKTOR_STATUS_TTL_DOWN = 30.0
-_INSPEKTOR_DOWN = {"enabled": False, "ready": False, "configured": False}
+_INSPEKTOR_DOWN = {"enabled": False, "ready": False, "configured": False, "model": None, "model_issue": None}
+INSPEKTOR_MODEL_ISSUES = {"retired", "access", "region", "key", "setting"}
 INSPEKTOR_DNS_SLOTS = 4
 _inspektor_dns_slots = threading.BoundedSemaphore(INSPEKTOR_DNS_SLOTS)
 _inspektor_probe_lock = threading.Lock()
@@ -1174,10 +1175,13 @@ def _probe_inspektor():
             continue
     if not isinstance(body, dict):
         return dict(_INSPEKTOR_DOWN)
+    issue = body.get("model_issue")
     return {
         "enabled": True,
         "ready": body.get("status") == "ok",
         "configured": bool(body.get("configured")),
+        "model": _sanitize_str(body.get("model") or "", 256) or None,
+        "model_issue": issue if isinstance(issue, str) and issue in INSPEKTOR_MODEL_ISSUES else None,
     }
 
 
@@ -1237,8 +1241,11 @@ def _proxy_inspektor(path, payload, timeout):
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = resp.read().decode("utf-8")
+            if (_inspektor_status_cache["value"] or {}).get("model_issue"):
+                _forget_inspektor_status()
             return jsonify(json.loads(body)), resp.status
     except urllib.error.HTTPError as e:
+        _forget_inspektor_status()
         try:
             return jsonify(json.loads(e.read().decode("utf-8"))), e.code
         except Exception:
@@ -1289,7 +1296,7 @@ def api_inspektor_chat():
         content = _sanitize_text(turn.get("content", ""), 8000)
         if role and content:
             safe_history.append({"role": role, "content": content})
-    return _proxy_inspektor("/chat", {"message": message, "history": safe_history}, timeout=120)
+    return _proxy_inspektor("/chat", {"message": message, "history": safe_history}, timeout=180)
 
 @app.route("/api/threats", methods=["GET"])
 def api_threats():
