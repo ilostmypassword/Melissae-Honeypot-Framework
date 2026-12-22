@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import ipaddress
 import json
 import math
@@ -17,6 +18,7 @@ from pymongo import MongoClient, UpdateOne
 from pymongo.errors import PyMongoError
 
 import campaigns
+import changes
 import ip_stats
 import migrations
 import trusted_ips
@@ -82,19 +84,6 @@ def _validate_coordinate(val, min_v: float, max_v: float) -> float:
         return f if min_v <= f <= max_v else 0.0
     except (TypeError, ValueError):
         return 0.0
-
-
-def get_existing_geo(db, ips: List[str]) -> Dict[str, Dict]:
-    if not ips:
-        return {}
-    try:
-        docs = db["threats"].find(
-            {"ip": {"$in": ips}, "geo": {"$exists": True}},
-            {"ip": 1, "geo": 1, "_id": 0},
-        )
-        return {doc["ip"]: doc["geo"] for doc in docs}
-    except PyMongoError:
-        return {}
 
 
 def _geo_failures(db) -> set:
@@ -249,12 +238,8 @@ def _aggregate_alerts_by_ip(db) -> Dict[str, Dict]:
 
 def _load_ip_stats(db) -> Dict[str, Dict]:
     ip_stats.ensure(db)
-    try:
-        return {doc["_id"]: doc for doc in db[ip_stats.COLLECTION].find({})
-                if isinstance(doc.get("_id"), str) and doc["_id"]}
-    except PyMongoError as e:
-        print(f"[threatIntel] ip_stats read error: {e}")
-        return {}
+    return {doc["_id"]: doc for doc in db[ip_stats.COLLECTION].find({})
+            if isinstance(doc.get("_id"), str) and doc["_id"]}
 
 
 def _passive_buckets(stats: Dict[str, Dict], alerted_ips: set, trusted: trusted_ips.TrustedIps) -> Dict[str, Dict]:
@@ -291,12 +276,9 @@ def _base_score(bucket: Dict) -> int:
 
 
 def _load_campaigns(db) -> List[Dict]:
-    try:
-        return list(db[campaigns.COLLECTION].find({}, {"name": 1, "members": 1, "updated_at": 1, "cohesion": 1})
-                    .sort([("updated_at", -1), ("_id", 1)]))
-    except PyMongoError as e:
-        print(f"[threatIntel] campaigns read error: {e}")
-        return []
+    return list(db[campaigns.COLLECTION].find({}, {"name": 1, "members": 1, "updated_at": 1, "cohesion": 1,
+                                                   "scores_key": 1})
+                .sort([("updated_at", -1), ("_id", 1)]))
 
 
 def _campaign_links(docs: List[Dict], base_scores: Dict[str, int], boost: int) -> Dict[str, Dict]:
@@ -352,7 +334,7 @@ def _compute_threat(ip: str, bucket: Dict, campaign: Optional[Dict] = None) -> D
             {"id": rid, "name": r["name"], "severity": r["severity"],
              "score": r["score"], "count": r["count"],
              "last_seen": r["last_seen"]}
-            for rid, r in bucket["rules"].items()
+            for rid, r in sorted(bucket["rules"].items())
         ],
         "alert_count": bucket["alert_count"],
         "tags": sorted(bucket["tags"]),
@@ -380,7 +362,8 @@ def recompute_threats(db) -> int:
     by_ip.update(_passive_buckets(stats, set(by_ip.keys()), trusted))
 
     base_scores = {ip: _base_score(b) for ip, b in by_ip.items()}
-    links = _campaign_links(_load_campaigns(db), base_scores, _campaign_boost())
+    campaign_docs = _load_campaigns(db)
+    links = _campaign_links(campaign_docs, base_scores, _campaign_boost())
 
     idle_hours = _benign_idle_hours()
     if idle_hours > 0:
@@ -390,48 +373,84 @@ def recompute_threats(db) -> int:
                    and (b["last_seen"] is None or b["last_seen"] < idle_cutoff)]:
             del by_ip[ip]
 
-    if not by_ip:
-        try:
-            db["threats"].delete_many({})
-        except PyMongoError:
-            pass
-        return 0
-
-    all_ips = list(by_ip.keys())
-    existing_geo = get_existing_geo(db, all_ips)
-    new_ips = [ip for ip in all_ips
-               if ip not in existing_geo and not is_private_ip(ip)]
-    if new_ips:
-        existing_geo.update(_locate_new(db, new_ips, base_scores))
-
+    existing = {doc["ip"]: doc for doc in db["threats"].find({}, {"_id": 0}) if isinstance(doc.get("ip"), str)}
+    geo = {ip: doc["geo"] for ip, doc in existing.items() if doc.get("geo")}
+    geo.update(_locate_new(db, [ip for ip in by_ip if ip not in geo and not is_private_ip(ip)], base_scores))
     protocols_by_ip = _protocols_from_stats(stats)
 
-    ops = []
+    threats = {}
     for ip, bucket in by_ip.items():
-        threat = _compute_threat(ip, bucket, links.get(ip))
-        threat["protocols"] = protocols_by_ip.get(ip, [])
-        geo = existing_geo.get(ip)
-        if geo:
-            threat["geo"] = geo
-        update = {"$set": threat}
-        if "campaign" not in threat:
-            update["$unset"] = {"campaign": ""}
-        ops.append(UpdateOne({"ip": ip}, update, upsert=True))
+        threats[ip] = _compute_threat(ip, bucket, links.get(ip))
+        threats[ip]["protocols"] = protocols_by_ip.get(ip, [])
+        if ip in geo:
+            threats[ip]["geo"] = geo[ip]
+    _store_threats(db, threats, existing, campaign_docs)
+    return len(threats)
 
-    if ops:
-        try:
-            db["threats"].bulk_write(ops, ordered=False)
-            db["threats"].create_index("ip", unique=True)
-            db["threats"].create_index("campaign.id")
-        except PyMongoError as e:
-            print(f"[threatIntel] threats write error: {e}")
 
+def _public_content(threat: Dict) -> Dict:
+    content = {k: v for k, v in threat.items() if k not in ("updated_at", "log_count")}
+    if content.get("campaign"):
+        content["campaign"] = {k: content["campaign"].get(k) for k in ("id", "name", "boost")}
+    return content
+
+
+def _scores_keys(threats: Dict[str, Dict]) -> Dict[int, str]:
+    rows: Dict[int, Dict] = defaultdict(lambda: defaultdict(int))
+    top: Dict[int, int] = defaultdict(int)
+    for threat in threats.values():
+        cid = (threat.get("campaign") or {}).get("id")
+        if cid is not None:
+            geo = threat.get("geo") or {}
+            rows[cid][(threat["verdict"], str(geo.get("country_code") or ""), str(geo.get("country") or ""))] += 1
+            top[cid] = max(top[cid], threat["protocol-score"])
+    return {cid: hashlib.sha256(json.dumps([top[cid], sorted(counts.items())]).encode()).hexdigest()
+            for cid, counts in rows.items()}
+
+
+def _store_threats(db, threats: Dict[str, Dict], existing: Dict[str, Dict], campaign_docs: List[Dict]) -> None:
     try:
-        db["threats"].delete_many({"ip": {"$nin": all_ips}})
-    except PyMongoError:
-        pass
+        db["threats"].create_index("ip", unique=True)
+        db["threats"].create_index("campaign.id")
+    except PyMongoError as e:
+        print(f"[threatIntel] threats index error: {e}")
 
-    return len(ops)
+    revived = changes.marked(db, "threats", threats)
+    removed = [ip for ip in existing if ip not in threats]
+    changed, silent = [], []
+    for ip, threat in threats.items():
+        old = existing.get(ip) or {}
+        if ip in revived or not old.get("updated_at") or _public_content(old) != _public_content(threat):
+            changed.append(ip)
+        elif {**threat, "updated_at": old["updated_at"]} != old:
+            silent.append(ip)
+    keys = _scores_keys(threats)
+    rescored = {doc["_id"]: keys.get(doc["_id"], "") for doc in campaign_docs
+                if doc.get("scores_key", "") != keys.get(doc["_id"], "")}
+
+    def write(ips: List[str], at: Optional[str] = None) -> None:
+        ops = []
+        for ip in ips:
+            fields = {**threats[ip], "updated_at": at or existing[ip]["updated_at"]}
+            gone = {k: "" for k in existing.get(ip) or {} if k not in fields}
+            ops.append(UpdateOne({"ip": ip}, {"$set": fields, **({"$unset": gone} if gone else {})},
+                                 upsert=at is not None))
+        if ops:
+            db["threats"].bulk_write(ops, ordered=False)
+
+    write(silent)
+    if not (changed or removed or rescored):
+        return
+    with changes.batch(db) as at:
+        write(changed, at)
+        changes.unmark(db, "threats", revived)
+        if removed:
+            changes.mark_removed(db, "threats", removed, at)
+            db["threats"].delete_many({"ip": {"$in": removed}})
+        if rescored:
+            db[campaigns.COLLECTION].bulk_write(
+                [UpdateOne({"_id": cid}, {"$set": {"scores_key": key, "updated_at": at}})
+                 for cid, key in rescored.items()], ordered=False)
 
 
 def _maybe_start_campaigns(db) -> None:

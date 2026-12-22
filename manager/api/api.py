@@ -21,6 +21,7 @@ from pathlib import Path
 
 from mql import QueryError, search_terms, to_mongo
 import api_tokens
+import changes
 import skill_catalog
 import trusted_ips
 
@@ -1023,6 +1024,18 @@ def _campaign_threat_stats(db, ids):
     return stats
 
 
+def _campaign_items(db, docs):
+    stats = _campaign_threat_stats(db, [d["_id"] for d in docs])
+    items = []
+    for doc in docs:
+        entry = stats.get(doc["_id"]) or {}
+        items.append({**_campaign_summary(doc), "verdicts": entry.get("verdicts", {}),
+                      "max_score": entry.get("max_score", 0),
+                      "countries": (entry.get("countries") or [])[:8],
+                      "country_count": len(entry.get("countries") or [])})
+    return items
+
+
 def _campaign_page(db, args):
     query = {}
     if args.get("sensor_id"):
@@ -1033,15 +1046,7 @@ def _campaign_page(db, args):
     limit = _as_int(args.get("limit"), MAX_CAMPAIGNS, 1, MAX_CAMPAIGNS)
     docs = list(db["campaigns"].find(query, _CAMPAIGN_SUMMARY_FIELDS)
                 .sort([("last_seen", -1), ("_id", 1)]).limit(limit))
-    stats = _campaign_threat_stats(db, [d["_id"] for d in docs])
-    items = []
-    for doc in docs:
-        entry = stats.get(doc["_id"]) or {}
-        items.append({**_campaign_summary(doc), "verdicts": entry.get("verdicts", {}),
-                      "max_score": entry.get("max_score", 0),
-                      "countries": (entry.get("countries") or [])[:8],
-                      "country_count": len(entry.get("countries") or [])})
-    return {"campaigns": items, "total": db["campaigns"].count_documents(query),
+    return {"campaigns": _campaign_items(db, docs), "total": db["campaigns"].count_documents(query),
             "meta": _campaign_meta(db)}
 
 
@@ -1109,7 +1114,7 @@ def _campaign_detail(db, doc):
         timeline.sort(key=lambda r: (r["day"] or "", r["protocol"]))
 
     stats = _campaign_threat_stats(db, [cid]).get(cid) or {}
-    payload = {k: v for k, v in doc.items() if k not in ("_id", "members", "joined")}
+    payload = {k: v for k, v in doc.items() if k not in ("_id", "members", "joined", "scores_key")}
     payload.update({
         "id": cid,
         "status": _campaign_status(doc),
@@ -1965,10 +1970,93 @@ def _v1_args(*allowed):
     for name, values in (("range", V1_RANGES), ("verdict", V1_VERDICTS)):
         if name in args and args[name] not in values:
             raise QueryError(f"Invalid {name}. Use: {', '.join(values)}")
-    for name in ("limit", "skip"):
-        if name in args and not re.fullmatch(r"[0-9]{1,9}", args[name]):
-            raise QueryError(f"Invalid {name}: use a whole number")
+    for name, top in (("limit", None), ("min_score", 100)):
+        if name in args and (not re.fullmatch(r"[0-9]{1,9}", args[name]) or (top and int(args[name]) > top)):
+            raise QueryError(f"Invalid {name}: use a whole number" + (f" between 0 and {top}" if top else ""))
+    if "range" in args and "updated_since" in args:
+        raise QueryError("Use either range or updated_since, not both")
     return args
+
+
+def _v1_since(args, state):
+    raw = args.get("updated_since")
+    if raw is None:
+        return None
+    text = re.sub(r"(T[0-9:.]+) ([0-9:]{4,5})$", r"\1+\2", raw[:64])
+    try:
+        since = _format_utc_iso(datetime.fromisoformat(text))
+    except (ValueError, OverflowError):
+        raise QueryError("Invalid updated_since: use an ISO 8601 date such as 2030-12-31T08:00:00Z") from None
+    known_from, _, last = state
+    if since > max(_utc_now_iso(), last or ""):
+        raise QueryError("Invalid updated_since: this date is in the future")
+    if known_from is None or since < known_from:
+        raise SyncExpired
+    return since
+
+
+class SyncExpired(Exception):
+    pass
+
+
+@app.errorhandler(SyncExpired)
+def _sync_expired(_):
+    return jsonify({"error": "Changes are not known that far back: read everything again without updated_since"}), 410
+
+
+def _v1_filters_key(args):
+    filters = sorted((k, v) for k, v in args.items() if k not in ("limit", "cursor"))
+    return hashlib.sha256(json.dumps([request.path, filters]).encode()).hexdigest()[:16]
+
+
+def _v1_cursor(args, key_type):
+    raw = args.get("cursor")
+    if raw is None:
+        return None, None
+    try:
+        after, synced, filters = json.loads(base64.b64decode(raw[:512], altchars=b"-_", validate=True))
+        if type(after) is not key_type or not (synced is None or re.fullmatch(r"[0-9T:.Z-]{27}", synced)):
+            raise ValueError
+        if key_type is int and not 0 <= after < 1 << 63:
+            raise ValueError
+        str(after).encode()
+    except (ValueError, TypeError, RecursionError):
+        raise QueryError("Invalid cursor: use the next_cursor of the previous page") from None
+    if filters != _v1_filters_key(args):
+        raise QueryError("This cursor belongs to another request: keep the same parameters on every page")
+    return after, synced
+
+
+def _v1_page(db, name, key, key_type, scope, args, max_limit, fields=None):
+    limit = max(1, min(int(args.get("limit", max_limit)), max_limit))
+    after, synced = _v1_cursor(args, key_type)
+    state = changes.window(db)
+    since = _v1_since(args, state)
+    if after is None:
+        synced = state[1]
+    changed = {"updated_at": {"$gt": since}} if since else {}
+    beyond = {} if after is None else {"$gt": after}
+    page_query = {"$and": [{} if since else scope, changed, {key: beyond} if beyond else {}]}
+    rows = {doc[key]: doc for doc in db[name].find(page_query, fields).sort(key, 1).limit(limit + 1)}
+    removed = {}
+    if since:
+        removed = {doc["_id"]: doc for doc in db[changes.REMOVED[name]].find(
+            {"at": {"$gt": since}, **({"_id": beyond} if beyond else {})}).sort("_id", 1).limit(limit + 1)}
+    found = sorted({*rows, *removed})
+    page = found[:limit]
+    kept = set(page)
+    if since:
+        kept = {doc[key] for doc in db[name].find({"$and": [scope, {key: {"$in": [k for k in page if k in rows]}}]},
+                                                  {key: 1})}
+    gone = [{"key": k, "removed_at": rows[k]["updated_at"] if k in rows else removed[k]["at"],
+             "merged_into": None if k in rows else removed[k].get("merged_into")} for k in page if k not in kept]
+    more = len(found) > limit
+    cursor = json.dumps([page[-1], synced, _v1_filters_key(args)]).encode() if more else b""
+    return [rows[k] for k in page if k in kept], gone, {
+        "total": db[name].count_documents({"$and": [scope, changed]}),
+        "next_cursor": base64.urlsafe_b64encode(cursor).decode() or None,
+        "next_updated_since": None if more else synced,
+    }
 
 
 def _names_trusted(text, trusted):
@@ -1992,8 +2080,10 @@ def _without_trusted(value, trusted):
     return value
 
 
-def _v1_threat(doc):
+def _v1_threat(doc, trusted):
     campaign = doc.get("campaign")
+    if campaign:
+        campaign = _without_trusted({key: campaign.get(key) for key in ("id", "name", "boost")}, trusted)
     return {
         "ip": doc.get("ip"),
         "score": doc.get("protocol-score"),
@@ -2002,28 +2092,29 @@ def _v1_threat(doc):
         "alert_count": doc.get("alert_count") or 0,
         "first_seen": doc.get("first_seen"),
         "last_seen": doc.get("last_seen"),
+        "updated_at": doc.get("updated_at"),
         "geo": doc.get("geo") or None,
         **{key: doc.get(key) or [] for key in _V1_THREAT_LISTS},
-        "campaign": {key: campaign.get(key) for key in ("id", "name", "boost")} if campaign else None,
+        "campaign": campaign or None,
     }
 
 
 @v1.route("/threats", methods=["GET"])
 def v1_threats():
-    args = _v1_args("range", "sensor_id", "verdict", "limit", "skip")
+    args = _v1_args("updated_since", "range", "sensor_id", "verdict", "min_score", "limit", "cursor")
     try:
         db = get_db()
         query = _threat_scope(args)
-        if args.get("verdict"):
+        if "verdict" in args:
             query["verdict"] = args["verdict"]
+        if "min_score" in args:
+            query["protocol-score"] = {"$gte": int(args["min_score"])}
         trusted = trusted_ips.load(db)
         if trusted.entries:
             query["ip"] = {"$nin": [ip for ip in db["threats"].distinct("ip") if trusted.match(ip)]}
-        limit, skip = _page_args(args, MAX_RESULTS_THREATS, MAX_RESULTS_THREATS)
-        docs = (db["threats"].find(query, {"_id": 0})
-                .sort([("protocol-score", -1), ("ip", 1)]).skip(skip).limit(limit))
-        return jsonify({"threats": [_v1_threat(doc) for doc in docs],
-                        "total": db["threats"].count_documents(query)})
+        docs, removed, page = _v1_page(db, "threats", "ip", str, query, args, MAX_RESULTS_THREATS)
+        return jsonify({"threats": [_v1_threat(doc, trusted) for doc in docs],
+                        "removed": [{"ip": r["key"], "removed_at": r["removed_at"]} for r in removed], **page})
     except PyMongoError:
         return jsonify({"error": "Database error"}), 500
 
@@ -2046,7 +2137,8 @@ def v1_attacker(ip):
     campaign = profile["campaign"]
     return jsonify(_without_trusted({
         **_v1_threat({**profile["threat"], **{key: profile[key] for key in
-                                              ("ip", "geo", "first_seen", "last_seen", "protocols", "sensors")}}),
+                                              ("ip", "geo", "first_seen", "last_seen", "protocols", "sensors")}},
+                     trusted),
         "campaign": {key: campaign[key] for key in ("id", "name", "size", "boost")} if campaign else None,
         **{key: profile[key] for key in _V1_ACTIVITY_FIELDS},
         "alerts": [{key: alert[key] for key in _V1_ALERT_FIELDS} for alert in profile["alerts"]],
@@ -2057,12 +2149,15 @@ def v1_attacker(ip):
 
 @v1.route("/campaigns", methods=["GET"])
 def v1_campaigns():
-    args = _v1_args("range", "sensor_id", "limit")
+    args = _v1_args("updated_since", "range", "sensor_id", "limit", "cursor")
     try:
         db = get_db()
-        page = _campaign_page(db, args)
-        return jsonify({"campaigns": _without_trusted(page["campaigns"], trusted_ips.load(db)),
-                        "total": page["total"]})
+        docs, removed, page = _v1_page(db, "campaigns", "_id", int, _threat_scope(args), args, MAX_CAMPAIGNS,
+                                       _CAMPAIGN_SUMMARY_FIELDS)
+        return jsonify({"campaigns": _without_trusted(_campaign_items(db, docs), trusted_ips.load(db)),
+                        "removed": [{"id": r["key"], "removed_at": r["removed_at"],
+                                     "merged_into": r["merged_into"] and _campaign_moved_to(db, r["key"])}
+                                    for r in removed], **page})
     except PyMongoError:
         return jsonify({"error": "Database error"}), 500
 

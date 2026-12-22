@@ -68,13 +68,14 @@ def hive(db):
 
 
 def test_threats(get, hive):
-    body = get("/api/v1/threats?limit=1&skip=1").get_json()
+    body = get("/api/v1/threats?limit=2").get_json()
     assert body["total"] == 3
-    threat = body["threats"][0]
+    threat = body["threats"][1]
     assert (threat["ip"], threat["score"], threat["base_score"], threat["verdict"]) == (PEER, 89, 79, "malicious")
     assert threat["campaign"] == {"id": CAMPAIGN, "name": "Dropper", "boost": 10}
     assert (threat["geo"], threat["reasons"], threat["alert_count"]) == (None, [], 0)
-    assert get("/api/v1/threats?verdict=benign").get_json() == {"threats": [], "total": 0}
+    empty = get("/api/v1/threats?verdict=benign").get_json()
+    assert (empty["threats"], empty["total"]) == ([], 0)
     assert get("/api/v1/threats?range=24h&sensor_id=sensor-1").get_json()["total"] == 3
 
 
@@ -208,7 +209,7 @@ def test_last_used_date(db, token):
 
 @pytest.mark.parametrize("path, message", [
     ("threats?verdict=malicous", "Invalid verdict"), ("threats?range=1y", "Invalid range"),
-    ("threats?limit=abc", "Invalid limit"), ("threats?skip=-1", "Invalid skip"), ("threats?verdit=malicious", "verdit"),
+    ("threats?limit=abc", "Invalid limit"), ("threats?skip=1", "skip"), ("threats?verdit=malicious", "verdit"),
     ("campaigns?skip=1", "skip"), ("campaigns?limit=x", "Invalid limit"), ("attackers/nope", "Invalid IP"),
     (f"attackers/{ATTACKER}?events=1", "events"),
 ])
