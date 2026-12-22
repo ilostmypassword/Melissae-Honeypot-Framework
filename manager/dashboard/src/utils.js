@@ -176,3 +176,8 @@ export function diskState(disk) {
   const amount = free >= 10 * GIB ? `${Math.round(free / GIB)} GB` : `${(free / GIB).toFixed(1)} GB`
   return { level, text: `${amount} (${Math.floor(share * 100)}%)` }
 }
+
+
+export function networkLabel(geo) {
+  return geo?.asn ? `AS${geo.asn} ${geo.as_name || ''}`.trim() : ''
+}

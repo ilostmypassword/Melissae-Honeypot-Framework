@@ -51,6 +51,7 @@ The collections:
 
 - **threats** — one document per **scored** attacker IP (a confirmed IOC). Key
   fields: `ip`, `protocol-score` (0–100), `verdict`, `geo.country`, `geo.isp`,
+  `geo.asn` and `geo.as_name` (number and name of the network that announces the IP),
   `rules` (each with id/name/severity/score/count), `mitre`, `tags`,
   `alert_count`, `sensors` (which sensors saw it), `first_seen`, `last_seen`,
   `base-score` (score from rules alone) and `campaign` (id, name, size and score

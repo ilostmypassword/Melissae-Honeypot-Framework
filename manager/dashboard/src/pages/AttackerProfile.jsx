@@ -9,7 +9,8 @@ import { CampaignTitle } from '../components/CampaignBits'
 import { Empty, IocPanel, Section } from '../components/Panels'
 import { buildStixBundle, downloadJson } from '../stix'
 import {
-  copyText, countryFlag, formatDuration, formatNumber, formatTimestampUTC, mitreUrl, mqlTerm, timeAgo, timestampToMs, PROTOCOL_COLORS,
+  copyText, countryFlag, formatDuration, formatNumber, formatTimestampUTC, mitreUrl, mqlTerm, networkLabel, timeAgo, timestampToMs,
+  PROTOCOL_COLORS,
 } from '../utils'
 
 const TAG_STYLES = {
@@ -228,6 +229,18 @@ function Header({ data, threat, onSearch }) {
             {place}
             {(geo.org || geo.isp) && <span className="text-text-muted"> · {geo.org || geo.isp}</span>}
           </div>
+          {geo.asn && (
+            <div className="text-xs text-text-muted truncate">
+              Network{' '}
+              <Link
+                to={`/attackers?filter=AS${geo.asn}`}
+                className="font-mono text-accent hover:underline"
+                title="Show the attackers of this network"
+              >
+                {networkLabel(geo)}
+              </Link>
+            </div>
+          )}
           {data.campaign && (
             <Link
               to={`/campaigns/${data.campaign.id}`}

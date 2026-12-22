@@ -11,7 +11,8 @@ import { AttributionTag, CampaignTitle, ConfidenceTag, PACE, STAGES, StageTag, S
 import { ProtocolTimelineChart } from '../components/charts'
 import { buildCampaignStixBundle, downloadJson } from '../stix'
 import {
-  copyText, countryFlag, formatDuration, formatNumber, formatTimestampUTC, mitreUrl, mqlTerm, timeAgo, timestampToMs, PROTOCOL_COLORS,
+  copyText, countryFlag, formatDuration, formatNumber, formatTimestampUTC, mitreUrl, mqlTerm, networkLabel, timeAgo, timestampToMs,
+  PROTOCOL_COLORS,
 } from '../utils'
 
 const MEMBER_PAGE = 50
@@ -494,7 +495,7 @@ function Members({ data }) {
   const rows = useMemo(() => {
     const needle = filter.trim().toLowerCase()
     if (!needle) return members
-    return members.filter(m => [m.ip, m.country, m.isp, m.verdict, ...(m.protocols || []), ...(m.sensors || [])]
+    return members.filter(m => [m.ip, m.country, m.isp, networkLabel(m), m.verdict, ...(m.protocols || []), ...(m.sensors || [])]
       .filter(Boolean).join(' ').toLowerCase().includes(needle))
   }, [members, filter])
 
@@ -543,7 +544,7 @@ function Members({ data }) {
                       )}
                     </div>
                   </td>
-                  <td className="px-3 py-2 text-xs text-text-secondary whitespace-nowrap max-w-[180px] truncate" title={m.isp || ''}>
+                  <td className="px-3 py-2 text-xs text-text-secondary whitespace-nowrap max-w-[180px] truncate" title={[m.isp, networkLabel(m)].filter(Boolean).join(' · ')}>
                     {countryFlag(m.country_code) && <span className="mr-1.5">{countryFlag(m.country_code)}</span>}
                     {m.country || <span className="text-text-muted">private / unknown</span>}
                   </td>

@@ -99,7 +99,7 @@ def get_global_stats() -> str:
 def list_threats(verdict: str = "", limit: int = 20) -> str:
     """List tracked attacker IPs sorted by score (highest first). Optionally
     filter by verdict ("malicious", "suspicious" or "benign"). Returns for each:
-    ip, score, verdict, country, isp, alert_count, mitre, first_seen, last_seen.
+    ip, score, verdict, country, isp, asn, as_name, alert_count, mitre, first_seen, last_seen.
     Use this to find which attackers deserve a closer look."""
     if DB is None:
         return "Database unavailable."
@@ -130,6 +130,8 @@ def list_threats(verdict: str = "", limit: int = 20) -> str:
             "verdict": t.get("verdict"),
             "country": geo.get("country"),
             "isp": geo.get("isp"),
+            "asn": geo.get("asn"),
+            "as_name": geo.get("as_name"),
             "alert_count": t.get("alert_count"),
             "mitre": t.get("mitre", []),
             "first_seen": t.get("first_seen"),

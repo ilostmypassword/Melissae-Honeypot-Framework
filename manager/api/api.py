@@ -1072,8 +1072,8 @@ def _campaign_detail(db, doc):
     threats = {t["ip"]: t for t in db["threats"].find(
         {"ip": {"$in": members}},
         {"_id": 0, "ip": 1, "protocol-score": 1, "base-score": 1, "verdict": 1, "geo.country": 1,
-         "geo.country_code": 1, "geo.isp": 1, "first_seen": 1, "last_seen": 1, "protocols": 1,
-         "sensors": 1, "alert_count": 1, "campaign.boost": 1})}
+         "geo.country_code": 1, "geo.isp": 1, "geo.asn": 1, "geo.as_name": 1, "first_seen": 1, "last_seen": 1,
+         "protocols": 1, "sensors": 1, "alert_count": 1, "campaign.boost": 1})}
     joined = {r["ip"]: r.get("at") for r in doc.get("joined") or []
               if isinstance(r, dict) and isinstance(r.get("ip"), str)}
     rows = []
@@ -1089,6 +1089,8 @@ def _campaign_detail(db, doc):
             "country": geo.get("country") or "",
             "country_code": geo.get("country_code") or "",
             "isp": geo.get("isp") or "",
+            "asn": geo.get("asn"),
+            "as_name": geo.get("as_name") or "",
             "first_seen": t.get("first_seen"),
             "last_seen": t.get("last_seen"),
             "protocols": t.get("protocols") or [],
@@ -2093,7 +2095,7 @@ def _v1_threat(doc, trusted):
         "first_seen": doc.get("first_seen"),
         "last_seen": doc.get("last_seen"),
         "updated_at": doc.get("updated_at"),
-        "geo": doc.get("geo") or None,
+        "geo": {"asn": None, "as_name": "", **doc["geo"]} if doc.get("geo") else None,
         **{key: doc.get(key) or [] for key in _V1_THREAT_LISTS},
         "campaign": campaign or None,
     }

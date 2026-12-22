@@ -6,13 +6,15 @@ import ipaddress
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from pymongo import MongoClient, UpdateOne
 from pymongo.errors import PyMongoError
@@ -35,6 +37,7 @@ ALERTS_LOOKBACK_DAYS = 90
 
 
 GEOIP_MAX_PER_RUN = 500
+GEOIP_COMPLETED_PER_RUN = 200
 GEOIP_RETRY_AFTER = timedelta(hours=24)
 
 
@@ -86,6 +89,14 @@ def _validate_coordinate(val, min_v: float, max_v: float) -> float:
         return 0.0
 
 
+def _parse_as(text, name) -> Dict:
+    found = re.match(r"AS([0-9]{1,10})(?![0-9])\s*(.*)", text) if isinstance(text, str) else None
+    number = int(found[1]) if found else 0
+    if not 0 < number < 1 << 32:
+        return {"asn": None, "as_name": ""}
+    return {"asn": number, "as_name": _sanitize_geo_string(name).strip() or _sanitize_geo_string(found[2]).strip()}
+
+
 def _geo_failures(db) -> set:
     try:
         cutoff = datetime.now(timezone.utc) - GEOIP_RETRY_AFTER
@@ -105,14 +116,17 @@ def _remember_geo_failures(db, ips: List[str]) -> None:
         pass
 
 
-def _locate_new(db, ips: List[str], base_scores: Dict[str, int]) -> Dict[str, Dict]:
-    if not ips:
+def _locate(db, ips: Iterable[str], geo: Dict[str, Dict], base_scores: Dict[str, int]) -> Dict[str, Dict]:
+    public = [ip for ip in ips if "asn" not in geo.get(ip, {}) and not is_private_ip(ip)]
+    if not public:
         return {}
     failed = _geo_failures(db)
-    wanted = sorted((ip for ip in ips if ip not in failed), key=lambda ip: -base_scores.get(ip, 0))
+    ranked = sorted((ip for ip in public if ip not in failed), key=lambda ip: -base_scores.get(ip, 0))
+    incomplete = [ip for ip in ranked if ip in geo][:GEOIP_COMPLETED_PER_RUN]
+    wanted = [ip for ip in ranked if ip not in geo] + incomplete
     found, unknown = batch_geolocate(wanted[:GEOIP_MAX_PER_RUN])
     _remember_geo_failures(db, unknown)
-    return found
+    return {ip: {**place, **geo.get(ip, {})} for ip, place in found.items()}
 
 
 def batch_geolocate(ips: List[str]) -> Tuple[Dict[str, Dict], List[str]]:
@@ -126,19 +140,19 @@ def batch_geolocate(ips: List[str]) -> Tuple[Dict[str, Dict], List[str]]:
         batch = public_ips[i:i + batch_size]
         payload = json.dumps([
             {"query": ip,
-             "fields": "status,query,country,countryCode,city,lat,lon,isp,org"}
+             "fields": "status,query,country,countryCode,city,lat,lon,isp,org,as,asname"}
             for ip in batch
         ]).encode("utf-8")
+        exhausted = False
         try:
             req = urllib.request.Request(
                 "http://ip-api.com/batch", data=payload,
                 headers={"Content-Type": "application/json"},
             )
             with urllib.request.urlopen(req, timeout=15) as resp:
+                exhausted = resp.headers.get("X-Rl") == "0"
                 data = json.loads(resp.read(1 << 20))
-            if not isinstance(data, list):
-                continue
-            for item in data:
+            for item in data if isinstance(data, list) else []:
                 if not isinstance(item, dict):
                     continue
                 q = item.get("query", "")
@@ -160,9 +174,13 @@ def batch_geolocate(ips: List[str]) -> Tuple[Dict[str, Dict], List[str]]:
                     "lon": lon,
                     "isp": _sanitize_geo_string(item.get("isp", "")),
                     "org": _sanitize_geo_string(item.get("org", "")),
+                    **_parse_as(item.get("as"), item.get("asname")),
                 }
         except Exception as e:
             print(f"[threatIntel] GeoIP batch error: {e}")
+            exhausted = isinstance(e, urllib.error.HTTPError) and e.code == 429
+        if exhausted:
+            break
         if i + batch_size < len(public_ips):
             time.sleep(4)
     return results, unknown
@@ -375,7 +393,7 @@ def recompute_threats(db) -> int:
 
     existing = {doc["ip"]: doc for doc in db["threats"].find({}, {"_id": 0}) if isinstance(doc.get("ip"), str)}
     geo = {ip: doc["geo"] for ip, doc in existing.items() if doc.get("geo")}
-    geo.update(_locate_new(db, [ip for ip in by_ip if ip not in geo and not is_private_ip(ip)], base_scores))
+    geo.update(_locate(db, by_ip, geo, base_scores))
     protocols_by_ip = _protocols_from_stats(stats)
 
     threats = {}
