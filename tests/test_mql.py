@@ -1,0 +1,99 @@
+import pytest
+
+from mql import MAX_DEPTH, QueryError, _eval, compile_query, search_terms, to_mongo
+
+LOGS = {
+    "ssh-failed": {"protocol": "ssh", "action": "Login failed", "user": "root", "ip": "203.0.113.1", "port": 40022,
+                   "date": "2026-06-01", "hour": "09:15:00", "sensor_id": "paris"},
+    "ssh-ok": {"protocol": "ssh", "action": "Login successful", "user": "android", "ip": "203.0.113.10",
+               "port": 51000, "date": "2026-06-01", "hour": "19:00:00", "sensor_id": "lyon"},
+    "ssh-command": {"protocol": "ssh", "action": 'echo "(a | b)" AND done', "kind": "command", "user": "user",
+                    "ip": "203.0.113.10", "date": "2026-06-02", "hour": "19:00:01", "sensor_id": "lyon"},
+    "http": {"protocol": "http", "action": "GET", "path": "/a.b?u=http://x:80/", "status": 404,
+             "user-agent": "curl/8.5.0", "ip": "198.51.100.7", "date": "2026-06-02", "hour": "23:59:59",
+             "sensor_id": "paris"},
+    "http-cve": {"protocol": "http", "action": "GET", "path": "/cgi-bin/.%2e/etc/passwd", "status": 200,
+                 "cve": "CVE-2021-41773", "ip": "2001:db8::1", "date": "2026-06-03", "hour": "00:00:00",
+                 "sensor_id": "paris"},
+}
+ALL = set(LOGS)
+SSH = {"ssh-failed", "ssh-ok", "ssh-command"}
+HTTP = {"http", "http-cve"}
+
+QUERIES = [
+    ("", ALL),
+    ("   ", ALL),
+    ("protocol:ssh", SSH),
+    ("PROTOCOL:SSH", SSH),
+    ("protocol:ssh AND user:root", {"ssh-failed"}),
+    ("protocol:ssh user:root", {"ssh-failed"}),
+    ("protocol:ssh and user:root", {"ssh-failed"}),
+    ("user:root OR protocol:http", {"ssh-failed"} | HTTP),
+    ("NOT protocol:ssh", HTTP),
+    ("!protocol:ssh", HTTP),
+    ("NOT NOT protocol:ssh", SSH),
+    ("protocol:ssh AND NOT kind:command", {"ssh-failed", "ssh-ok"}),
+    ("protocol:http OR protocol:ssh AND user:root", HTTP | {"ssh-failed"}),
+    ("(protocol:http OR protocol:ssh) AND user:root", {"ssh-failed"}),
+    ("NOT (protocol:http OR user:root)", {"ssh-ok", "ssh-command"}),
+    ("NOT protocol:http AND NOT user:root", {"ssh-ok", "ssh-command"}),
+    ("((protocol:ssh))", SSH),
+    ('action:"Login failed"', {"ssh-failed"}),
+    ('"login successful"', {"ssh-ok"}),
+    ('action:"b)"', {"ssh-command"}),
+    ('action:"b) AND"', set()),
+    ('action:"| b)"', {"ssh-command"}),
+    ('action:"AND done"', {"ssh-command"}),
+    ("user:android", {"ssh-ok"}),
+    ("android", {"ssh-ok"}),
+    ("ip:203.0.113.1", {"ssh-failed"}),
+    ("ip:203.0.113.", SSH),
+    ("ip:2001:DB8::1", {"http-cve"}),
+    ("port:40022", {"ssh-failed"}),
+    ("port:400", {"ssh-failed"}),
+    ("status:404", {"http"}),
+    ("status:4", {"http"}),
+    ("404", {"http"}),
+    ("hour:9", {"ssh-failed"}),
+    ("hour:19", {"ssh-ok", "ssh-command"}),
+    ("date:2026-06-02", {"ssh-command", "http"}),
+    ("sensor:paris", {"ssh-failed"} | HTTP),
+    ("sensor_id:lyon", {"ssh-ok", "ssh-command"}),
+    ("user-agent:curl", {"http"}),
+    ("cve:CVE-2021-41773", {"http-cve"}),
+    ("path:/a.b", {"http"}),
+    ("path:/aXb", set()),
+    ("path:.*", set()),
+    ("http://x:80/", {"http"}),
+    ("path:.%2e", {"http-cve"}),
+    ("unknown:value", set()),
+    ("user:", set()),
+    ('""', set()),
+    ("protocol:ssh AND", SSH),
+    ("(protocol:ssh", SSH),
+    ("protocol:ssh)", SSH),
+    ('action:"Login failed', set()),
+    (" OR ".join(["user:nobody"] * 1000 + ["protocol:http"]), HTTP),
+    (" AND ".join(["protocol:ssh"] * 1000), SSH),
+]
+
+
+@pytest.mark.parametrize("query, expected", QUERIES, ids=[q[:50] or "empty" for q, _ in QUERIES])
+def test_rules_and_search_agree(db, query, expected):
+    tree = compile_query(query)
+    assert {name for name, log in LOGS.items() if _eval(tree, log)} == expected
+    db["logs"].insert_many([{"_id": name, **log} for name, log in LOGS.items()])
+    assert {doc["_id"] for doc in db["logs"].find(to_mongo(query), {"_id": 1})} == expected
+
+
+def test_nesting_limit():
+    allowed = MAX_DEPTH - 1
+    assert compile_query("(" * allowed + "user:root" + ")" * allowed) == ("TERM", "user:root")
+    for query in ("(" * MAX_DEPTH + "user:root" + ")" * MAX_DEPTH, "NOT " * MAX_DEPTH + "user:root"):
+        with pytest.raises(QueryError):
+            compile_query(query)
+
+
+def test_search_terms():
+    assert search_terms('protocol:ssh AND (action:"Login failed" OR NOT root)') == ["ssh", "login failed", "root"]
+    assert search_terms("") == []

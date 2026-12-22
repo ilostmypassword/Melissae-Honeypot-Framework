@@ -1,0 +1,6 @@
+2026-06-01T10:05:00.347770+00:00 srv-01 login[50]: pam_unix(login:auth): check pass; user unknown
+2026-06-01T10:05:00.347934+00:00 srv-01 login[50]: pam_unix(login:auth): authentication failure; logname=.telnet uid=0 euid=0 tty=/dev/pts/0 ruser= rhost=203.0.113.60 
+2026-06-01T10:05:03.558819+00:00 srv-01 login[50]: FAILED LOGIN (1) on '/dev/pts/0' from '203.0.113.60' FOR 'UNKNOWN', Authentication failure
+2026-06-01T10:05:10.307123+00:00 srv-01 login[52]: pam_unix(login:session): session opened for user user(uid=1000) by .telnet(uid=0)
+2026-06-01T10:05:10.307134+00:00 srv-01 login[52]: pam_warn(login:session): function=[pam_sm_open_session] flags=0 service=[login] terminal=[/dev/pts/0] user=[user] ruser=[<unknown>] rhost=[203.0.113.60]
+2026-06-01T10:05:20.367320+00:00 srv-01 login[52]: pam_warn(login:session): function=[pam_sm_close_session] flags=0 service=[login] terminal=[/dev/pts/0] user=[user] ruser=[<unknown>] rhost=[203.0.113.60]

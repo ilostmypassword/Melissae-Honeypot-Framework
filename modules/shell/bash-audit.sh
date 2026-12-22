@@ -1,4 +1,5 @@
 
+# shellcheck shell=bash
 if [[ $- == *i* ]] && [ -z "${__audit_from+x}" ]; then
     __audit_from=${SSH_CLIENT%% *}
     [ -n "$__audit_from" ] || __audit_from=$(LC_ALL=C who -m 2>/dev/null | sed -n 's/.*(\(.*\)).*/\1/p')
@@ -7,7 +8,7 @@ if [[ $- == *i* ]] && [ -z "${__audit_from+x}" ]; then
     __audit_cmd() {
         local entry num cmd
         HISTCONTROL=; HISTIGNORE=
-        entry=$(HISTTIMEFORMAT= builtin history 1)
+        entry=$(HISTTIMEFORMAT='' builtin history 1)
         if [[ $entry =~ ^\ *([0-9]+)\*?\ +(.*)$ ]]; then
             num=${BASH_REMATCH[1]}; cmd=${BASH_REMATCH[2]}
         else

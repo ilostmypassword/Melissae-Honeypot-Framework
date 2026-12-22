@@ -80,9 +80,8 @@ _py_mongo() {
 }
 
 _mongo_wait() {
-    local i
-    for i in $(seq 1 60); do
-        if docker exec melissae_mongo mongo --quiet --eval 'db.adminCommand({ping: 1}).ok' 2>/dev/null | grep -q '^1$'; then
+    for _ in $(seq 1 60); do
+        if grep -q '^1$' < <(docker exec melissae_mongo mongo --quiet --eval 'db.adminCommand({ping: 1}).ok' 2>/dev/null); then
             return 0
         fi
         sleep 1
@@ -303,7 +302,7 @@ _ensure_crl() {
 }
 
 _reload_nginx() {
-    if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx melissae_dashboard; then
+    if grep -qx melissae_dashboard < <(docker ps --format '{{.Names}}' 2>/dev/null); then
         docker exec melissae_dashboard nginx -s reload >/dev/null 2>&1 \
             && debug "Dashboard nginx reloaded" \
             || warn "Could not reload nginx: run 'restart' to apply the revocation"
@@ -511,7 +510,7 @@ cmd_status() {
     while IFS='|' read -r svc state health; do
         [ -z "$svc" ] && continue
         local icon color
-        if echo "$state" | grep -Eqi "up|running"; then
+        if grep -Eqi "up|running" <<< "$state"; then
             icon="●"; color="${GREEN}"
         else
             icon="○"; color="${RED}"
@@ -818,14 +817,14 @@ cmd_revoke() {
         warn "No certificate on file for '$sensor_name' (already revoked?)"
     fi
 
-    if ! _py_mongo -c "
+    if ! grep -q OK < <(_py_mongo -c "
 from pymongo import MongoClient
 client = MongoClient(__import__('os').environ['MELISSAE_MONGO_URI'], serverSelectionTimeoutMS=3000)
 db = client['melissae']
 db['sensors'].delete_one({'sensor_id': '$sensor_name'})
 db['enrollment_tokens'].delete_many({'sensor_id': '$sensor_name'})
 print('OK')
-" 2>/dev/null | grep -q OK; then
+" 2>/dev/null); then
         error "Certificate revoked but the sensor could not be unregistered (is MongoDB running?)"
         return 1
     fi
@@ -1046,7 +1045,8 @@ cmd_certs() {
                 return
             fi
             for dir in "$CERTS_DIR"/*/; do
-                local name=$(basename "$dir")
+                local name
+                name=$(basename "$dir")
                 local cert="$dir/$name.crt"
                 if [ -f "$cert" ]; then
                     local expiry
@@ -1137,7 +1137,7 @@ except Exception as e:
     sys.exit(1)
 " 2>/dev/null)
 
-    if [ $? -ne 0 ] || echo "$mongo_stats" | grep -q "^ERROR:"; then
+    if [ $? -ne 0 ] || grep -q "^ERROR:" <<< "$mongo_stats"; then
         warn "Cannot connect to MongoDB."
         return 1
     fi
@@ -1545,7 +1545,7 @@ cmd_install() {
     add_cron() {
         local cmd=$1
         local desc=$2
-        if ! echo "$current_cron" | grep -Fq "$cmd"; then
+        if ! grep -Fq "$cmd" <<< "$current_cron"; then
             current_cron="$current_cron
 $cmd"
             debug "Added: $desc"

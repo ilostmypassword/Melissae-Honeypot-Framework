@@ -1,0 +1,12 @@
+1780308240: mosquitto version 2.1.4 running
+1780308241: New connection from 203.0.113.50:34136 on port 1883.
+1780308241: New client connected from 203.0.113.50:34136 as bot 1 (p4, c1, k60).
+1780308241: No will message specified.
+1780308241: Sending CONNACK to bot 1 (0, 0)
+1780308242: Received SUBSCRIBE from bot 1
+1780308242: 	# (QoS 0)
+1780308242: bot 1 0 #
+1780308242: Sending SUBACK to bot 1
+1780308243: Received PUBLISH from bot 1 (d0, q0, r0, m0, 'cmd/x', ... (5 bytes))
+1780308244: Received DISCONNECT from bot 1
+1780308244: Client bot 1 [203.0.113.50:34136] disconnected.
