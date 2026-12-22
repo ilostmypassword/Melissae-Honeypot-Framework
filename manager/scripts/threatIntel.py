@@ -400,10 +400,16 @@ def recompute_threats(db) -> int:
     for ip, bucket in by_ip.items():
         threats[ip] = _compute_threat(ip, bucket, links.get(ip))
         threats[ip]["protocols"] = protocols_by_ip.get(ip, [])
+        threats[ip]["created_at"] = (existing.get(ip) or {}).get("created_at") or _created_at(bucket, stats.get(ip) or {})
         if ip in geo:
             threats[ip]["geo"] = geo[ip]
     _store_threats(db, threats, existing, campaign_docs)
     return len(threats)
+
+
+def _created_at(bucket: Dict, stats: Dict) -> str:
+    dates = [d for d in (bucket["first_seen"], _parse_iso(stats.get("first_seen"))) if d]
+    return _format_utc_iso(min(dates, default=datetime.now(timezone.utc)))
 
 
 def _public_content(threat: Dict) -> Dict:

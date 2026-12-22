@@ -1386,6 +1386,8 @@ def api_threats():
         verdict = request.args.get("verdict")
         if verdict in ("malicious", "suspicious", "benign"):
             query["verdict"] = verdict
+        if request.args.get("campaign"):
+            query["campaign.id"] = _as_int(request.args["campaign"], 0, 0, (1 << 63) - 1)
         try:
             limit, skip = _page_args(request.args, MAX_RESULTS_THREATS, MAX_RESULTS_THREATS)
         except (ValueError, TypeError):
@@ -2094,6 +2096,7 @@ def _v1_threat(doc, trusted):
         "alert_count": doc.get("alert_count") or 0,
         "first_seen": doc.get("first_seen"),
         "last_seen": doc.get("last_seen"),
+        "created_at": doc.get("created_at"),
         "updated_at": doc.get("updated_at"),
         "geo": {"asn": None, "as_name": "", **doc["geo"]} if doc.get("geo") else None,
         **{key: doc.get(key) or [] for key in _V1_THREAT_LISTS},

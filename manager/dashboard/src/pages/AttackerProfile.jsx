@@ -202,8 +202,9 @@ function Header({ data, threat, onSearch }) {
     navigate('/inspektor')
   }
 
-  const exportStix = () => {
-    downloadJson(buildStixBundle([{ ...threat, ip: data.ip }]), `melissae-ioc_${data.ip.replace(/[^\w.-]/g, '_')}.json`)
+  const exportStix = async () => {
+    const seen = { first_seen: data.first_seen, last_seen: data.last_seen }
+    downloadJson(await buildStixBundle([{ ...seen, ...threat, ip: data.ip }]), `melissae-ioc_${data.ip.replace(/[^\w.-]/g, '_')}.json`)
   }
 
   return (
