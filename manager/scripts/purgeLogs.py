@@ -5,12 +5,12 @@ from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
 import ip_stats
-from melissae_config import mongo_uri
+from melissae_config import int_setting, mongo_uri
 
 MONGO_URI = mongo_uri()
 DB_NAME = os.getenv("MONGO_DB", "melissae")
 
-LOG_RETENTION_DAYS = int(os.getenv("MELISSAE_LOG_RETENTION_DAYS", "30"))
+LOG_RETENTION_DAYS = int_setting("MELISSAE_LOG_RETENTION_DAYS", 30, 1, 3650)
 
 def purge_old_logs():
     cutoff = datetime.now(timezone.utc) - timedelta(days=LOG_RETENTION_DAYS)

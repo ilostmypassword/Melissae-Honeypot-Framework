@@ -11,7 +11,7 @@ import time
 import urllib.request
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from pymongo import MongoClient, UpdateOne
 from pymongo.errors import PyMongoError
@@ -19,7 +19,7 @@ from pymongo.errors import PyMongoError
 import campaigns
 import ip_stats
 import migrations
-from melissae_config import mongo_uri, setting
+from melissae_config import int_setting, mongo_uri
 
 from rule_engine import run_due_rules
 
@@ -31,18 +31,16 @@ VERDICT_SUSPICIOUS = 30
 ALERTS_LOOKBACK_DAYS = 90
 
 
+GEOIP_MAX_PER_RUN = 500
+GEOIP_RETRY_AFTER = timedelta(hours=24)
+
+
 def _campaign_boost() -> int:
-    try:
-        return max(0, min(50, int(setting("MELISSAE_CAMPAIGN_BOOST", "20"))))
-    except ValueError:
-        return 20
+    return int_setting("MELISSAE_CAMPAIGN_BOOST", 20, 0, 50)
 
 
 def _benign_idle_hours() -> int:
-    try:
-        return max(0, int(setting("MELISSAE_BENIGN_IDLE_HOURS", "0")))
-    except ValueError:
-        return 0
+    return int_setting("MELISSAE_BENIGN_IDLE_HOURS", 0, 0, 24 * 3650)
 
 
 def _parse_iso(value: Optional[str]) -> Optional[datetime]:
@@ -98,11 +96,41 @@ def get_existing_geo(db, ips: List[str]) -> Dict[str, Dict]:
         return {}
 
 
-def batch_geolocate(ips: List[str]) -> Dict[str, Dict]:
+def _geo_failures(db) -> set:
+    try:
+        cutoff = datetime.now(timezone.utc) - GEOIP_RETRY_AFTER
+        db["geoip_failures"].create_index("at", expireAfterSeconds=int(GEOIP_RETRY_AFTER.total_seconds()))
+        return {d["_id"] for d in db["geoip_failures"].find({"at": {"$gte": cutoff}}, {"_id": 1})}
+    except PyMongoError:
+        return set()
+
+
+def _remember_geo_failures(db, ips: List[str]) -> None:
+    now = datetime.now(timezone.utc)
+    try:
+        if ips:
+            db["geoip_failures"].bulk_write(
+                [UpdateOne({"_id": ip}, {"$set": {"at": now}}, upsert=True) for ip in ips], ordered=False)
+    except PyMongoError:
+        pass
+
+
+def _locate_new(db, ips: List[str], base_scores: Dict[str, int]) -> Dict[str, Dict]:
+    if not ips:
+        return {}
+    failed = _geo_failures(db)
+    wanted = sorted((ip for ip in ips if ip not in failed), key=lambda ip: -base_scores.get(ip, 0))
+    found, unknown = batch_geolocate(wanted[:GEOIP_MAX_PER_RUN])
+    _remember_geo_failures(db, unknown)
+    return found
+
+
+def batch_geolocate(ips: List[str]) -> Tuple[Dict[str, Dict], List[str]]:
     public_ips = [ip for ip in ips if not is_private_ip(ip)]
     if not public_ips:
-        return {}
+        return {}, []
     results: Dict[str, Dict] = {}
+    unknown: List[str] = []
     batch_size = 100
     for i in range(0, len(public_ips), batch_size):
         batch = public_ips[i:i + batch_size]
@@ -117,18 +145,22 @@ def batch_geolocate(ips: List[str]) -> Dict[str, Dict]:
                 headers={"Content-Type": "application/json"},
             )
             with urllib.request.urlopen(req, timeout=15) as resp:
-                data = json.loads(resp.read())
+                data = json.loads(resp.read(1 << 20))
             if not isinstance(data, list):
                 continue
             for item in data:
-                if not isinstance(item, dict) or item.get("status") != "success":
+                if not isinstance(item, dict):
                     continue
                 q = item.get("query", "")
                 if q not in batch:
                     continue
+                if item.get("status") != "success":
+                    unknown.append(q)
+                    continue
                 lat = _validate_coordinate(item.get("lat"), -90, 90)
                 lon = _validate_coordinate(item.get("lon"), -180, 180)
                 if lat == 0.0 and lon == 0.0:
+                    unknown.append(q)
                     continue
                 results[q] = {
                     "country": _sanitize_geo_string(item.get("country", "")),
@@ -143,7 +175,7 @@ def batch_geolocate(ips: List[str]) -> Dict[str, Dict]:
             print(f"[threatIntel] GeoIP batch error: {e}")
         if i + batch_size < len(public_ips):
             time.sleep(4)
-    return results
+    return results, unknown
 
 
 def _new_bucket() -> Dict:
@@ -367,7 +399,7 @@ def recompute_threats(db) -> int:
     new_ips = [ip for ip in all_ips
                if ip not in existing_geo and not is_private_ip(ip)]
     if new_ips:
-        existing_geo.update(batch_geolocate(new_ips))
+        existing_geo.update(_locate_new(db, new_ips, base_scores))
 
     protocols_by_ip = _protocols_from_stats(stats)
 

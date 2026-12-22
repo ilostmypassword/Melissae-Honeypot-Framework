@@ -5,10 +5,11 @@ import { ProtocolTag } from '../components/Tags'
 import PageTabs from '../components/PageTabs'
 import IpLink from '../components/IpLink'
 import { useScope } from '../context/ScopeContext'
-import { formatLogTimestampUTC, formatNumber } from '../utils'
+import { formatLogTimestampUTC, formatNumber, mqlTerm, rowLink } from '../utils'
 
 const PAGE_SIZES = [50, 100, 250, 500]
 const FIELDS = ['protocol', 'ip', 'action', 'user', 'path', 'user-agent', 'status', 'kind', 'cve', 'port', 'date', 'hour', 'sensor']
+const REFINABLE = new Set([...FIELDS, 'sensor_id'])
 const EXAMPLES = [
   'protocol:ssh AND action:successful AND NOT kind:command',
   'cve:CVE',
@@ -37,6 +38,7 @@ export default function Search() {
   const order = searchParams.get('order') === 'asc' ? 'asc' : 'desc'
 
   const [draft, setDraft] = useState(q)
+  const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
@@ -54,13 +56,22 @@ export default function Search() {
       ? fetchLogs({ log_id: logId }).then(rows => ({ total: rows.length, results: rows, terms: [] }))
       : searchLogs({ q, ...scopeParams, limit: pageSize, skip: page * pageSize, order })
     request
-      .then(r => { if (!cancelled) setResult(r) })
-      .catch(err => { if (!cancelled) setError(err.message) })
+      .then(r => {
+        if (cancelled) return
+        const last = Math.max(0, Math.min(Math.ceil((r.total || 0) / pageSize) - 1, maxPage))
+        if (!logId && page > last) update({ page: last || '' }, { replace: true })
+        else setResult(r)
+      })
+      .catch(err => {
+        if (cancelled) return
+        setResult(null)
+        setError(err.message)
+      })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [q, logId, page, pageSize, order, scopeParams])
+  }, [q, logId, page, pageSize, order, scopeParams, attempt]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const update = patch => {
+  const update = (patch, options) => {
     setSearchParams(prev => {
       const next = new URLSearchParams(prev)
       for (const [k, v] of Object.entries(patch)) {
@@ -68,12 +79,19 @@ export default function Search() {
         else next.set(k, String(v))
       }
       return next
-    })
+    }, options)
   }
 
   const submit = e => {
     e?.preventDefault()
-    update({ q: draft.trim(), page: '', log_id: '' })
+    if (draft.trim() === q && page === 0 && !logId) setAttempt(n => n + 1)
+    else update({ q: draft.trim(), page: '', log_id: '' })
+  }
+
+  const refine = (key, value, exclude) => {
+    const term = `${exclude ? 'NOT ' : ''}${mqlTerm(key, value)}`
+    const base = logId ? '' : q
+    update({ q: base ? `${/\bOR\b/i.test(base) ? `(${base})` : base} AND ${term}` : term, page: '', log_id: '' })
   }
 
   const rows = result?.results || []
@@ -88,7 +106,7 @@ export default function Search() {
   return (
     <div className="space-y-5 animate-fade-in">
       <PageTabs title="Search">
-        <button onClick={() => setShowHelp(v => !v)} className="text-xs text-text-muted hover:text-text-primary transition-colors">
+        <button onClick={() => setShowHelp(v => !v)} aria-expanded={showHelp} className="text-xs text-text-muted hover:text-text-primary transition-colors">
           {showHelp ? 'Hide syntax' : 'Query syntax'}
         </button>
       </PageTabs>
@@ -100,6 +118,7 @@ export default function Search() {
           onChange={e => setDraft(e.target.value)}
           maxLength={2000}
           autoFocus
+          aria-label="Search query"
           spellCheck={false}
           placeholder="protocol:ssh AND action:failed — empty to list every event in scope"
           className="flex-1 min-w-0 px-4 py-2.5 bg-surface-secondary border border-border rounded-lg text-text-primary placeholder-text-muted text-sm font-mono focus:border-border-light outline-none"
@@ -147,7 +166,7 @@ export default function Search() {
 
       <div className="glass-card overflow-hidden">
         <div className="flex flex-wrap items-center gap-3 px-4 py-2.5 border-b border-border bg-surface-tertiary/40 text-[11px] text-text-muted">
-          <span className="font-mono">
+          <span className="font-mono" role="status">
             {loading ? 'Searching…' : error ? <span className="text-verdict-malicious">{error}</span> : `${formatNumber(total)} event${total === 1 ? '' : 's'}`}
           </span>
           <span className="flex-1" />
@@ -171,7 +190,7 @@ export default function Search() {
 
         {rows.length === 0 && !loading ? (
           <div className="px-6 py-14 text-center text-text-muted text-sm">
-            {error ? 'The query failed.' : 'No event matches — widen the period in the scope bar or adjust the query.'}
+            {error ? 'The query failed. Check its syntax, or press Search to try again.' : 'No event matches — widen the period in the scope bar or adjust the query.'}
           </div>
         ) : (
           <div className={`overflow-x-auto ${loading ? 'opacity-60' : ''}`}>
@@ -190,8 +209,9 @@ export default function Search() {
                 {rows.map((r, i) => (
                   <Fragment key={i}>
                     <tr
-                      onClick={() => setExpanded(expanded === i ? null : i)}
-                      className={`border-b border-border/30 cursor-pointer transition-colors ${expanded === i ? 'bg-surface-hover/40' : 'hover:bg-surface-hover/20'}`}
+                      {...rowLink(() => setExpanded(expanded === i ? null : i))}
+                      aria-expanded={expanded === i}
+                      className={`row-link border-b border-border/30 transition-colors ${expanded === i ? 'bg-surface-hover/40' : 'hover:bg-surface-hover/20'}`}
                     >
                       <td className="px-3 py-2 font-mono text-text-secondary whitespace-nowrap">{formatLogTimestampUTC(r).replace(' UTC', '')}</td>
                       <td className="px-3 py-2 text-text-muted whitespace-nowrap">{r.sensor_id || '—'}</td>
@@ -211,7 +231,15 @@ export default function Search() {
                             {Object.entries(r).map(([k, v]) => (
                               <Fragment key={k}>
                                 <dt className="text-text-muted font-mono">{k}</dt>
-                                <dd className="text-text-primary font-mono break-all whitespace-pre-wrap">{typeof v === 'object' ? JSON.stringify(v) : String(v)}</dd>
+                                <dd className="group text-text-primary font-mono break-all whitespace-pre-wrap">
+                                  {typeof v === 'object' ? JSON.stringify(v) : String(v)}
+                                  {REFINABLE.has(k) && String(v ?? '').trim() && (
+                                    <span className="ml-2 inline-flex gap-1 align-middle font-sans opacity-60 group-hover:opacity-100 focus-within:opacity-100">
+                                      <button className="btn-row !py-0" onClick={() => refine(k, v, false)} title={`Only events with this ${k}`}>Only</button>
+                                      <button className="btn-row !py-0" onClick={() => refine(k, v, true)} title={`Hide events with this ${k}`}>Exclude</button>
+                                    </span>
+                                  )}
+                                </dd>
                               </Fragment>
                             ))}
                           </dl>

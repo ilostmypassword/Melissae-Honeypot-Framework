@@ -120,7 +120,7 @@ function SkillDetail({ skill }) {
   const body = useMemo(() => skill.markdown.replace(/^#\s+.*\n+/, ''), [skill.markdown])
   return (
     <article className="glass-card flex flex-col min-h-0 min-w-0">
-      <header className="px-5 sm:px-6 pt-5 pb-4 border-b border-border/60">
+      <header className="px-5 sm:px-6 pt-5 pb-4 border-b border-border/60 [overflow-wrap:anywhere]">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="text-base font-semibold text-text-primary">{skill.title}</h2>
           <code className="font-mono text-[11px] text-text-muted">{skill.name}.md</code>

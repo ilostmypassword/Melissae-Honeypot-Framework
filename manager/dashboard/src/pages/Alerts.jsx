@@ -1,10 +1,12 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { fetchAlertCounts, fetchAlerts, fetchNotes, fetchRules, updateAlertStatus, updateAlertsBulk } from '../api'
+import { fetchAlertCounts, fetchAlerts, fetchNotes, fetchRules, updateAlertsBulk } from '../api'
 import { SeverityTag, AlertStatusTag, ProtocolTag } from '../components/Tags'
 import IpLink from '../components/IpLink'
 import PageTabs from '../components/PageTabs'
+import LoadError from '../components/LoadError'
 import { useScope } from '../context/ScopeContext'
+import { useLatestRequest } from '../hooks'
 import { every, formatNumber, formatTimestampUTC, mqlTerm, parseTimestampValue, sameUTCDate, timeAgo, timestampToMs } from '../utils'
 
 const LAST_VISIT_KEY = 'melissae.alerts.lastVisit'
@@ -18,6 +20,7 @@ const SHORTCUTS = [
   ['a', 'Acknowledge (selection or row)'],
   ['r', 'Resolve (selection or row)'],
   ['u', 'Re-open (selection or row)'],
+  ['z', 'Undo the last status change'],
   ['e', 'Expand / collapse group'],
   ['o / Enter', 'Open attacker profile'],
   ['l', 'Show matching logs'],
@@ -47,8 +50,13 @@ function isTypingTarget(el) {
 
 const REFRESH_INTERVAL = 20_000
 const FETCH_LIMIT = 5000
+const ROW_PAGE = 200
+const MEMBER_PAGE = 100
+const UNDO_MS = 10_000
+const DEFAULT_STATUS = 'new,acknowledged'
+const DONE_LABEL = { new: 'reopened', acknowledged: 'acknowledged', resolved: 'resolved' }
 const STATUS_FILTERS = [
-  { label: 'Active', value: 'new,acknowledged' },
+  { label: 'Active', value: DEFAULT_STATUS },
   { label: 'New', value: 'new' },
   { label: 'Acknowledged', value: 'acknowledged' },
   { label: 'Resolved', value: 'resolved' },
@@ -211,9 +219,9 @@ function normalizeMql(query) {
 function buildRuleIpQuery(ruleMql, ip) {
   const cleanRule = normalizeMql(ruleMql)
   const cleanIp = String(ip || '').trim()
-  if (cleanRule && cleanIp) return `(${cleanRule}) AND ip:${cleanIp}`
+  if (cleanRule && cleanIp) return `(${cleanRule}) AND ${mqlTerm('ip', cleanIp)}`
   if (cleanRule) return cleanRule
-  if (cleanIp) return `ip:${cleanIp}`
+  if (cleanIp) return mqlTerm('ip', cleanIp)
   return ''
 }
 
@@ -240,7 +248,7 @@ function groupSearchQuery(group) {
   const query = buildRuleIpQuery(ruleMql, group.ip)
   if (query) return query
   const parts = []
-  if (group.ip) parts.push(`ip:${group.ip}`)
+  if (group.ip) parts.push(mqlTerm('ip', group.ip))
   if (group.protocol) parts.push(`protocol:${group.protocol}`)
   return parts.join(' AND ')
 }
@@ -273,11 +281,12 @@ export default function Alerts() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [alerts, setAlerts] = useState([])
   const [loading, setLoading] = useState(true)
+  const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState(null)
-  const [statusFilter, setStatusFilter] = useState(searchParams.get('status') ?? 'new,acknowledged')
-  const [severityFilter, setSeverityFilter] = useState(searchParams.get('severity') ?? '')
-  const [ruleFilter, setRuleFilter] = useState(searchParams.get('rule_id') ?? '')
-  const [viewMode, setViewMode] = useState(searchParams.get('view') === 'flat' ? 'flat' : 'grouped')
+  const statusFilter = searchParams.get('status') ?? DEFAULT_STATUS
+  const severityFilter = searchParams.get('severity') ?? ''
+  const ruleFilter = searchParams.get('rule_id') ?? ''
+  const viewMode = searchParams.get('view') === 'flat' ? 'flat' : 'grouped'
   const [selected, setSelected] = useState(new Set())
   const [expanded, setExpanded] = useState(new Set())
   const [alertCounts, setAlertCounts] = useState(null)
@@ -285,7 +294,13 @@ export default function Alerts() {
   const [notes, setNotes] = useState({})
   const [lastVisit] = useState(readLastVisit)
   const [onlySinceVisit, setOnlySinceVisit] = useState(false)
-  const [focusIdx, setFocusIdx] = useState(-1)
+  const [focusKey, setFocusKey] = useState(null)
+  const lastIdxRef = useRef(0)
+  const [shown, setShown] = useState(ROW_PAGE)
+  const [fetching, setFetching] = useState(false)
+  const [undo, setUndo] = useState(null)
+  const [failure, setFailure] = useState(null)
+  const startRequest = useLatestRequest()
   const [showHelp, setShowHelp] = useState(false)
   const [ruleCatalog, setRuleCatalog] = useState([])
   const tableRef = useRef(null)
@@ -309,6 +324,7 @@ export default function Alerts() {
   }, [])
 
   const load = useCallback(async () => {
+    const isCurrent = startRequest()
     try {
       const filters = { ...scopeParams }
       if (statusFilter) filters.status = statusFilter
@@ -319,34 +335,46 @@ export default function Alerts() {
         fetchAlertCounts(filters).catch(() => null),
         fetchNotes().catch(() => null),
       ])
+      if (!isCurrent()) return
       setAlerts(sortAlerts(data))
       setAlertCounts(counts)
       if (noteMap) setNotes(noteMap)
+      setLoaded(true)
       setError(null)
     } catch (err) {
-      setError(err.message)
+      if (isCurrent()) setError(err.message)
     } finally {
-      setLoading(false)
+      if (isCurrent()) {
+        setLoading(false)
+        setFetching(false)
+      }
     }
-  }, [statusFilter, severityFilter, ruleFilter, scopeParams])
+  }, [statusFilter, severityFilter, ruleFilter, scopeParams, startRequest])
 
   useEffect(() => {
+    setFetching(true)
+    setShown(ROW_PAGE)
     load()
     return every(load, REFRESH_INTERVAL)
   }, [load])
 
 
-  useEffect(() => {
+  const setParam = (key, value, defaultValue = '') => {
     setSearchParams(prev => {
       const next = new URLSearchParams(prev)
-      const put = (k, v) => (v ? next.set(k, v) : next.delete(k))
-      put('status', statusFilter)
-      put('severity', severityFilter)
-      put('rule_id', ruleFilter)
-      put('view', viewMode !== 'grouped' ? viewMode : '')
-      return next.toString() === prev.toString() ? prev : next
+      if (value === defaultValue) next.delete(key)
+      else next.set(key, value)
+      return next
     }, { replace: true })
-  }, [statusFilter, severityFilter, ruleFilter, viewMode, setSearchParams])
+  }
+
+  const clearFilters = () => {
+    setSearchParams(prev => {
+      const next = new URLSearchParams(prev)
+      for (const k of ['status', 'severity', 'rule_id']) next.delete(k)
+      return next
+    }, { replace: true })
+  }
 
   const ruleOptions = useMemo(() => {
     const seen = new Map()
@@ -424,43 +452,74 @@ export default function Alerts() {
     })
   }
 
-  const setStatus = async (id, status) => {
+  const bulkSet = async (ids, status) => {
+    if (busy || !ids || ids.length === 0) return
+    const wanted = new Set(ids)
+    const before = {}
+    for (const a of alerts) {
+      if (wanted.has(a._id) && a.status !== status) (before[a.status] ||= []).push(a._id)
+    }
     setBusy(true)
+    setFailure(null)
+    setUndo(null)
     try {
-      await updateAlertStatus(id, status)
-      await load()
+      await updateAlertsBulk(ids, status)
+      setSelected(new Set())
+      const changed = Object.values(before).reduce((n, l) => n + l.length, 0)
+      if (changed > 0) setUndo({ before, text: `${formatNumber(changed)} alert${changed > 1 ? 's' : ''} ${DONE_LABEL[status]}` })
     } catch (err) {
-      setError(err.message)
+      setFailure(`Alerts not updated: ${err.message}`)
     } finally {
+      await load()
       setBusy(false)
     }
   }
 
-  const bulkSet = async (ids, status) => {
-    if (!ids || ids.length === 0) return
+  const undoLast = async () => {
+    if (!undo || busy) return
     setBusy(true)
+    setUndo(null)
     try {
-      await updateAlertsBulk(ids, status)
-      setSelected(new Set())
-      await load()
+      for (const [status, ids] of Object.entries(undo.before)) await updateAlertsBulk(ids, status)
     } catch (err) {
-      setError(err.message)
+      setFailure(`Undo failed: ${err.message}`)
     } finally {
+      await load()
       setBusy(false)
     }
   }
+
+  useEffect(() => {
+    if (!undo) return undefined
+    const t = setTimeout(() => setUndo(null), UNDO_MS)
+    return () => clearTimeout(t)
+  }, [undo])
 
   const rows = viewMode === 'grouped' ? groups : visibleAlerts
   const rowMembers = row => (viewMode === 'grouped' ? row.members : [row])
 
-  useEffect(() => {
-    setFocusIdx(i => (rows.length === 0 ? -1 : Math.min(i, rows.length - 1)))
-  }, [rows.length])
+  const rowKey = row => (viewMode === 'grouped' ? row.key : row._id)
+
+  const focusIdx = focusKey == null ? -1 : rows.findIndex(row => rowKey(row) === focusKey)
+  const focusRow = idx => {
+    const row = rows[idx]
+    if (!row) return
+    lastIdxRef.current = idx
+    if (idx >= shown) setShown(idx + ROW_PAGE)
+    setFocusKey(rowKey(row))
+  }
 
   useEffect(() => {
-    if (focusIdx < 0) return
-    tableRef.current?.querySelector(`[data-row="${focusIdx}"]`)?.scrollIntoView({ block: 'nearest' })
-  }, [focusIdx])
+    if (focusKey == null) return
+    if (focusIdx >= 0) lastIdxRef.current = focusIdx
+    else if (rows.length > 0) setFocusKey(rowKey(rows[Math.min(lastIdxRef.current, rows.length - 1)]))
+    else setFocusKey(null)
+  }, [rows, focusKey, focusIdx]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (focusKey == null) return
+    tableRef.current?.querySelector('tr.is-focused')?.scrollIntoView({ block: 'nearest' })
+  }, [focusKey, shown])
 
   const keyHandler = useRef(null)
   keyHandler.current = e => {
@@ -479,9 +538,9 @@ export default function Alerts() {
     if (key === 'Escape') { setShowHelp(false); return }
     if (showHelp) return
     if (key === 'j' || key === 'ArrowDown') {
-      if (rows.length) setFocusIdx(i => Math.min(rows.length - 1, i + 1))
+      focusRow(Math.min(rows.length - 1, focusIdx + 1))
     } else if (key === 'k' || key === 'ArrowUp') {
-      if (rows.length) setFocusIdx(i => Math.max(0, i - 1))
+      focusRow(Math.max(0, focusIdx - 1))
     } else if (key === 'x' && row) {
       toggleSelectedMany(rowMembers(row).map(m => m._id))
     } else if (key === 'a') {
@@ -490,6 +549,8 @@ export default function Alerts() {
       bulkSet(targetMembers(m => m.status !== 'resolved'), 'resolved')
     } else if (key === 'u') {
       bulkSet(targetMembers(m => m.status !== 'new'), 'new')
+    } else if (key === 'z') {
+      undoLast()
     } else if (key === 'e' && row && viewMode === 'grouped') {
       toggleExpanded(row.key)
     } else if ((key === 'o' || key === 'Enter') && row?.ip) {
@@ -561,11 +622,6 @@ export default function Alerts() {
           <span className="tabular-nums">{formatNumber(stats.new)} new</span>
           <span className="tabular-nums">{formatNumber(stats.acknowledged)} acknowledged</span>
           {stats.critical > 0 && <span className="tabular-nums text-verdict-malicious">{formatNumber(stats.critical)} critical</span>}
-          {alerts.length >= FETCH_LIMIT && alerts.length < stats.total && (
-            <span className="text-verdict-suspicious" title="Narrow the time range, severity or rule filter to reach older alerts">
-              Listing the {formatNumber(alerts.length)} most recent
-            </span>
-          )}
           {lastVisit != null && (
             <button
               onClick={() => setOnlySinceVisit(v => !v)}
@@ -603,6 +659,13 @@ export default function Alerts() {
             </button>
             <button
               disabled={busy}
+              onClick={() => bulkSet([...selected], 'new')}
+              className="btn"
+            >
+              Reopen
+            </button>
+            <button
+              disabled={busy}
               onClick={() => setSelected(new Set())}
               className="px-3 py-1.5 text-xs text-text-muted hover:text-text-primary transition-colors"
             >
@@ -612,24 +675,18 @@ export default function Alerts() {
         )}
       </div>
 
-      {error && (
-        <div className="glass-card text-verdict-malicious p-4 text-sm border-verdict-malicious/20">
-          {error}
-        </div>
-      )}
-
-
-
+      {error && <LoadError stale={loaded} title="Unable to load alerts" message={error} onRetry={load} />}
 
       <div className="flex flex-col lg:flex-row lg:items-center gap-x-5 gap-y-3 flex-wrap">
-        <FilterPills label="View"     options={VIEW_MODES}        value={viewMode}       onChange={setViewMode} />
-        <FilterPills label="Status"   options={STATUS_FILTERS}    value={statusFilter}   onChange={setStatusFilter} />
-        <FilterPills label="Severity" options={SEVERITY_FILTERS}  value={severityFilter} onChange={setSeverityFilter} />
+        <FilterPills label="View"     options={VIEW_MODES}        value={viewMode}       onChange={v => setParam('view', v, 'grouped')} />
+        <FilterPills label="Status"   options={STATUS_FILTERS}    value={statusFilter}   onChange={v => setParam('status', v, DEFAULT_STATUS)} />
+        <FilterPills label="Severity" options={SEVERITY_FILTERS}  value={severityFilter} onChange={v => setParam('severity', v)} />
         <div className="flex items-center gap-1.5 min-w-0 max-w-full">
           <span className="text-xs text-text-muted">Rule</span>
           <select
             value={ruleFilter}
-            onChange={e => setRuleFilter(e.target.value)}
+            onChange={e => setParam('rule_id', e.target.value)}
+            aria-label="Rule"
             className="min-w-0 flex-1 lg:flex-none max-w-full px-2.5 py-1.5 bg-surface-secondary border border-border rounded-lg text-text-primary text-xs focus:border-border-light outline-none transition-colors"
           >
             <option value="">All rules</option>
@@ -641,18 +698,27 @@ export default function Alerts() {
       </div>
 
 
-      <div className="glass-card overflow-hidden" ref={tableRef}>
+      <div className={`glass-card overflow-hidden transition-opacity ${fetching && loaded ? 'opacity-60' : ''}`} aria-busy={fetching} ref={tableRef}>
         {stats.total > alerts.length && (
           <div className="px-4 py-2 border-b border-border/50 bg-surface-tertiary/40 text-[11px] text-text-muted font-mono">
-            Showing latest {formatNumber(alerts.length)} of {formatNumber(stats.total)} matching alerts. Counters include all matches.
+            Showing latest {formatNumber(alerts.length)} of {formatNumber(stats.total)} matching alerts. Counters include all matches; narrow the period, severity or rule to reach the others.
           </div>
         )}
         {rows.length === 0 ? (
           <div className="px-6 py-12 text-center text-text-muted text-sm">
-            {onlySinceVisit ? 'Nothing new since your last visit.' : 'No alerts match the current filters.'}
+            {!loaded ? 'Alerts could not be loaded.'
+              : onlySinceVisit ? 'Nothing new since your last visit.'
+                : statusFilter === DEFAULT_STATUS && !severityFilter && !ruleFilter
+                  ? 'No active alert in this scope: the queue is clear.'
+                  : (
+                    <>
+                      No alerts match the current filters.{' '}
+                      <button onClick={clearFilters} className="text-accent hover:underline">Clear filters</button>
+                    </>
+                  )}
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border">
@@ -662,6 +728,7 @@ export default function Alerts() {
                       checked={viewMode === 'flat' ? flatSelectedAll : groupedSelectedAll}
                       onChange={viewMode === 'flat' ? toggleAllFlat : toggleAllGroups}
                       className="accent-accent"
+                      aria-label="Select all"
                     />
                   </th>
                   {viewMode === 'grouped' && <th className="px-2 py-2.5 w-6" />}
@@ -685,14 +752,14 @@ export default function Alerts() {
               </thead>
               <tbody>
                 {viewMode === 'grouped'
-                  ? groups.map((g, idx) => (
+                  ? groups.slice(0, shown).map((g, idx) => (
                       <GroupRows
                         key={g.key}
                         idx={idx}
                         focused={idx === focusIdx}
                         fresh={isFresh(g.last_seen)}
                         note={notes[g.ip]?.text}
-                        onFocus={() => setFocusIdx(idx)}
+                        onFocus={() => focusRow(idx)}
                         group={g}
                         status={groupStatus(g)}
                         expanded={expanded.has(g.key)}
@@ -707,27 +774,51 @@ export default function Alerts() {
                         onResolve={() => bulkSet(g.members.filter(m => m.status !== 'resolved').map(m => m._id), 'resolved')}
                         onReopen={() => bulkSet(g.members.filter(m => m.status !== 'new').map(m => m._id), 'new')}
                         memberSelected={selected}
-                        onMemberStatus={setStatus}
+                        onMemberStatus={(id, status) => bulkSet([id], status)}
                       />
                     ))
-                  : visibleAlerts.map((a, idx) => (
+                  : visibleAlerts.slice(0, shown).map((a, idx) => (
                       <FlatRow
                         key={a._id}
                         idx={idx}
                         focused={idx === focusIdx}
                         fresh={isFresh(a.created_at)}
                         note={notes[a.ip]?.text}
-                        onFocus={() => setFocusIdx(idx)}
+                        onFocus={() => focusRow(idx)}
                         alert={a}
                         selected={selected.has(a._id)}
                         busy={busy}
                         onToggle={() => toggleSelected(a._id)}
                         onNavigateLogs={navigateLogsForAlert}
-                        onStatus={setStatus}
+                        onStatus={(id, status) => bulkSet([id], status)}
                       />
                     ))}
               </tbody>
             </table>
+            {rows.length > shown && (
+              <button
+                onClick={() => setShown(n => n + ROW_PAGE)}
+                className="w-full py-2.5 text-xs font-semibold text-accent hover:bg-surface-hover/30 border-t border-border/50"
+              >
+                Show more ({formatNumber(rows.length - shown)} remaining)
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div role="status" className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40">
+        {failure && (
+          <div className="glass-card flex items-center gap-4 px-4 py-2.5 text-xs text-verdict-malicious shadow-lg animate-slide-up">
+            {failure}
+            <button onClick={() => setFailure(null)} className="text-text-muted hover:text-text-primary" aria-label="Dismiss the error">✕</button>
+          </div>
+        )}
+        {undo && (
+          <div className="glass-card flex items-center gap-4 px-4 py-2.5 text-xs text-text-primary shadow-lg animate-slide-up">
+            {undo.text}
+            <button onClick={undoLast} disabled={busy} className="font-semibold text-accent hover:text-accent-hover">Undo</button>
+            <button onClick={() => setUndo(null)} className="text-text-muted hover:text-text-primary" aria-label="Dismiss">✕</button>
           </div>
         )}
       </div>
@@ -746,7 +837,7 @@ function ShortcutHelp({ onClose }) {
       <div role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" className="glass-card w-full max-w-sm p-5 shadow-2xl">
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-sm font-semibold text-text-primary">Keyboard shortcuts</h2>
-          <button onClick={onClose} className="text-text-muted hover:text-text-primary" aria-label="Close">✕</button>
+          <button onClick={onClose} className="text-text-muted hover:text-text-primary" aria-label="Close" autoFocus>✕</button>
         </div>
         <dl className="space-y-2">
           {SHORTCUTS.map(([k, label]) => (
@@ -801,13 +892,14 @@ function GroupRows({
   const activeCount = (group.status_counts.new || 0) + (group.status_counts.acknowledged || 0)
   return (
     <>
-      <tr data-row={idx} onClick={onFocus} className={rowClass(focused, fresh)}>
+      <tr data-row={idx} aria-current={focused || undefined} onClick={onFocus} className={rowClass(focused, fresh)}>
         <td className="px-3 py-2.5">
           <input
             type="checkbox"
             checked={allSelected}
             onChange={onToggleSelect}
             className="accent-accent"
+            aria-label={`Select ${group.rule_name} from ${group.ip || 'unknown source'}`}
           />
         </td>
         <td className="px-2 py-2.5">
@@ -815,6 +907,8 @@ function GroupRows({
             onClick={onToggleExpand}
             className="text-text-muted hover:text-text-primary transition-colors"
             title={expanded ? 'Collapse' : 'Expand'}
+            aria-label={`${expanded ? 'Collapse' : 'Expand'} ${group.rule_name}`}
+            aria-expanded={expanded}
           >
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"
               className={`transition-transform ${expanded ? 'rotate-90' : ''}`}>
@@ -888,7 +982,7 @@ function GroupRows({
           </div>
         </td>
       </tr>
-      {expanded && group.members.map(m => (
+      {expanded && group.members.slice(0, MEMBER_PAGE).map(m => (
         <tr key={m._id} className="border-b border-border/20 bg-surface-tertiary/20 hover:bg-surface-hover/20 transition-colors">
           <td className="px-3 py-2 pl-6">
             <input
@@ -896,6 +990,7 @@ function GroupRows({
               checked={memberSelected.has(m._id)}
               onChange={() => onToggleMember(m._id)}
               className="accent-accent"
+              aria-label="Select this alert"
             />
           </td>
           <td colSpan={2} className="px-3 py-2 text-xs text-text-secondary tabular-nums whitespace-nowrap" title={formatTime(m.created_at)}>
@@ -945,19 +1040,27 @@ function GroupRows({
           </td>
         </tr>
       ))}
+      {expanded && group.members.length > MEMBER_PAGE && (
+        <tr className="border-b border-border/20 bg-surface-tertiary/20">
+          <td colSpan={9} className="px-3 py-2 text-center text-[11px] text-text-muted">
+            {formatNumber(group.members.length - MEMBER_PAGE)} older alerts of this group are not drawn; group actions still cover them.
+          </td>
+        </tr>
+      )}
     </>
   )
 }
 
 function FlatRow({ idx, focused, fresh, note, onFocus, alert: a, selected, busy, onToggle, onNavigateLogs, onStatus }) {
   return (
-    <tr data-row={idx} onClick={onFocus} className={rowClass(focused, fresh)}>
+    <tr data-row={idx} aria-current={focused || undefined} onClick={onFocus} className={rowClass(focused, fresh)}>
       <td className="px-3 py-2.5">
         <input
           type="checkbox"
           checked={selected}
           onChange={onToggle}
           className="accent-accent"
+          aria-label={`Select ${a.rule_name || a.rule_id}`}
         />
       </td>
       <td className="px-3 py-2.5 whitespace-nowrap">

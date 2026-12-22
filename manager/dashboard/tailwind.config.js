@@ -16,7 +16,7 @@ export default {
         text: {
           primary: '#d8dee7',
           secondary: '#9aa4b2',
-          muted: '#727d8b',
+          muted: '#8390a0',
         },
         accent: {
           DEFAULT: '#7f8ea3',
@@ -24,13 +24,14 @@ export default {
           glow: '#6f7f92',
         },
         protocol: {
-          ssh: '#6f96ad',
-          ftp: '#b18aa0',
-          http: '#8fa88f',
-          modbus: '#958bb0',
-          mqtt: '#b59a75',
-          telnet: '#ad8582',
+          ssh: '#3987e5',
+          ftp: '#d95926',
+          http: '#199e70',
+          modbus: '#c98500',
+          mqtt: '#9085e9',
+          telnet: '#d55181',
         },
+        severity: { high: '#cc8b62' },
         verdict: {
           benign: '#7aa889',
           suspicious: '#c4a36a',
@@ -38,7 +39,7 @@ export default {
         },
       },
       fontFamily: {
-        sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'],
+        sans: ['Inter Variable', 'Inter', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'],
         mono: ['JetBrains Mono', 'Fira Code', 'monospace'],
       },
       boxShadow: {

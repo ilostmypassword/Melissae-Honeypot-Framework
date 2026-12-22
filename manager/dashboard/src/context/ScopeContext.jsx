@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
 const STORAGE_KEY = 'melissae.scope'
@@ -32,14 +32,23 @@ function loadStored() {
   }
 }
 
-function fromUrl(search, prev) {
+function fromUrl(search, stored) {
   const p = new URLSearchParams(search)
   const sensor = p.get('sensor')
   const range = p.get('range')
+  const hasRange = RANGE_VALUES.has(range)
   return {
-    sensor: sensor != null ? sensor.slice(0, 64) : prev.sensor,
-    range: RANGE_VALUES.has(range) ? range : prev.range,
+    sensor: sensor != null ? sensor.slice(0, 64) : hasRange ? '' : stored.sensor,
+    range: hasRange ? range : stored.range,
   }
+}
+
+function withScope(search, { sensor, range }) {
+  const p = new URLSearchParams(search)
+  if (sensor) p.set('sensor', sensor)
+  else p.delete('sensor')
+  p.set('range', range)
+  return p.toString()
 }
 
 const ScopeContext = createContext(null)
@@ -54,45 +63,51 @@ export function useScope() {
 export function ScopeProvider({ children }) {
   const location = useLocation()
   const navigate = useNavigate()
-  const [scope, setScopeState] = useState(() => fromUrl(location.search, loadStored()))
+  const [stored, setStored] = useState(loadStored)
+  const { pathname, search, hash } = location
+  const scoped = isScopedPath(pathname)
+  const { sensor, range } = scoped ? fromUrl(search, stored) : stored
+
+  const locationRef = useRef(location)
+  useEffect(() => { locationRef.current = location }, [location])
 
   useEffect(() => {
-    setScopeState(prev => {
-      const next = fromUrl(location.search, prev)
-      return next.sensor === prev.sensor && next.range === prev.range ? prev : next
-    })
-  }, [location.search])
-
-  useEffect(() => {
+    setStored(prev => (prev.sensor === sensor && prev.range === range ? prev : { sensor, range }))
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(scope))
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ sensor, range }))
     } catch {
       /* storage unavailable */
     }
-    if (!isScopedPath(location.pathname)) return
-    const p = new URLSearchParams(location.search)
-    const before = p.toString()
-    if (scope.sensor) p.set('sensor', scope.sensor)
-    else p.delete('sensor')
-    p.set('range', scope.range)
-    if (p.toString() !== before) {
-      navigate({ pathname: location.pathname, search: `?${p}`, hash: location.hash }, { replace: true })
+  }, [sensor, range])
+
+  useEffect(() => {
+    if (!scoped) return
+    const next = withScope(search, { sensor, range })
+    if (next !== new URLSearchParams(search).toString()) {
+      navigate({ pathname, search: `?${next}`, hash }, { replace: true })
     }
-  }, [scope, location.pathname, location.search, location.hash, navigate])
+  }, [scoped, pathname, search, hash, sensor, range, navigate])
 
   const setScope = useCallback(patch => {
-    setScopeState(prev => {
-      const next = { ...prev, ...patch }
-      if (!RANGE_VALUES.has(next.range)) next.range = prev.range
-      return next.sensor === prev.sensor && next.range === prev.range ? prev : next
-    })
-  }, [])
+    const loc = locationRef.current
+    const next = { sensor, range, ...patch }
+    if (!RANGE_VALUES.has(next.range)) next.range = range
+    if (next.sensor === sensor && next.range === range) return
+    if (!isScopedPath(loc.pathname)) {
+      setStored(next)
+      return
+    }
+    const p = new URLSearchParams(withScope(loc.search, next))
+    p.delete('page')
+    navigate({ pathname: loc.pathname, search: `?${p}`, hash: loc.hash }, { replace: true })
+  }, [sensor, range, navigate])
 
   const value = useMemo(() => ({
-    ...scope,
+    sensor,
+    range,
     setScope,
-    params: { sensor_id: scope.sensor || undefined, range: scope.range },
-  }), [scope, setScope])
+    params: { sensor_id: sensor || undefined, range },
+  }), [sensor, range, setScope])
 
   return <ScopeContext.Provider value={value}>{children}</ScopeContext.Provider>
 }

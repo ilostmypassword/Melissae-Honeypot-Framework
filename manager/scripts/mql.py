@@ -20,12 +20,15 @@ _FIELD_GETTERS = {
 }
 
 
+def _hour_part(value: str) -> str:
+    hour = str(value).lower().split(":")[0].strip()
+    return hour.zfill(2) if hour.isdigit() else hour
+
+
 def _match_hour(log_hour: str, search_value: str) -> bool:
     if not log_hour:
         return False
-    log_h = log_hour.lower().split(":")[0]
-    search_h = search_value.lower().split(":")[0]
-    return log_h == search_h
+    return _hour_part(log_hour) == _hour_part(search_value)
 
 
 def _unquote(s: str) -> str:
@@ -53,6 +56,12 @@ def _is_full_ip(value: str) -> bool:
         return False
 
 
+_TEXT_FIELDS = ("protocol", "action", "ip", "date", "hour", "timestamp", "user",
+                "user-agent", "path", "cve", "sensor_id", "kind")
+_NUMERIC_FIELDS = ("port", "status")
+_SEARCHABLE_FIELDS = _TEXT_FIELDS + _NUMERIC_FIELDS
+
+
 def _match_simple_term(log: Dict, term: str) -> bool:
     term = term.strip()
     if not term:
@@ -73,14 +82,20 @@ def _match_simple_term(log: Dict, term: str) -> bool:
     needle = _unquote(term).lower()
     if not needle:
         return False
-    return any(needle in str(v or "").lower() for v in log.values())
+    return any(needle in str(log.get(f) if log.get(f) is not None else "").lower()
+               for f in _SEARCHABLE_FIELDS)
 
 
 _KEYWORDS = {"AND", "OR", "NOT"}
+MAX_DEPTH = 40
 
 
-def _is_word_char(ch: str) -> bool:
-    return ch.isalnum() or ch == "_"
+class QueryError(ValueError):
+    pass
+
+
+def _ends_keyword(ch: str) -> bool:
+    return ch.isspace() or ch in '()!"'
 
 
 def _tokenize(query: str) -> List[str]:
@@ -100,8 +115,7 @@ def _tokenize(query: str) -> List[str]:
         keyword = next(
             (kw for kw in _KEYWORDS
              if query[i:i + len(kw)].upper() == kw
-             and (i == 0 or not _is_word_char(query[i - 1]))
-             and (i + len(kw) == n or not _is_word_char(query[i + len(kw)]))),
+             and (i + len(kw) == n or _ends_keyword(query[i + len(kw)]))),
             None,
         )
         if keyword:
@@ -135,6 +149,7 @@ class _Parser:
     def __init__(self, tokens: List[str]):
         self.tokens = tokens
         self.pos = 0
+        self.depth = 0
 
     def _peek(self) -> Optional[str]:
         return self.tokens[self.pos] if self.pos < len(self.tokens) else None
@@ -151,15 +166,14 @@ class _Parser:
         return None
 
     def parse_or(self) -> Tuple:
-        left = self.parse_and()
+        nodes = [self.parse_and()]
         while self._peek_upper() == "OR":
             self._consume()
-            right = self.parse_and()
-            left = ("OR", left, right)
-        return left
+            nodes.append(self.parse_and())
+        return nodes[0] if len(nodes) == 1 else ("OR", *nodes)
 
     def parse_and(self) -> Tuple:
-        left = self.parse_factor()
+        nodes = [self.parse_factor()]
         while True:
             nxt = self._peek_upper()
             if nxt is None or nxt == ")" or nxt == "OR":
@@ -167,11 +181,19 @@ class _Parser:
             if nxt == "AND":
                 self._consume()
             # else implicit AND between adjacent factors
-            right = self.parse_factor()
-            left = ("AND", left, right)
-        return left
+            nodes.append(self.parse_factor())
+        return nodes[0] if len(nodes) == 1 else ("AND", *nodes)
 
     def parse_factor(self) -> Tuple:
+        self.depth += 1
+        if self.depth > MAX_DEPTH:
+            raise QueryError(f"Query nested too deeply (max {MAX_DEPTH} levels)")
+        try:
+            return self._parse_factor()
+        finally:
+            self.depth -= 1
+
+    def _parse_factor(self) -> Tuple:
         tok = self._peek()
         if tok is None:
             return ("TRUE",)
@@ -202,9 +224,9 @@ def _eval(node: Tuple, log: Dict) -> bool:
     if op == "NOT":
         return not _eval(node[1], log)
     if op == "AND":
-        return _eval(node[1], log) and _eval(node[2], log)
+        return all(_eval(child, log) for child in node[1:])
     if op == "OR":
-        return _eval(node[1], log) or _eval(node[2], log)
+        return any(_eval(child, log) for child in node[1:])
     return False
 
 
@@ -221,13 +243,12 @@ def compile_query(query: str) -> Tuple:
         if parser._peek() == ")":
             parser._consume()
             continue
-        tree = ("AND", tree, parser.parse_or())
+        extra = parser.parse_or()
+        tree = (*tree, extra) if tree[0] == "AND" else ("AND", tree, extra)
     return tree
 
 
 _MATCH_NOTHING = {"_id": {"$in": []}}
-_TEXT_FIELDS = ("protocol", "action", "ip", "date", "hour", "timestamp", "user",
-                "user-agent", "path", "cve", "sensor_id", "kind")
 _MONGO_FIELDS = {
     "protocol": "protocol", "action": "action", "ip": "ip", "date": "date",
     "user": "user", "user-agent": "user-agent", "path": "path", "cve": "cve", "kind": "kind",
@@ -256,9 +277,9 @@ def _term_to_mongo(term: str) -> Dict:
         if not value:
             return _MATCH_NOTHING
         if field == "hour":
-            hour = value.split(":")[0]
+            hour = _hour_part(value)
             return {"hour": {"$regex": f"^{re.escape(hour)}(:|$)", "$options": "i"}}
-        if field in ("port", "status"):
+        if field in _NUMERIC_FIELDS:
             return _numeric_contains(value, field)
         target = _MONGO_FIELDS.get(field)
         if target is None:
@@ -269,7 +290,8 @@ def _term_to_mongo(term: str) -> Dict:
     needle = _unquote(term).lower()
     if not needle:
         return _MATCH_NOTHING
-    return {"$or": [_contains(f, needle) for f in _TEXT_FIELDS] + [_numeric_contains(needle)]}
+    return {"$or": [_contains(f, needle) for f in _TEXT_FIELDS]
+            + [_numeric_contains(needle, f) for f in _NUMERIC_FIELDS]}
 
 
 def _node_to_mongo(node: Tuple) -> Dict:
@@ -281,7 +303,7 @@ def _node_to_mongo(node: Tuple) -> Dict:
     if op == "NOT":
         return {"$nor": [_node_to_mongo(node[1])]}
     if op in ("AND", "OR"):
-        return {f"${op.lower()}": [_node_to_mongo(node[1]), _node_to_mongo(node[2])]}
+        return {f"${op.lower()}": [_node_to_mongo(child) for child in node[1:]]}
     return _MATCH_NOTHING
 
 

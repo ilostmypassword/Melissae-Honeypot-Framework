@@ -1,14 +1,8 @@
 // Format a number into a compact human-readable string (1.2K, 3.4M, 5.6B)
 export function formatNumber(n) {
   if (!Number.isFinite(n)) return n
-  if (n >= 1_000_000_000) {
-    return (n / 1_000_000_000).toFixed(1).replace(/\.0$/, '') + 'B'
-  }
-  if (n >= 1_000_000) {
-    return (n / 1_000_000).toFixed(1).replace(/\.0$/, '') + 'M'
-  }
-  if (n >= 1_000) {
-    return (n / 1_000).toFixed(1).replace(/\.0$/, '') + 'K'
+  for (const [size, unit] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']]) {
+    if (n >= size * (unit === 'K' ? 1 : 0.99995)) return (n / size).toFixed(1).replace(/\.0$/, '') + unit
   }
   return String(n)
 }
@@ -117,6 +111,7 @@ export function formatDuration(ms) {
   const m = Math.floor(s / 60)
   if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`
   const h = Math.floor(m / 60)
+  if (h >= 48) return `${Math.floor(h / 24)}d ${h % 24}h`
   return `${h}h ${String(m % 60).padStart(2, '0')}m`
 }
 
@@ -136,9 +131,19 @@ export async function copyText(text) {
 }
 
 export function mqlTerm(field, value) {
-  const v = String(value ?? '').replace(/"/g, '').trim()
+  const v = String(value ?? '').split('"').reduce((a, b) => (b.trim().length > a.length ? b.trim() : a), '')
   return /[\s():!]/.test(v) ? `${field}:"${v}"` : `${field}:${v}`
 }
+
+export function rowLink(open) {
+  return {
+    onClick: open,
+    tabIndex: 0,
+    onKeyDown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) open() },
+  }
+}
+
+export const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || '')
 
 export function mitreUrl(id) {
   const [base, sub] = String(id).toUpperCase().split('.')
@@ -157,3 +162,5 @@ export function every(fn, ms) {
     document.removeEventListener('visibilitychange', onVisibility)
   }
 }
+
+export const PROTOCOL_COLORS = { ssh: '#3987e5', ftp: '#d95926', http: '#199e70', modbus: '#c98500', mqtt: '#9085e9', telnet: '#d55181' }

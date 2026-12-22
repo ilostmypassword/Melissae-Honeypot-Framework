@@ -10,8 +10,10 @@ import {
   Legend,
   Filler,
 } from 'chart.js'
-import { Routes, Route, Navigate } from 'react-router-dom'
+import { useLayoutEffect } from 'react'
+import { Routes, Route, Navigate, useLocation, useNavigationType } from 'react-router-dom'
 import Layout from './components/Layout'
+import ErrorBoundary from './components/ErrorBoundary'
 import { InspektorProvider } from './context/InspektorContext'
 import { ScopeProvider } from './context/ScopeContext'
 import Dashboard from './pages/Dashboard'
@@ -30,6 +32,17 @@ ChartJS.register(
   CategoryScale, LinearScale, PointElement,
   LineElement, BarElement, ArcElement, Tooltip, Legend, Filler
 )
+ChartJS.defaults.font.family = "'Inter Variable', Inter, system-ui, sans-serif"
+
+
+function Page({ children }) {
+  const { pathname } = useLocation()
+  const navigation = useNavigationType()
+  useLayoutEffect(() => {
+    if (navigation !== 'POP') window.scrollTo(0, 0)
+  }, [pathname]) // eslint-disable-line react-hooks/exhaustive-deps
+  return <ErrorBoundary resetKey={pathname}>{children}</ErrorBoundary>
+}
 
 
 export default function App() {
@@ -37,6 +50,7 @@ export default function App() {
     <ScopeProvider>
       <InspektorProvider>
         <Layout>
+          <Page>
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/alerts" element={<Alerts />} />
@@ -59,6 +73,7 @@ export default function App() {
             <Route path="/stats/activity" element={<Navigate to="/" replace />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          </Page>
         </Layout>
       </InspektorProvider>
     </ScopeProvider>

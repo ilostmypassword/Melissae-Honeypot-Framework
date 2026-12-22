@@ -1,4 +1,4 @@
-import { useState, memo } from 'react'
+import { useMemo, useState, memo } from 'react'
 import {
   ComposableMap,
   Geographies,
@@ -6,6 +6,8 @@ import {
   Marker,
   ZoomableGroup,
 } from 'react-simple-maps'
+
+import { IS_MAC } from '../utils'
 
 const GEO_URL = '/countries-110m.json'
 
@@ -64,10 +66,17 @@ const CountryShapes = memo(function CountryShapes() {
 })
 
 
-export default function WorldMap({ threats, onIPClick }) {
-  const [tooltip, setTooltip] = useState(null)
+const HOME = { zoom: 1, coordinates: [20, 20] }
+const MAX_ZOOM = 12
 
-  const markers = groupByLocation(threats)
+const filterZoomEvent = e => (e.type === 'wheel' ? e.ctrlKey || e.metaKey : !e.button)
+
+export default function WorldMap({ threats, onOpen }) {
+  const [tooltip, setTooltip] = useState(null)
+  const [position, setPosition] = useState(HOME)
+  const zoomBy = factor => setPosition(p => ({ ...p, zoom: Math.min(MAX_ZOOM, Math.max(1, p.zoom * factor)) }))
+
+  const markers = useMemo(() => groupByLocation(threats), [threats])
 
   if (markers.length === 0) {
     return (
@@ -88,20 +97,34 @@ export default function WorldMap({ threats, onIPClick }) {
         projectionConfig={{ scale: 140, center: [20, 20] }}
         style={{ width: '100%', height: '100%' }}
       >
-        <ZoomableGroup>
+        <ZoomableGroup
+          zoom={position.zoom}
+          center={position.coordinates}
+          maxZoom={MAX_ZOOM}
+          onMoveEnd={setPosition}
+          filterZoomEvent={filterZoomEvent}
+        >
           <CountryShapes />
           {markers.map(m => {
-            const r = Math.min(14, 4 + Math.sqrt(m.ips.length) * 2.2)
+            const r = Math.min(14, 4 + Math.sqrt(m.ips.length) * 2.2) / position.zoom
+            const place = [m.city, m.country].filter(Boolean).join(', ') || 'Unknown location'
             return (
               <Marker
                 key={m.key}
                 coordinates={m.coordinates}
                 onMouseEnter={() => setTooltip(m)}
                 onMouseLeave={() => setTooltip(null)}
-                onClick={() => onIPClick?.(m.ips[0].ip)}
+                onFocus={() => setTooltip(m)}
+                onBlur={() => setTooltip(null)}
+                onClick={() => onOpen?.(m)}
+                onKeyDown={e => { if (e.key === 'Enter') onOpen?.(m) }}
+                tabIndex={0}
+                role="link"
+                aria-label={`${place}: ${m.ips.length} attacker${m.ips.length > 1 ? 's' : ''}`}
+                className="map-marker"
                 style={{ cursor: 'pointer' }}
               >
-                <circle r={r} fill={verdictColor(m.verdict)} fillOpacity={0.75} stroke={verdictColor(m.verdict)} strokeOpacity={0.9} strokeWidth={1} />
+                <circle r={r} fill={verdictColor(m.verdict)} fillOpacity={0.75} stroke={verdictColor(m.verdict)} strokeOpacity={0.9} strokeWidth={1 / position.zoom} />
               </Marker>
             )
           })}
@@ -128,11 +151,18 @@ export default function WorldMap({ threats, onIPClick }) {
             ))}
             {tooltip.ips.length > 4 && <li className="text-[11px] text-text-muted">+{tooltip.ips.length - 4} more</li>}
           </ul>
+          <p className="mt-2 text-[11px] text-text-muted">{tooltip.ips.length > 1 ? 'Click to list them' : 'Click to open the profile'}</p>
         </div>
       )}
 
 
-      <div className="absolute bottom-3 left-3 flex gap-4 text-xs text-text-muted">
+      <div className="absolute top-3 left-3 flex flex-col gap-1" title={`Drag to pan · ${IS_MAC ? '⌘' : 'Ctrl'} + scroll to zoom`}>
+        <button className="btn !px-2 !py-1" onClick={() => zoomBy(1.6)} aria-label="Zoom in">+</button>
+        <button className="btn !px-2 !py-1" onClick={() => zoomBy(1 / 1.6)} disabled={position.zoom <= 1} aria-label="Zoom out">−</button>
+        <button className="btn !px-2 !py-1" onClick={() => setPosition(HOME)} aria-label="Reset the view">⟲</button>
+      </div>
+
+      <div className="absolute bottom-3 left-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-muted">
         <span className="text-text-muted/70">Worst verdict per location</span>
         {[
           { label: 'Malicious', color: VERDICT_COLORS.malicious },

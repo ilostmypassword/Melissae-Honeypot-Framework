@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useInspektor } from '../context/InspektorContext'
+import { useDocumentTitle } from '../hooks'
+import LoadError from '../components/LoadError'
 import { mdComponents } from '../components/InspektorMarkdown'
 import { timeAgo, copyText } from '../utils'
 import { exportReportToPdf } from '../inspektorPdf'
@@ -17,6 +19,7 @@ export default function Inspektor() {
   const [input, setInput] = useState('')
   const scrollRef = useRef(null)
   const inputRef = useRef(null)
+  useDocumentTitle('Inspektor')
 
   const [status, setStatus] = useState(() => cachedInspektorStatus())
   const [checking, setChecking] = useState(false)
@@ -67,6 +70,13 @@ export default function Inspektor() {
     if (el) el.scrollTop = el.scrollHeight
   }, [messages, busy])
 
+  useEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight}px`
+  }, [input])
+
   const onSend = useCallback(() => {
     const text = input.trim()
     if (!text || busy) return
@@ -76,7 +86,7 @@ export default function Inspektor() {
   }, [input, busy, send])
 
   const onKeyDown = e => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
       onSend()
     }
@@ -88,12 +98,22 @@ export default function Inspektor() {
     return <InspektorLoadingState />
   }
 
+  if (status.failed) {
+    return (
+      <LoadError
+        title="Unable to check Inspektor"
+        message="The manager API did not answer. Your conversation is kept."
+        onRetry={() => checkStatus(true)}
+      />
+    )
+  }
+
   if (!usable) {
     return <InspektorSetupGuide status={status} checking={checking} onRetry={() => checkStatus(true)} />
   }
 
   return (
-    <div className="flex flex-col h-[calc(100vh-2rem)] sm:h-[calc(100vh-3rem)] animate-fade-in">
+    <div className="flex flex-col flex-1 min-h-0 animate-fade-in">
       <div className="flex items-center justify-between gap-3 mb-4 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <div className="relative flex items-center justify-center w-11 h-11 rounded-xl bg-gradient-to-br from-accent/25 to-accent/5 ring-1 ring-accent/30 text-accent shrink-0">
@@ -145,6 +165,8 @@ export default function Inspektor() {
 
       <div
         ref={scrollRef}
+        role="log"
+        aria-label="Conversation"
         className="glass-card flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 min-h-0 scroll-smooth"
       >
         {messages.map(m => (
@@ -181,13 +203,14 @@ export default function Inspektor() {
             onChange={e => setInput(e.target.value)}
             onKeyDown={onKeyDown}
             rows={1}
+            aria-label="Message to Inspektor"
             placeholder="Ask Inspektor about attackers, alerts, kill-chains…"
             className="flex-1 resize-none bg-transparent px-3 py-2 text-sm text-text-primary placeholder:text-text-muted outline-none max-h-32"
           />
           <button
             onClick={onSend}
             disabled={busy || !input.trim()}
-            className="shrink-0 inline-flex items-center justify-center w-9 h-9 rounded-lg bg-accent text-white hover:bg-accent-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+            className="shrink-0 inline-flex items-center justify-center w-9 h-9 rounded-lg bg-text-primary text-surface hover:bg-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             aria-label="Send"
           >
             <SendIcon />
@@ -204,7 +227,7 @@ export default function Inspektor() {
 
 function InspektorLoadingState() {
   return (
-    <div className="flex flex-col h-[calc(100vh-2rem)] sm:h-[calc(100vh-3rem)] animate-fade-in">
+    <div className="flex flex-col flex-1 min-h-0 animate-fade-in">
       <div className="flex items-center gap-3 mb-4 shrink-0">
         <div className="skeleton w-11 h-11 rounded-xl" />
         <div className="space-y-2">

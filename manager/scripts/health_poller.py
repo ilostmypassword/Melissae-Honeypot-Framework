@@ -5,7 +5,8 @@ import os
 import re
 import ssl
 import urllib.request
-from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
@@ -13,8 +14,13 @@ from pymongo.errors import PyMongoError
 from melissae_config import mongo_uri
 
 
+def _utc_iso(dt: datetime) -> str:
+    return dt.isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+    return _utc_iso(datetime.now(timezone.utc))
+
 
 MONGO_URI = mongo_uri()
 DB_NAME = os.getenv("MONGO_DB", "melissae")
@@ -27,6 +33,58 @@ MANAGER_KEY = os.path.join(CERTS_DIR, "certs", "manager", "manager.key")
 CA_CERT = os.path.join(CERTS_DIR, "ca.crt")
 
 TIMEOUT = 10
+MAX_HEALTH_BYTES = 256 * 1024
+MAX_PARALLEL = 16
+SENSOR_STATUSES = ("healthy", "degraded")
+INSTALL_GRACE = timedelta(minutes=15)
+
+
+def _text(value, max_len: int = 64):
+    if not isinstance(value, str):
+        return None
+    return "".join(c for c in value if c.isprintable())[:max_len] or None
+
+
+def _count(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < 2 ** 53:
+        return None
+    return int(value)
+
+
+def _section(data: dict, key: str) -> dict:
+    value = data.get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def clean_health(data) -> dict:
+    if not isinstance(data, dict):
+        raise ValueError("health report is not a JSON object")
+    modules = []
+    for m in data.get("modules") if isinstance(data.get("modules"), list) else []:
+        if isinstance(m, dict) and _text(m.get("name")):
+            modules.append({
+                "name": _text(m["name"]),
+                "container": _text(m.get("container"), 128),
+                "status": "running" if m.get("status") == "running" else "stopped",
+            })
+    buffer = _section(data, "buffer")
+    firewall = _section(data, "egress_firewall")
+    state = firewall.get("state")
+    return {
+        "sensor_id": _text(data.get("sensor_id")),
+        "status": data.get("status") if data.get("status") in SENSOR_STATUSES else "degraded",
+        "uptime_seconds": _count(data.get("uptime_seconds")),
+        "version": _text(data.get("version"), 32),
+        "modules": modules[:64],
+        "buffer": {"pending_logs": _count(buffer.get("pending_logs")),
+                   "oldest_pending": _text(buffer.get("oldest_pending"))},
+        "egress_firewall": {"state": state if state in ("active", "inactive") else "unknown",
+                            "since": _text(firewall.get("since"))},
+        "last_push": _text(data.get("last_push")),
+        "last_push_status": _text(data.get("last_push_status")),
+    }
+
+
 # Build mTLS SSL context for sensor health checks
 def create_ssl_context():
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -37,6 +95,14 @@ def create_ssl_context():
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     return ctx
 
+def _being_installed(sensor: dict) -> bool:
+    status = sensor.get("status")
+    if status == "pending":
+        return True
+    return status == "enrolled" and str(sensor.get("registered_at")) > _utc_iso(
+        datetime.now(timezone.utc) - INSTALL_GRACE)
+
+
 def poll_sensor(sensor: dict, ssl_ctx: ssl.SSLContext) -> dict:
     host = sensor.get("host", "")
     port = sensor.get("health_port", 8444)
@@ -46,19 +112,24 @@ def poll_sensor(sensor: dict, ssl_ctx: ssl.SSLContext) -> dict:
     try:
         req = urllib.request.Request(url)
         with urllib.request.urlopen(req, timeout=TIMEOUT, context=ssl_ctx) as resp:
-            data = json.loads(resp.read())
+            raw = resp.read(MAX_HEALTH_BYTES + 1)
+            if len(raw) > MAX_HEALTH_BYTES:
+                raise ValueError("health report too large")
+            data = clean_health(json.loads(raw))
             return {
-                "status": data.get("status", "healthy"),
+                "status": data["status"],
                 "last_health": data,
                 "last_check": _utc_now_iso(),
                 "error": None,
             }
     except Exception as e:
+        if _being_installed(sensor):
+            return {"last_check": _utc_now_iso()}
         print(f"[health_poller] Sensor {sensor_id} ({host}:{port}) unreachable: {e}")
         return {
             "status": "unreachable",
             "last_check": _utc_now_iso(),
-            "error": str(e),
+            "error": str(e)[:300],
         }
 
 _SENSOR_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -69,8 +140,12 @@ def purge_delivered_sensor_keys(db) -> None:
     try:
         db["enrollment_tokens"].delete_many({"expires_at": {"$lte": now_iso}})
         waiting = {d.get("sensor_id") for d in db["enrollment_tokens"].find({}, {"sensor_id": 1})}
-        delivered = db["sensors"].find({"status": {"$nin": ["pending", None]}}, {"sensor_id": 1})
-        sensor_ids = [d.get("sensor_id") for d in delivered]
+        expired = _utc_iso(datetime.now(timezone.utc) - INSTALL_GRACE)
+        useless = db["sensors"].find({"$or": [
+            {"status": {"$nin": ["pending", None]}},
+            {"status": "pending", "registered_at": {"$lt": expired}},
+        ]}, {"sensor_id": 1})
+        sensor_ids = [d.get("sensor_id") for d in useless]
     except PyMongoError as e:
         print(f"[health_poller] key cleanup skipped: {e}")
         return
@@ -86,7 +161,7 @@ def purge_delivered_sensor_keys(db) -> None:
             continue
         try:
             os.remove(key_path)
-            print(f"[health_poller] removed delivered private key of sensor {sensor_id}")
+            print(f"[health_poller] removed the private key of sensor {sensor_id}")
         except OSError as e:
             print(f"[health_poller] cannot remove {key_path}: {e}")
 
@@ -111,20 +186,18 @@ def main():
 
     ssl_ctx = create_ssl_context()
 
-    for sensor in sensors:
+    def poll_and_store(sensor: dict) -> None:
         sensor_id = sensor.get("sensor_id", "")
         if not sensor_id:
-            continue
-
-        result = poll_sensor(sensor, ssl_ctx)
-
+            return
         try:
-            db["sensors"].update_one(
-                {"sensor_id": sensor_id},
-                {"$set": result}
-            )
-        except PyMongoError as e:
+            result = poll_sensor(sensor, ssl_ctx)
+            db["sensors"].update_one({"sensor_id": sensor_id}, {"$set": result})
+        except Exception as e:
             print(f"[health_poller] Update error for {sensor_id}: {e}")
+
+    with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL, len(sensors))) as pool:
+        list(pool.map(poll_and_store, sensors))
 
 if __name__ == "__main__":
     main()

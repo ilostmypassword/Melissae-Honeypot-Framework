@@ -6,7 +6,7 @@ WORKING_DIRECTORY=$(cd "$(dirname "$0")" && pwd)
 cd "$WORKING_DIRECTORY" || exit 1
 compose_cmd=()
 COMPOSE_FILE="docker-compose.yml"
-VERSION="2.10"
+VERSION="2.11"
 PKI_DIR="$WORKING_DIRECTORY/pki/ca"
 CERTS_DIR="$PKI_DIR/certs"
 CRL_FILE="$CERTS_DIR/manager/crl.pem"
@@ -474,6 +474,7 @@ cmd_help() {
     echo -e "${BOLD}${WHITE}CERTIFICATES${RESET}"
     echo -e "  ${CYAN}certs list${RESET}                   List all issued certificates"
     echo -e "  ${CYAN}certs renew${RESET} <sensor-name>    Renew sensor certificate"
+    echo -e "  ${CYAN}certs renew manager${RESET}          Renew the manager certificate"
     echo
     echo -e "${BOLD}${WHITE}MONITORING${RESET}"
     echo -e "  ${CYAN}stats${RESET}                        Show attack statistics"
@@ -665,6 +666,18 @@ cmd_enroll() {
     fi
 
     _ensure_crl || return 1
+
+    if [ -f "$CERTS_DIR/$sensor_name/$sensor_name.crt" ]; then
+        warn "Sensor '$sensor_name' already has a certificate: enrolling it again revokes that one."
+        warn "It stops sending events until it is installed again with the new token."
+        local confirm=""
+        read -r -p "Continue? (yes/no): " confirm
+        if [ "$confirm" != "yes" ]; then
+            info "Cancelled"
+            return 0
+        fi
+        _revoke_cert "$sensor_name" || return 1
+    fi
 
     info "Enrolling sensor '$sensor_name' ($sensor_host)..."
 
@@ -897,7 +910,7 @@ else:
     info "Sending '$action' to sensor '$sensor_name' (module: $module)..."
 
     local response http_code body
-    response=$(curl -s --max-time 30 \
+    response=$(curl -s --connect-timeout 10 --max-time 100 \
         --cert "$cert_file" \
         --key "$key_file" \
         --cacert "$ca_file" \
@@ -992,6 +1005,34 @@ for e in events:
     echo
 }
 
+_renew_manager_cert() {
+    local dir="$CERTS_DIR/manager" cn sans backup
+    cn=$(_manager_cn)
+    if [ -z "$cn" ] || [ ! -f "$PKI_DIR/ca.key" ]; then
+        error "Manager certificate or CA not found. Run 'install' first."
+        return 1
+    fi
+    mapfile -t sans < <(openssl x509 -in "$dir/manager.crt" -noout -ext subjectAltName 2>/dev/null \
+        | tail -n +2 | tr ',' '\n' | sed -nE 's/^ *(DNS|IP Address)://p')
+    if [ "${#sans[@]}" -eq 0 ]; then
+        error "Cannot read the names of the current manager certificate"
+        return 1
+    fi
+    backup=$(umask 077; mktemp -d "$PKI_DIR/manager-backup.XXXXXX") || return 1
+    cp -p "$dir/manager.crt" "$dir/manager.key" "$backup/" || { rm -rf "$backup"; return 1; }
+    if ! _CERT_CN="$cn" _gen_cert "manager" "dual" "${sans[@]}"; then
+        cat "$backup/manager.crt" > "$dir/manager.crt"
+        cat "$backup/manager.key" > "$dir/manager.key"
+        rm -rf "$backup"
+        error "Renewal failed: the current certificate was kept"
+        return 1
+    fi
+    rm -rf "$backup"
+    _reload_nginx
+    success "Manager certificate renewed for '$cn'"
+    warn "Enrollment commands printed before this renewal no longer match: run 'enroll' again for pending sensors."
+}
+
 cmd_certs() {
     local subcmd="${1:-}"
     case "$subcmd" in
@@ -1023,12 +1064,16 @@ cmd_certs() {
         renew)
             local sensor_name="${2:-}"
             if [ -z "$sensor_name" ]; then
-                warn "Usage: certs renew <sensor-name>"
+                warn "Usage: certs renew <sensor-name|manager>"
                 return 1
             fi
             if ! _validate_name "$sensor_name"; then
                 error "Invalid sensor name."
                 return 1
+            fi
+            if [ "$sensor_name" = "manager" ]; then
+                _renew_manager_cert
+                return
             fi
             local host
             host=$(_py_mongo -c "
@@ -1063,6 +1108,7 @@ cmd_stats() {
     mongo_stats=$(_py_mongo -c "
 from pymongo import MongoClient
 from datetime import datetime, timezone
+import re
 import sys
 try:
     client = MongoClient(__import__('os').environ['MELISSAE_MONGO_URI'], serverSelectionTimeoutMS=2000)
@@ -1072,7 +1118,8 @@ try:
     today_count = db.logs.count_documents({'timestamp': {'\$gte': today}})
     pipeline = [{'\$group': {'_id': '\$protocol', 'count': {'\$sum': 1}}}, {'\$sort': {'count': -1}}]
     by_proto = list(db.logs.aggregate(pipeline))
-    unique_ips = len(db.logs.distinct('ip'))
+    clean = lambda v: re.sub(r'[\x00-\x1f\x7f|]', '', str(v))[:64]
+    unique_ips = next(db.logs.aggregate([{'\$group': {'_id': '\$ip'}}, {'\$count': 'n'}], allowDiskUse=True), {}).get('n', 0)
     ip_pipeline = [{'\$group': {'_id': '\$ip', 'count': {'\$sum': 1}}}, {'\$sort': {'count': -1}}, {'\$limit': 5}]
     top_ips = list(db.logs.aggregate(ip_pipeline))
     sensors = db.sensors.count_documents({})
@@ -1081,9 +1128,9 @@ try:
     print(f'UNIQUE_IPS:{unique_ips}')
     print(f'SENSORS:{sensors}')
     for p in by_proto:
-        print(f'PROTO:{p[\"_id\"]}:{p[\"count\"]}')
+        print(f'PROTO|{clean(p[\"_id\"])}|{p[\"count\"]}')
     for ip in top_ips:
-        print(f'TOP_IP:{ip[\"_id\"]}:{ip[\"count\"]}')
+        print(f'TOP_IP|{clean(ip[\"_id\"])}|{ip[\"count\"]}')
 except Exception as e:
     print(f'ERROR:{e}')
     sys.exit(1)
@@ -1108,15 +1155,15 @@ except Exception as e:
 
     echo -e "${BOLD}${WHITE}   BY PROTOCOL${RESET}"
     echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
-    echo "$mongo_stats" | grep "^PROTO:" | while IFS=: read -r _ proto count; do
+    echo "$mongo_stats" | grep "^PROTO|" | while IFS='|' read -r _ proto count; do
         printf "   %-12s %s\n" "$proto" "$count"
     done
     echo
 
     echo -e "${BOLD}${WHITE}   TOP ATTACKERS${RESET}"
     echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
-    echo "$mongo_stats" | grep "^TOP_IP:" | while IFS=: read -r _ ip count; do
-        printf "   %-18s %s events\n" "$ip" "$count"
+    echo "$mongo_stats" | grep "^TOP_IP|" | while IFS='|' read -r _ ip count; do
+        printf "   %-39s %s events\n" "$ip" "$count"
     done
     echo
 }
@@ -1128,14 +1175,16 @@ cmd_threats() {
 
     _py_mongo -c "
 from pymongo import MongoClient
+import re
 client = MongoClient(__import__('os').environ['MELISSAE_MONGO_URI'], serverSelectionTimeoutMS=2000)
 db = client['melissae']
 threats = db.threats.find().sort('protocol-score', -1).limit(15)
+clean = lambda v: re.sub(r'[\x00-\x1f\x7f|]', '', str(v))
 for t in threats:
-    ip = t.get('ip', 'unknown')
-    score = t.get('protocol-score', 0)
-    reasons = ', '.join(t.get('reasons', [])[:2])
-    sensors = ', '.join(t.get('sensors', []))
+    ip = clean(t.get('ip', 'unknown'))
+    score = int(t.get('protocol-score') or 0)
+    reasons = clean(', '.join(t.get('reasons', [])[:2]))
+    sensors = clean(', '.join(t.get('sensors', [])))
     print(f'{ip}|{score}|{sensors}|{reasons}')
 " 2>/dev/null | {
         printf "   ${DIM}%-18s %-8s %-12s %s${RESET}\n" "IP" "SCORE" "SENSORS" "REASONS"

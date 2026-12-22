@@ -1,3 +1,9 @@
+x-logging: &bounded-logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
 
   melissae_apache1:
@@ -6,8 +12,13 @@ services:
       dockerfile: modules/web/Dockerfile
     container_name: melissae_apache1
     restart: unless-stopped
+    logging: *bounded-logs
     volumes:
       - ./persona/web:/usr/local/apache2/htdocs:ro
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 512m
 
   melissae_apache2:
     build:
@@ -15,13 +26,19 @@ services:
       dockerfile: modules/web/Dockerfile
     container_name: melissae_apache2
     restart: unless-stopped
+    logging: *bounded-logs
     volumes:
       - ./persona/web:/usr/local/apache2/htdocs:ro
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 512m
 
   melissae_proxy:
     image: nginx:1
     container_name: melissae_proxy
     restart: unless-stopped
+    logging: *bounded-logs
     ports:
       - "80:80"
     volumes:
@@ -30,6 +47,10 @@ services:
     depends_on:
       - melissae_apache1
       - melissae_apache2
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 256m
 
   melissae_ftp:
     build:
@@ -37,6 +58,7 @@ services:
       dockerfile: modules/ftp/Dockerfile
     container_name: melissae_ftp
     restart: unless-stopped
+    logging: *bounded-logs
     environment:
       - ACCOUNT_NAME=${FTP_USER:?missing sensor persona, start the modules with melissae-sensor.sh}
       - ACCOUNT_SECRET=${FTP_PASSWORD:?missing sensor persona, start the modules with melissae-sensor.sh}
@@ -49,6 +71,10 @@ services:
     volumes:
       - ../modules/ftp/server:/home/vsftpd
       - ./logs/ftp:/var/log
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: 256m
 
   melissae_ssh:
     build:
@@ -56,6 +82,7 @@ services:
       dockerfile: modules/ssh/Dockerfile
     container_name: melissae_ssh
     restart: unless-stopped
+    logging: *bounded-logs
     hostname: ${SHELL_HOSTNAME:?missing sensor persona, start the modules with melissae-sensor.sh}
     environment:
       - ACCOUNT_NAME=${SHELL_USER:?missing sensor persona, start the modules with melissae-sensor.sh}
@@ -84,15 +111,21 @@ services:
       dockerfile: modules/modbus/Dockerfile
     container_name: melissae_modbus
     restart: unless-stopped
+    logging: *bounded-logs
     ports:
       - "502:502"
     volumes:
       - ./logs/modbus:/host-logs/modbus
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 256m
 
   melissae_mqtt:
     image: eclipse-mosquitto:2
     container_name: melissae_mqtt
     restart: unless-stopped
+    logging: *bounded-logs
     user: root
     entrypoint: /bin/sh
     command:
@@ -106,6 +139,10 @@ services:
     volumes:
       - ../modules/mqtt/conf:/mosquitto/config:ro
       - ./logs/mqtt:/mosquitto/log
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 256m
 
   melissae_telnet:
     build:
@@ -113,6 +150,7 @@ services:
       dockerfile: modules/telnet/Dockerfile
     container_name: melissae_telnet
     restart: unless-stopped
+    logging: *bounded-logs
     hostname: ${SHELL_HOSTNAME:?missing sensor persona, start the modules with melissae-sensor.sh}
     environment:
       - ACCOUNT_NAME=${SHELL_USER:?missing sensor persona, start the modules with melissae-sensor.sh}
@@ -141,6 +179,7 @@ services:
       dockerfile: modules/cve/CVE-2026-24061/Dockerfile
     container_name: melissae_cve_2026_24061
     restart: unless-stopped
+    logging: *bounded-logs
     hostname: ${SHELL_HOSTNAME:?missing sensor persona, start the modules with melissae-sensor.sh}
     environment:
       - LOG_GID=${LOG_GID:-0}
@@ -181,6 +220,7 @@ services:
       dockerfile: Dockerfile
     container_name: melissae_cve_2021_41773
     restart: unless-stopped
+    logging: *bounded-logs
     hostname: www
     ports:
       - "8080:80"

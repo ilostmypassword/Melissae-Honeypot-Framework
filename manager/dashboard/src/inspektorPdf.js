@@ -51,7 +51,7 @@ const scoreColor = value => {
   const n = Number(value)
   if (!Number.isFinite(n)) return null
   if (n >= 70) return COL.malicious
-  if (n >= 40) return COL.suspicious
+  if (n >= 30) return COL.suspicious
   return COL.benign
 }
 
@@ -390,6 +390,8 @@ export async function exportReportToPdf(markdown, meta = {}) {
     else doc.setFont('helvetica', 'normal')
   }
 
+  const CELL_SLACK = 3
+
   // Size columns from their content: short columns keep their natural width,
   // long free-text columns share whatever room is left.
   const colWidthsFor = (header, rows, kinds) => {
@@ -402,9 +404,9 @@ export async function exportReportToPdf(markdown, meta = {}) {
       doc.setFontSize(kind === 'head' ? 7.6 : 8.8)
       const txt = kind === 'head' ? stripBasic(c || '').toUpperCase() : stripBasic(c || '')
       const extra = kind === 'head' ? txt.length * 0.6 : (kinds[ci] === 'score' ? 10 : 0)
-      natural[ci] = Math.max(natural[ci], textWidth(txt) + extra + CELL_PAD_X * 2)
+      natural[ci] = Math.max(natural[ci], textWidth(txt) + extra + CELL_PAD_X * 2 + CELL_SLACK)
       const longest = txt.split(/\s+/).reduce((m, wd) => Math.max(m, textWidth(wd)), 0)
-      minW[ci] = Math.max(minW[ci], longest + extra + CELL_PAD_X * 2)
+      minW[ci] = Math.max(minW[ci], longest + extra + CELL_PAD_X * 2 + CELL_SLACK)
     })
     measure(header, 'head')
     rows.forEach(r => measure(r, 'body'))

@@ -5,7 +5,7 @@ import json
 import os
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 _IPV4 = r'\d{1,3}(?:\.\d{1,3}){3}'
 
@@ -15,7 +15,7 @@ SYSLOG_LINE_RE = re.compile(
     r'\s+\S+\s+(?P<proc>[^\s\[\]:]+)(?:\[(?P<pid>\d+)\])?:\s(?P<msg>.*)$'
 )
 
-SYSLOG_REPEATED_RE = re.compile(r'^message repeated \d+ times: \[ ?(?P<inner>.*)\]$')
+SYSLOG_REPEATED_RE = re.compile(r'^message repeated (?P<times>\d+) times: \[ ?(?P<inner>.*)\]$')
 
 SSH_MESSAGE_PATTERNS = [
     re.compile(
@@ -49,7 +49,10 @@ PATTERNS = {
     },
     'http': {
         'source': 'web/access.log',
-        'pattern': re.compile(r'^(\S+) - - \[(.*?)\] "(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|PROPFIND|TRACE|CONNECT|SEARCH) (\S+) HTTP/\d\.\d" (\d+) \d+ ".*?" "(.*?)"$')
+        'pattern': re.compile(
+            r'^(?P<ip>\S+) - - \[(?P<ts>[^\]"]*)\] "(?P<request>(?:[^"\\]|\\.)*)" (?P<status>\d+) \d+'
+            r' "(?:[^"\\]|\\.)*" "(?P<ua>(?:[^"\\]|\\.)*)"$'
+        )
     },
     'modbus': {
         'source': 'modbus/modbus.log',
@@ -58,11 +61,12 @@ PATTERNS = {
     'mqtt': {
         'source': 'mqtt/mosquitto.log',
         'patterns': {
-            'connect': re.compile(rf'^(?P<date>\d+): New client connected from (?P<ip>{_IPV4}):\d+(?: as (?P<client>\S+))?'),
-            'disconnect': re.compile(r'^(?P<date>\d+): Client (?P<user>\S+) disconnected\.'),
-            'subscribe': re.compile(r'^(?P<date>\d+): Received SUBSCRIBE from (?P<user>\S+)'),
-            'subscribe_topic': re.compile(r'^\s+(?P<path>\S+)'),
-            'publish': re.compile(r"^(?P<date>\d+): Received PUBLISH from (?P<user>\S+) \(.*?'(?P<path>.*)', \.\.\. \((?P<size>\d+) bytes\)\)?$")
+            'connect': re.compile(rf'^(?P<date>\d+): New client connected from (?P<ip>{_IPV4}):\d+'
+                                  r'(?: as (?P<client>.+?)(?: \(p\d+, c\d+, k\d+.*\))?\.?)?$'),
+            'disconnect': re.compile(rf'^(?P<date>\d+): Client (?:(?P<peer>.+) \[(?P<ip>{_IPV4}):\d+\]|(?P<user>.+?)) disconnected\b'),
+            'subscribe': re.compile(r'^(?P<date>\d+): Received SUBSCRIBE from (?P<user>.+)$'),
+            'subscribe_topic': re.compile(r'^(?:\d+: \t|\s+)(?P<path>.+?)(?: \(QoS \d\))?$'),
+            'publish': re.compile(r"^(?P<date>\d+): Received PUBLISH from (?P<user>.+?) \(d\d, q\d, r\d, m\d+, '(?P<path>.*)', \.\.\. \((?P<size>\d+) bytes\)\)?$")
         }
     },
     'telnet': {
@@ -129,6 +133,9 @@ TELNET_RHOST_RE = re.compile(
 )
 
 MAX_STATE_MAP_ENTRIES = 5000
+MAX_FIELD_LEN = 4096
+MAX_READ_BYTES = 16 * 1024 * 1024
+MAX_REPEATED = 100
 SHELL_LOGIN_WINDOW = timedelta(hours=24)
 SHELL_LOGIN_SLACK = timedelta(minutes=5)
 
@@ -178,6 +185,8 @@ def create_entry(protocol: str, dt: datetime, ip: str, action: str,
     else:
         dt = dt.replace(tzinfo=timezone.utc)
     timestamp = dt.isoformat(timespec='microseconds').replace('+00:00', 'Z')
+    action, path, user_agent, user = (v[:MAX_FIELD_LEN] if isinstance(v, str) else v
+                                      for v in (action, path, user_agent, user))
     entry = {
         "protocol": protocol,
         "date": dt.strftime('%Y-%m-%d'),
@@ -203,14 +212,44 @@ def create_entry(protocol: str, dt: datetime, ip: str, action: str,
     entry["hash"] = compute_uid(entry)
     return entry
 
+_PENDING_TTL = timedelta(seconds=60)
+_HELD_AT = '_held_at'
+
+
+def _hold(pending: Dict[str, Dict], logs: List[Dict], key: str, entry: Dict) -> None:
+    _flush_pending(pending, logs, key)
+    while len(pending) >= MAX_STATE_MAP_ENTRIES:
+        _flush_pending(pending, logs, next(iter(pending)))
+    pending[key] = {**entry, _HELD_AT: datetime.now(timezone.utc).isoformat()}
+
+
+def _flush_pending(pending: Dict[str, Dict], logs: List[Dict], key: Optional[str] = None) -> None:
+    if key is not None:
+        entry = pending.pop(key, None)
+        if entry:
+            entry.pop(_HELD_AT, None)
+            logs.append(entry)
+        return
+    cutoff = datetime.now(timezone.utc) - _PENDING_TTL
+    for k in [k for k, e in pending.items()
+              if parse_iso8601_ts(e.get(_HELD_AT) or e['timestamp']) < cutoff]:
+        _flush_pending(pending, logs, k)
+
+
 def parse_iso8601_ts(datetime_str: str) -> datetime:
     cleaned = datetime_str.replace('Z', '+00:00')
     return datetime.fromisoformat(cleaned).astimezone(timezone.utc)
 
 def load_file_states(state_path: str) -> Dict:
     if os.path.exists(state_path):
-        with open(state_path, 'r') as f:
-            return json.load(f)
+        try:
+            with open(state_path, 'r') as f:
+                state = json.load(f)
+            if isinstance(state, dict):
+                return state
+            raise ValueError("not a JSON object")
+        except ValueError as e:
+            print(f"[log_parser] {state_path} is unreadable, reading the logs from the start: {e}")
     return {"files": {}, "telnet_pid_to_ip": {}}
 
 def save_file_states(state_path: str, state: Dict) -> None:
@@ -238,13 +277,15 @@ def read_new_lines(source: str, file_states: Dict) -> List[str]:
 
         with open(source, 'rb') as f:
             f.seek(offset)
-            data = f.read()
+            data = f.read(MAX_READ_BYTES)
 
         # Only consume complete lines: a line still being written (no trailing
         # newline yet) stays unread until the next pass, otherwise it would be
         # consumed half-parsed and lost for good
         if data and not data.endswith(b'\n'):
             last_nl = data.rfind(b'\n')
+            if last_nl == -1 and len(data) == MAX_READ_BYTES:
+                offset += len(data)
             data = data[:last_nl + 1] if last_nl != -1 else b''
         new_offset = offset + len(data)
         # Split strictly on \n (splitlines would also break on \v, \f, \x85…
@@ -264,8 +305,11 @@ def read_new_lines(source: str, file_states: Dict) -> List[str]:
         return []
 
 def parse_ssh_auth(logs_dir: str, file_states: Dict,
-                   logins: Optional[Dict[str, str]] = None) -> List[Dict]:
+                   logins: Optional[Dict[str, str]] = None,
+                   pending: Optional[Dict[str, Dict]] = None) -> List[Dict]:
     logs = []
+    if pending is None:
+        pending = {}
     source = os.path.join(logs_dir, PATTERNS['ssh_auth']['source'])
     for line in read_new_lines(source, file_states):
         header = SYSLOG_LINE_RE.match(line.rstrip('\r\n'))
@@ -273,8 +317,10 @@ def parse_ssh_auth(logs_dir: str, file_states: Dict,
             continue
         msg = header.group('msg').rstrip()
         repeated = SYSLOG_REPEATED_RE.match(msg)
+        times = 1
         if repeated:
             msg = repeated.group('inner').rstrip()
+            times = max(1, min(int(repeated.group('times')[:6]), MAX_REPEATED))
 
         match = None
         for pattern in SSH_MESSAGE_PATTERNS:
@@ -295,9 +341,16 @@ def parse_ssh_auth(logs_dir: str, file_states: Dict,
         else:
             action_desc = 'Login failed'
 
-        logs.append(create_entry('ssh', dt, match.group('ip'), action_desc,
-                                 user=match.group('user') or None,
-                                 port=int(match.group('port'))))
+        entry = create_entry('ssh', dt, match.group('ip'), action_desc,
+                             user=match.group('user') or None,
+                             port=int(match.group('port')))
+        connection = f"{match.group('ip')}|{match.group('port')}"
+        if action == 'Invalid user':
+            _hold(pending, logs, connection, entry)
+            continue
+        pending.pop(connection, None)
+        logs.extend(dict(entry) for _ in range(times))
+    _flush_pending(pending, logs)
     return logs
 
 
@@ -368,7 +421,6 @@ _FTP_CMD_LABELS = {
 }
 
 _FTP_TRANSFER_VERBS = {'RETR': 'GET', 'STOR': 'PUT', 'STOU': 'PUT', 'APPE': 'PUT'}
-_FTP_PENDING_TTL = timedelta(seconds=60)
 _FTP_CLIENT_MARKER = 'Client "'
 _FTP_PID_RE = re.compile(r'\w{3} \w{3} \s?\d{1,2} \d{2}:\d{2}:\d{2} \d{4} \[pid (?P<pid>\d+)\] ')
 _FTP_CLIENT_IP_RE = re.compile(rf'Client "({_IPV4})"')
@@ -381,18 +433,6 @@ def _resolve_ambiguous_ftp_ip(line: str, pid_to_ip: Dict[str, str]) -> Optional[
     connected = set(pid_to_ip.values())
     known = {ip for ip in _FTP_CLIENT_IP_RE.findall(line) if ip in connected}
     return known.pop() if len(known) == 1 else None
-
-
-def _flush_ftp_pending(pending: Dict[str, Dict], logs: List[Dict], pid: Optional[str] = None) -> None:
-    if pid is not None:
-        entry = pending.pop(pid, None)
-        if entry:
-            logs.append(entry)
-        return
-    cutoff = datetime.now(timezone.utc) - _FTP_PENDING_TTL
-    for key in [k for k, e in pending.items()
-                if datetime.fromisoformat(e['timestamp'].replace('Z', '+00:00')) < cutoff]:
-        logs.append(pending.pop(key))
 
 
 def parse_ftp(logs_dir: str, file_states: Dict,
@@ -425,16 +465,19 @@ def parse_ftp(logs_dir: str, file_states: Dict,
             if not match:
                 continue
             ip = resolved_ip or match.group('ip')
-            dt = datetime.strptime(match.group(1), '%a %b %d %H:%M:%S %Y')
+            try:
+                dt = datetime.strptime(match.group(1), '%a %b %d %H:%M:%S %Y')
+            except ValueError:
+                break
             pid = match.group('pid')
             if pattern_name == 'command':
-                _flush_ftp_pending(pending, logs, pid)
+                _flush_pending(pending, logs, pid)
                 cmd = match.group('cmd')
                 arg = (match.group('arg') or '').strip()
                 user = match.group('user') or None
                 if cmd in _FTP_TRANSFER_VERBS:
                     action = f"{_FTP_TRANSFER_VERBS[cmd]} {arg or '-'} (refused)"
-                    remember(pending, pid, create_entry('ftp', dt, ip, action, user=user))
+                    _hold(pending, logs, pid, create_entry('ftp', dt, ip, action, user=user))
                     break
                 label = _FTP_CMD_LABELS.get(cmd, cmd)
                 action = f"{label} {arg}" if arg else label
@@ -452,13 +495,13 @@ def parse_ftp(logs_dir: str, file_states: Dict,
                                          f"{verb} {match.group('file')} (failed)",
                                          user=match.group('user')))
             elif pattern_name == 'connect':
-                _flush_ftp_pending(pending, logs, pid)
+                _flush_pending(pending, logs, pid)
                 logs.append(create_entry('ftp', dt, ip, 'Connection established'))
             elif pattern_name == 'login':
                 status = 'Login successful' if match.group('status') == 'OK' else 'Login failed'
                 logs.append(create_entry('ftp', dt, ip, status, user=match.group('user')))
             break
-    _flush_ftp_pending(pending, logs)
+    _flush_pending(pending, logs)
     return logs
 
 def parse_http(logs_dir: str, file_states: Dict) -> List[Dict]:
@@ -466,12 +509,17 @@ def parse_http(logs_dir: str, file_states: Dict) -> List[Dict]:
     source = os.path.join(logs_dir, PATTERNS['http']['source'])
     for line in read_new_lines(source, file_states):
         match = PATTERNS['http']['pattern'].match(line.strip())
-        if match:
-            ip = match.group(1)
-            dt = datetime.strptime(match.group(2), "%d/%b/%Y:%H:%M:%S %z")
-            logs.append(create_entry('http', dt, ip, match.group(3),
-                                     path=match.group(4), user_agent=match.group(6),
-                                     status=int(match.group(5))))
+        if not match:
+            continue
+        try:
+            dt = datetime.strptime(match.group('ts'), "%d/%b/%Y:%H:%M:%S %z")
+        except ValueError:
+            continue
+        method, target = _http_request(_unescape(match.group('request')))
+        user_agent = _unescape(match.group('ua'))
+        logs.append(create_entry('http', dt, match.group('ip'), method, path=target,
+                                 user_agent=None if user_agent == '-' else user_agent,
+                                 status=int(match.group('status'))))
     return logs
 
 def parse_modbus(logs_dir: str, file_states: Dict) -> List[Dict]:
@@ -481,78 +529,76 @@ def parse_modbus(logs_dir: str, file_states: Dict) -> List[Dict]:
         match = PATTERNS['modbus']['pattern'].match(line.strip())
         if not match:
             continue
-        dt = datetime.strptime(match.group('date'), "%Y-%m-%d %H:%M:%S")
+        try:
+            dt = datetime.strptime(match.group('date'), "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
         action = match.group('action')
         details = match.group('details')
         if details:
             try:
                 dj = json.loads(details)
-                if 'function' in dj:
+                if isinstance(dj, dict) and 'function' in dj:
                     action = f"{action} - {dj['function']}"
             except json.JSONDecodeError:
                 pass
         logs.append(create_entry('modbus', dt, match.group('ip'), action))
     return logs
 
-def parse_mqtt(logs_dir: str, file_states: Dict, client_ip_map: Dict[str, str]) -> List[Dict]:
-    logs = []
+def _mqtt_time(raw: str) -> Optional[datetime]:
+    try:
+        return datetime.fromtimestamp(int(raw), timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def parse_mqtt(logs_dir: str, file_states: Dict, client_ip_map: Dict[str, str],
+               open_subscribe: Optional[Dict] = None) -> List[Dict]:
+    logs: List[Dict] = []
     source = os.path.join(logs_dir, PATTERNS['mqtt']['source'])
-    lines = read_new_lines(source, file_states)
-    if not lines:
-        return logs
-
     p = PATTERNS['mqtt']['patterns']
-    i = 0
-    while i < len(lines):
-        line = lines[i].rstrip('\n')
-        next_line = lines[i + 1].rstrip('\n') if i + 1 < len(lines) else None
+    sub = open_subscribe if open_subscribe is not None else {}
 
-        m = p['connect'].search(line)
-        if m:
-            dt = datetime.fromtimestamp(int(m.group('date')), timezone.utc)
-            ip = m.group('ip')
-            if m.group('client'):
-                remember(client_ip_map, m.group('client'), ip)
-            logs.append(create_entry('mqtt', dt, ip, 'Client connected'))
-            i += 1
-            continue
+    def subscribed(topic: Optional[str]) -> None:
+        user = sub['user']
+        logs.append(create_entry('mqtt', _mqtt_time(sub['date']), client_ip_map.get(user, 'unknown'),
+                                 f'Subscribe to "{topic}"' if topic else 'Subscribe', user=user))
 
-        m = p['disconnect'].search(line)
-        if m:
-            dt = datetime.fromtimestamp(int(m.group('date')), timezone.utc)
-            user = m.group('user')
-            ip = client_ip_map.get(user, 'unknown')
-            logs.append(create_entry('mqtt', dt, ip, 'Client disconnected', user=user))
-            i += 1
-            continue
+    for raw in read_new_lines(source, file_states):
+        line = raw.rstrip('\n')
 
-        m = p['subscribe'].search(line)
-        if m:
-            dt = datetime.fromtimestamp(int(m.group('date')), timezone.utc)
-            user = m.group('user')
-            ip = client_ip_map.get(user, 'unknown')
-            topic = None
-            if next_line:
-                mt = p['subscribe_topic'].match(next_line)
-                if mt:
-                    topic = mt.group('path')
-            action = f'Subscribe to "{topic}"' if topic else 'Subscribe'
-            logs.append(create_entry('mqtt', dt, ip, action, user=user))
-            if next_line and p['subscribe_topic'].match(next_line):
-                i += 2
+        if sub:
+            topic = p['subscribe_topic'].match(line)
+            if topic:
+                subscribed(topic.group('path'))
+                sub['topics'] = True
                 continue
-            i += 1
-            continue
+            if sub.get('topics') and line.partition(': ')[2].startswith(f"{sub['user']} "):
+                continue
+            if not sub.get('topics'):
+                subscribed(None)
+            sub.clear()
 
-        m = p['publish'].search(line)
-        if m:
-            dt = datetime.fromtimestamp(int(m.group('date')), timezone.utc)
+        kind, m = next(((k, m) for k in ('connect', 'disconnect', 'subscribe', 'publish')
+                        if (m := p[k].search(line))), (None, None))
+        dt = _mqtt_time(m.group('date')) if m else None
+        if dt is None:
+            continue
+        if kind == 'connect':
+            if m.group('client'):
+                remember(client_ip_map, m.group('client'), m.group('ip'))
+            logs.append(create_entry('mqtt', dt, m.group('ip'), 'Client connected'))
+        elif kind == 'disconnect':
+            user = m.group('peer') or m.group('user')
+            ip = m.group('ip') or client_ip_map.get(user, 'unknown')
+            logs.append(create_entry('mqtt', dt, ip, 'Client disconnected', user=user))
+        elif kind == 'subscribe':
+            sub.update(date=m.group('date'), user=m.group('user'))
+        else:
             user = m.group('user')
-            ip = client_ip_map.get(user, 'unknown')
-            logs.append(create_entry('mqtt', dt, ip,
+            logs.append(create_entry('mqtt', dt, client_ip_map.get(user, 'unknown'),
                                      f'Publish to "{m.group("path")}" ({m.group("size")} bytes)',
                                      user=user))
-        i += 1
     return logs
 
 def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
@@ -659,21 +705,28 @@ def parse_telnet_cve_commands(logs_dir: str, file_states: Dict,
                                  kind='command', cve='CVE-2026-24061'))
     return logs
 
-_APACHE_ESCAPES = {'"': '"', '\\': '\\', 'n': '\n', 'r': '\r', 't': '\t', 'b': '\b', 'v': '\v'}
-_APACHE_ESCAPE_RE = re.compile(r'\\(x[0-9a-fA-F]{2}|.)')
+_LOG_ESCAPES = {'"': '"', '\\': '\\', 'n': '\n', 'r': '\r', 't': '\t', 'b': '\b', 'v': '\v'}
+_LOG_ESCAPE_RE = re.compile(r'\\(x[0-9a-fA-F]{2}|.)')
 _REQUEST_LINE_RE = re.compile(r'^(?P<method>[A-Z]{3,10}) (?P<target>\S+)(?: HTTP/\d(?:\.\d)?)?$')
 _TRAVERSAL_42013_RE = re.compile(r'%%32%65|%%32%45|%252e', re.I)
 _TRAVERSAL_41773_RE = re.compile(r'(?:\.|%2e)%2e|%2e\.', re.I)
 _CGI_HEADER_RE = re.compile(r'^\s*(?:echo(?:\s+-[en]+)?(?:\s+["\']?Content-?Type:[^;\n]*)?\s*[;\n]\s*)+', re.I)
 
 
-def _apache_unescape(value: str) -> str:
+def _unescape(value: str) -> str:
     def repl(m):
         tok = m.group(1)
         if tok[0] == 'x' and len(tok) == 3:
             return chr(int(tok[1:], 16))
-        return _APACHE_ESCAPES.get(tok, '\\' + tok)
-    return _APACHE_ESCAPE_RE.sub(repl, value)
+        return _LOG_ESCAPES.get(tok, '\\' + tok)
+    return _LOG_ESCAPE_RE.sub(repl, value)
+
+
+def _http_request(request: str) -> Tuple[str, str]:
+    req = _REQUEST_LINE_RE.match(request)
+    if req:
+        return req.group('method'), req.group('target')
+    return 'INVALID', request or '-'
 
 
 def traversal_cve(target: str) -> Optional[str]:
@@ -705,14 +758,12 @@ def parse_http_cve_2021_41773(logs_dir: str, file_states: Dict) -> List[Dict]:
             continue
         ip = match.group('ip')
         status = int(match.group('status'))
-        request = _apache_unescape(match.group('request'))
-        user_agent = _apache_unescape(match.group('ua'))
+        user_agent = _unescape(match.group('ua'))
         user_agent = None if user_agent == '-' else user_agent
         body = match.group('body')
-        body = '' if body == '-' else _apache_unescape(body)
+        body = '' if body == '-' else _unescape(body)
 
-        req = _REQUEST_LINE_RE.match(request)
-        method, target = (req.group('method'), req.group('target')) if req else ('INVALID', request or '-')
+        method, target = _http_request(_unescape(match.group('request')))
         cve = traversal_cve(target)
         logs.append(create_entry('http', dt, ip, method, path=target, user_agent=user_agent,
                                  cve=cve, status=status))
@@ -735,6 +786,20 @@ MODULE_PARSERS = {
     'cve-2021-41773':  [parse_http_cve_2021_41773],
 }
 
+_IDENTITY_FIELDS = ('protocol', 'timestamp', 'ip', 'port', 'action', 'path', 'user', 'user-agent')
+
+
+def number_identical_events(logs: List[Dict], seen: Dict[str, int]) -> List[Dict]:
+    for entry in logs:
+        identity = json.dumps([entry.get(k) for k in _IDENTITY_FIELDS])
+        key = hashlib.sha256(identity.encode('utf-8')).hexdigest()[:32]
+        rank = int(seen.get(key, 0)) + 1
+        remember(seen, key, rank)
+        if rank > 1:
+            entry['occurrence'] = rank
+    return logs
+
+
 def parse_all_modules(logs_dir: str, enabled_modules: Dict[str, str],
                       state: Dict) -> List[Dict]:
     file_states = state.setdefault('files', {})
@@ -743,18 +808,22 @@ def parse_all_modules(logs_dir: str, enabled_modules: Dict[str, str],
     ftp_pid_to_ip = state.setdefault('ftp_pid_to_ip', {})
     ftp_pending = state.setdefault('ftp_pending_transfers', {})
     logins = state.setdefault('shell_logins', {})
+    ssh_pending = state.setdefault('ssh_pending_users', {})
     extra_args = {
-        parse_ssh_auth: (logins,),
+        parse_ssh_auth: (logins, ssh_pending),
         parse_ssh_commands: (logins,),
         parse_telnet: (pid_to_ip, logins),
         parse_telnet_commands: (logins,),
         parse_telnet_cve: (pid_to_ip, logins),
         parse_telnet_cve_commands: (logins,),
-        parse_mqtt: (mqtt_client_ip_map,),
+        parse_mqtt: (mqtt_client_ip_map, state.setdefault('mqtt_open_subscribe', {})),
         parse_ftp: (ftp_pid_to_ip, ftp_pending),
     }
     all_logs: List[Dict] = []
     for module_name in enabled_modules:
         for parser_fn in MODULE_PARSERS.get(module_name, []):
-            all_logs.extend(parser_fn(logs_dir, file_states, *extra_args.get(parser_fn, ())))
-    return all_logs
+            try:
+                all_logs.extend(parser_fn(logs_dir, file_states, *extra_args.get(parser_fn, ())))
+            except Exception as e:
+                print(f"[log_parser] {parser_fn.__name__} failed: {e!r}")
+    return number_identical_events(all_logs, state.setdefault('identical_events', {}))

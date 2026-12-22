@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { Line, Bar, Doughnut } from 'react-chartjs-2'
-import { getLogDateKey, getLogHourKey } from '../utils'
+import { getLogDateKey, getLogHourKey, PROTOCOL_COLORS } from '../utils'
 
 // Chart components accept raw logs or pre-aggregated timeline buckets: buckets
 // carry the same date/hour/protocol/sensor_id fields plus a `count` weight.
@@ -8,8 +8,18 @@ const rowWeight = l => l.count || 1
 
 const CHART_ACCENT = '#7f8ea3'
 const CHART_GRID = '#1f2935'
-const CHART_TEXT = '#727d8b'
-const PROTOCOL_COLORS = ['#6f96ad', '#b18aa0', '#8fa88f', '#958bb0', '#b59a75', '#ad8582']
+const CHART_TEXT = '#8390a0'
+const MAX_FILLED_DAYS = 800
+const daySpan = (a, b) => (Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000
+
+const Empty = () => <div className="h-full flex items-center justify-center text-text-muted text-sm italic py-4">No data in this period</div>
+
+const PROTOCOLS = Object.keys(PROTOCOL_COLORS)
+
+const BY_DAY = { mode: 'index', intersect: false }
+const pointer = clickable => (event, elements) => {
+  event.native.target.style.cursor = clickable && elements.length > 0 ? 'pointer' : 'default'
+}
 
 
 export function DailyChart({ logs, onDayClick }) {
@@ -20,7 +30,7 @@ export function DailyChart({ logs, onDayClick }) {
       if (day) dayCounts[day] = (dayCounts[day] || 0) + rowWeight(l)
     }
     const sorted = Object.entries(dayCounts).sort((a, b) => a[0].localeCompare(b[0]))
-    if (sorted.length >= 2) {
+    if (sorted.length >= 2 && daySpan(sorted[0][0], sorted[sorted.length - 1][0]) <= MAX_FILLED_DAYS) {
       const start = new Date(sorted[0][0] + 'T00:00:00Z')
       const end = new Date(sorted[sorted.length - 1][0] + 'T00:00:00Z')
       const filled = []
@@ -41,18 +51,20 @@ export function DailyChart({ logs, onDayClick }) {
     }
   }, [logs])
 
+  if (labels.length === 0) return <Empty />
+
   return (
     <Line
       data={{
         labels,
         datasets: [{
-          label: 'Logs',
+          label: 'Events',
           data,
           borderColor: CHART_ACCENT,
           backgroundColor: 'rgba(127, 142, 163, 0.07)',
           borderWidth: 2,
           fill: true,
-          tension: 0.4,
+          cubicInterpolationMode: 'monotone',
           pointRadius: data.length > 30 ? 0 : 3,
           pointBackgroundColor: CHART_ACCENT,
           pointBorderColor: '#0a0e13',
@@ -70,6 +82,8 @@ export function DailyChart({ logs, onDayClick }) {
           y: { beginAtZero: true, grid: { color: CHART_GRID }, ticks: { color: CHART_TEXT } },
           x: { grid: { display: false }, ticks: { color: CHART_TEXT, maxRotation: 0, autoSkip: true, maxTicksLimit: 15 } },
         },
+        interaction: BY_DAY,
+        onHover: pointer(onDayClick),
         plugins: { legend: { display: false } },
       }}
     />
@@ -106,6 +120,7 @@ export function ActivityChart({ logs, onHourClick }) {
         onClick: (_, elements) => {
           if (elements.length > 0 && onHourClick) onHourClick(String(elements[0].index).padStart(2, '0'))
         },
+        onHover: pointer(onHourClick),
         scales: {
           y: { beginAtZero: true, grid: { color: CHART_GRID }, ticks: { color: CHART_TEXT } },
           x: { grid: { display: false }, ticks: { color: CHART_TEXT } },
@@ -150,13 +165,13 @@ export function Heatmap({ logs }) {
             <span className="w-9 text-[10px] text-text-muted font-medium text-right shrink-0">{days[dow]}</span>
             <div className="flex flex-1 gap-[1px]">
               {row.map((val, h) => {
-                const intensity = val / max
+                const intensity = Math.sqrt(val / max)
                 return (
                   <div
                     key={h}
                     className="flex-1 h-[18px] rounded-[2px] transition-colors"
-                    style={{ backgroundColor: val === 0 ? 'rgba(255,255,255,0.018)' : `rgba(127, 142, 163, ${0.10 + intensity * 0.46})` }}
-                    title={`${days[dow]} ${String(h).padStart(2, '0')}:00 — ${val} logs`}
+                    style={{ backgroundColor: val === 0 ? 'rgba(255,255,255,0.018)' : `rgba(127, 142, 163, ${0.08 + intensity * 0.72})` }}
+                    title={`${days[dow]} ${String(h).padStart(2, '0')}:00 — ${val} events`}
                   />
                 )
               })}
@@ -170,25 +185,27 @@ export function Heatmap({ logs }) {
 
 
 export function ProtocolChart({ logs, onClick }) {
-  const protocols = ['ssh', 'ftp', 'http', 'modbus', 'mqtt', 'telnet']
+  const protocols = PROTOCOLS
   const counts = useMemo(() => {
     const byProtocol = Object.fromEntries(protocols.map(p => [p, 0]))
     for (const log of logs) {
       if (log.protocol in byProtocol) byProtocol[log.protocol] += rowWeight(log)
     }
     return protocols.map(p => byProtocol[p])
-  }, [logs])
-  const colors = PROTOCOL_COLORS
+  }, [logs, protocols])
+
+  if (counts.every(n => n === 0)) return <Empty />
 
   return (
     <Doughnut
       data={{
         labels: protocols.map(p => p.toUpperCase()),
-        datasets: [{ data: counts, backgroundColor: colors, borderColor: '#0a0e13', borderWidth: 2 }],
+        datasets: [{ data: counts, backgroundColor: protocols.map(p => PROTOCOL_COLORS[p]), borderColor: '#111820', borderWidth: 2 }],
       }}
       options={{
         responsive: true,
         onClick: (_, elements) => { if (elements.length > 0 && onClick) onClick(protocols[elements[0].index]) },
+        onHover: pointer(onClick),
         plugins: {
           legend: {
             position: 'bottom',
@@ -209,7 +226,6 @@ export function SensorBarChart({ logs, sensorIds, onSensorClick }) {
     }
     return sensorIds.map(id => bySensor[id])
   }, [logs, sensorIds])
-  const colors = [...PROTOCOL_COLORS, '#8996aa', '#7f9b91']
 
   return (
     <Bar
@@ -217,8 +233,8 @@ export function SensorBarChart({ logs, sensorIds, onSensorClick }) {
         labels: sensorIds,
         datasets: [{
           data: counts,
-          backgroundColor: sensorIds.map((_, i) => colors[i % colors.length] + '40'),
-          borderColor: sensorIds.map((_, i) => colors[i % colors.length]),
+          backgroundColor: 'rgba(127, 142, 163, 0.20)',
+          borderColor: CHART_ACCENT,
           borderWidth: 1,
           borderRadius: 6,
         }],
@@ -227,6 +243,7 @@ export function SensorBarChart({ logs, sensorIds, onSensorClick }) {
         responsive: true,
         maintainAspectRatio: false,
         onClick: (_, elements) => { if (elements.length > 0 && onSensorClick) onSensorClick(sensorIds[elements[0].index]) },
+        onHover: pointer(onSensorClick),
         scales: {
           y: { beginAtZero: true, grid: { color: CHART_GRID }, ticks: { color: CHART_TEXT } },
           x: { grid: { display: false }, ticks: { color: CHART_TEXT, font: { size: 11 } } },
@@ -238,19 +255,12 @@ export function SensorBarChart({ logs, sensorIds, onSensorClick }) {
 }
 
 
-
-
-
-
-const _PROTO_LIST = ['ssh', 'ftp', 'http', 'modbus', 'mqtt', 'telnet']
-const _PROTO_COLORS = { ssh: '#6f96ad', ftp: '#b18aa0', http: '#8fa88f', modbus: '#958bb0', mqtt: '#b59a75', telnet: '#ad8582' }
-
 export function ProtocolTimelineChart({ logs }) {
   const { labels, datasets } = useMemo(() => {
     const dayCounts = {}
     for (const l of logs) {
       const day = getLogDateKey(l)
-      if (!day || !l.protocol || !_PROTO_LIST.includes(l.protocol)) continue
+      if (!day || !l.protocol || !PROTOCOLS.includes(l.protocol)) continue
       if (!dayCounts[day]) dayCounts[day] = {}
       dayCounts[day][l.protocol] = (dayCounts[day][l.protocol] || 0) + rowWeight(l)
     }
@@ -258,7 +268,9 @@ export function ProtocolTimelineChart({ logs }) {
     if (sortedDays.length === 0) return { labels: [], datasets: [] }
 
     const allDays = []
-    if (sortedDays.length >= 2) {
+    if (sortedDays.length >= 2 && daySpan(sortedDays[0], sortedDays[sortedDays.length - 1]) > MAX_FILLED_DAYS) {
+      allDays.push(...sortedDays)
+    } else if (sortedDays.length >= 2) {
       const start = new Date(sortedDays[0] + 'T00:00:00Z')
       const end = new Date(sortedDays[sortedDays.length - 1] + 'T00:00:00Z')
       for (let d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
@@ -272,21 +284,21 @@ export function ProtocolTimelineChart({ logs }) {
 
     return {
       labels: allDays.map(d => d.slice(5)),
-      datasets: _PROTO_LIST.filter(p => sortedDays.some(d => dayCounts[d][p])).map(p => ({
+      datasets: PROTOCOLS.filter(p => sortedDays.some(d => dayCounts[d][p])).map(p => ({
         label: p.toUpperCase(),
         data: allDays.map(d => dayCounts[d]?.[p] || 0),
-        borderColor: _PROTO_COLORS[p],
-        backgroundColor: _PROTO_COLORS[p] + '15',
-        borderWidth: 1.5,
+        borderColor: PROTOCOL_COLORS[p],
+        backgroundColor: PROTOCOL_COLORS[p] + '15',
+        borderWidth: 2,
         fill: false,
-        tension: 0.4,
+        cubicInterpolationMode: 'monotone',
         pointRadius: allDays.length > 30 ? 0 : 2,
         pointHoverRadius: 4,
       })),
     }
   }, [logs])
 
-  if (labels.length === 0) return <div className="text-text-muted text-sm italic py-4 text-center">No data</div>
+  if (labels.length === 0) return <Empty />
 
   return (
     <Line
@@ -298,6 +310,7 @@ export function ProtocolTimelineChart({ logs }) {
           y: { beginAtZero: true, grid: { color: CHART_GRID }, ticks: { color: CHART_TEXT } },
           x: { grid: { display: false }, ticks: { color: CHART_TEXT, maxRotation: 0, autoSkip: true, maxTicksLimit: 15 } },
         },
+        interaction: BY_DAY,
         plugins: {
           legend: { position: 'bottom', labels: { padding: 8, color: CHART_TEXT, font: { size: 10 }, usePointStyle: true, pointStyle: 'circle' } },
         },

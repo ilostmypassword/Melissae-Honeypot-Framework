@@ -3,13 +3,16 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-r
 import { fetchCampaign, fetchInspektorStatus } from '../api'
 import { useInspektor } from '../context/InspektorContext'
 import IpLink from '../components/IpLink'
+import { useDocumentTitle } from '../hooks'
 import RankedList from '../components/RankedList'
 import { ProtocolTag, SeverityTag, VerdictTag } from '../components/Tags'
 import { Empty, IocPanel, Section } from '../components/Panels'
 import { AttributionTag, CampaignTitle, ConfidenceTag, PACE, STAGES, StageTag, StatusTag, StrengthTag, VerdictBar, confidenceHint } from '../components/CampaignBits'
 import { ProtocolTimelineChart } from '../components/charts'
 import { buildCampaignStixBundle, downloadJson } from '../stix'
-import { copyText, countryFlag, formatDuration, formatNumber, formatTimestampUTC, mqlTerm, timeAgo, timestampToMs } from '../utils'
+import {
+  copyText, countryFlag, formatDuration, formatNumber, formatTimestampUTC, mitreUrl, mqlTerm, timeAgo, timestampToMs, PROTOCOL_COLORS,
+} from '../utils'
 
 const MEMBER_PAGE = 50
 const MAX_MQL = 1900
@@ -58,13 +61,13 @@ function Detections({ data }) {
       {techniques.length > 0 && (
         <div className={rules.length > 0 ? 'mt-4 pt-4 border-t border-border/50' : ''}>
           <div className="text-[11px] text-text-muted mb-2">MITRE ATT&CK</div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-1.5 [overflow-wrap:anywhere]">
             {techniques.map(t => (
               <a
                 key={t.value}
-                href={`https://attack.mitre.org/techniques/${t.value.replace('.', '/')}/`}
+                href={mitreUrl(t.value)}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="px-2 py-0.5 rounded-md bg-surface-tertiary text-[11px] font-mono text-text-secondary hover:text-text-primary"
                 title={`${plural(t.members, 'member')}`}
               >
@@ -139,6 +142,7 @@ export default function Campaign() {
   const mergedFrom = /^\d+$/.test(searchParams.get('merged') || '') ? searchParams.get('merged') : null
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
+  useDocumentTitle(`Campaign #${id}`)
 
   useEffect(() => {
     let cancelled = false
@@ -216,7 +220,7 @@ export default function Campaign() {
           {data.users?.length > 0 && (
             <Section title="Usernames tried" subtitle="Number of members that tried each account">
               <div className="panel-scroll max-h-[300px] -mr-3 pr-1">
-                <RankedList items={data.users.map(u => ({ value: u.value, count: u.members }))} accent="#b18aa0" />
+                <RankedList items={data.users.map(u => ({ value: u.value, count: u.members }))} accent="#c4a36a" />
               </div>
             </Section>
           )}
@@ -226,7 +230,7 @@ export default function Campaign() {
                 {http.map(([label, list]) => (
                   <div key={label}>
                     <div className="text-[11px] text-text-muted mb-1">{label}</div>
-                    <RankedList items={list.map(i => ({ value: i.value, count: i.members }))} accent="#8fa88f" limit={8} />
+                    <RankedList items={list.map(i => ({ value: i.value, count: i.members }))} accent={PROTOCOL_COLORS.http} limit={8} />
                   </div>
                 ))}
               </div>
@@ -504,6 +508,7 @@ function Members({ data }) {
           value={filter}
           onChange={e => { setFilter(e.target.value); setShown(MEMBER_PAGE) }}
           placeholder="Filter…"
+          aria-label="Filter members"
           className="w-40 bg-surface-tertiary border border-border rounded-lg px-2.5 py-1 text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:border-border-light"
         />
       )}

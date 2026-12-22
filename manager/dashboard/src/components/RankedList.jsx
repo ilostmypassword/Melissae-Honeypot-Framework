@@ -1,9 +1,9 @@
 import { formatNumber } from '../utils'
 
-export default function RankedList({ items, onSelect, renderLabel, accent = '#7f8ea3', empty = 'No data', limit }) {
+export default function RankedList({ items, onSelect, renderLabel, accent = '#7f8ea3', empty = 'No data', limit, scaleMax }) {
   const rows = limit ? (items || []).slice(0, limit) : (items || [])
   if (rows.length === 0) return <div className="text-text-muted text-sm italic py-4 text-center">{empty}</div>
-  const max = Math.max(...rows.map(r => r.count), 1)
+  const max = Math.max(...rows.map(r => r.count), scaleMax || 1)
   return (
     <div className="space-y-1">
       {rows.map(r => {
