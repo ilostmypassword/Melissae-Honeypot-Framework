@@ -11,6 +11,8 @@ from typing import Dict, Iterable, List, Optional, Tuple
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
+import changes
+
 COLLECTION = "trusted_ips"
 MAX_COMMENT = 200
 MAX_ENTRIES = 1000
@@ -162,19 +164,30 @@ def enforce(db, trusted: Optional[TrustedIps] = None) -> Dict[str, int]:
     if not trusted.entries:
         return done
     tracked = _tracked(db, trusted)
-    for name in ("alerts", "threats"):
-        if tracked[name]:
-            done[name] = db[name].delete_many({"ip": {"$in": tracked[name]}}).deleted_count
+    if tracked["alerts"]:
+        done["alerts"] = db["alerts"].delete_many({"ip": {"$in": tracked["alerts"]}}).deleted_count
+    if tracked["threats"] or tracked["campaigns"]:
+        with changes.batch(db) as at:
+            _untrack(db, tracked, at, done)
+    return done
+
+
+def _untrack(db, tracked: Dict, at: str, done: Dict[str, int]) -> None:
+    if tracked["threats"]:
+        changes.mark_removed(db, "threats", tracked["threats"], at)
+        done["threats"] = db["threats"].delete_many({"ip": {"$in": tracked["threats"]}}).deleted_count
     for cid, ips in tracked["campaigns"].items():
         db["campaigns"].update_one({"_id": cid}, {"$pull": {"joined": {"ip": {"$in": ips}}}})
         db["campaigns"].update_one({"_id": cid}, [
             {"$set": {"members": {"$filter": {"input": "$members", "cond": {"$not": [{"$in": ["$$this", ips]}]}}}}},
-            {"$set": {"size": {"$size": "$members"}}},
+            {"$set": {"size": {"$size": "$members"}, "updated_at": at}},
         ])
         done["campaigns"] += 1
     if tracked["campaigns"]:
-        db["campaigns"].delete_many({"_id": {"$in": list(tracked["campaigns"])}, "size": {"$lt": 2}})
-    return done
+        empty = [doc["_id"] for doc in db["campaigns"].find(
+            {"_id": {"$in": list(tracked["campaigns"])}, "size": {"$lt": 2}}, {"_id": 1})]
+        changes.mark_removed(db, "campaigns", empty, at)
+        db["campaigns"].delete_many({"_id": {"$in": empty}})
 
 
 def add(db, net, comment: str = "") -> bool:

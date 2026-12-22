@@ -15,6 +15,7 @@ from typing import Dict, Iterable, List, Optional, Set, Tuple
 from pymongo import MongoClient, ReturnDocument, UpdateOne
 from pymongo.errors import PyMongoError
 
+import changes
 import rule_engine
 import trusted_ips
 from melissae_config import mongo_uri, setting
@@ -1252,6 +1253,39 @@ def evolution(cid: int, members: List[str], prev: Optional[Dict], prev_owner: Di
     }
 
 
+def _content(doc: Dict) -> Dict:
+    content = {k: v for k, v in doc.items() if k not in ("_id", "updated_at", "scores_key")}
+    content["evidence"] = sorted(([e.get("kind"), e.get("value"), e.get("strength"), e.get("members")]
+                                  for e in doc.get("evidence") or []), key=repr)
+    return content
+
+
+def _store(db, docs: Dict[int, Dict], previous: Dict[int, Dict], absorbed_into: Dict[int, int]) -> None:
+    db[COLLECTION].create_index("members")
+    db[COLLECTION].create_index([("last_seen", -1)])
+    revived = changes.marked(db, "campaigns", docs)
+    removed = [cid for cid in previous if cid not in docs]
+    changed, silent = [], []
+    for cid, doc in docs.items():
+        old = previous.get(cid) or {}
+        if cid in revived or not old.get("updated_at") or _content(old) != _content(doc):
+            changed.append(cid)
+        elif any(old.get(k) != v for k, v in doc.items()):
+            silent.append(cid)
+    if silent:
+        db[COLLECTION].bulk_write([UpdateOne({"_id": cid}, {"$set": docs[cid]}) for cid in silent], ordered=False)
+    if not changed and not removed:
+        return
+    with changes.batch(db) as at:
+        if changed:
+            db[COLLECTION].bulk_write([UpdateOne({"_id": cid}, {"$set": {**docs[cid], "updated_at": at}}, upsert=True)
+                                       for cid in changed], ordered=False)
+        changes.unmark(db, "campaigns", revived)
+        if removed:
+            changes.mark_removed(db, "campaigns", removed, at, absorbed_into)
+            db[COLLECTION].delete_many({"_id": {"$in": removed}})
+
+
 def rebuild_campaigns(db, now: Optional[datetime] = None) -> Dict:
     now = now or datetime.now(timezone.utc)
     started = time.monotonic()
@@ -1260,8 +1294,7 @@ def rebuild_campaigns(db, now: Optional[datetime] = None) -> Dict:
     clusters, shared, graph = cluster(profiles)
     n = len(profiles)
 
-    previous = list(db[COLLECTION].find({}, {"members": 1, "created_at": 1, "history": 1,
-                                             "lineage": 1, "joined": 1}))
+    previous = list(db[COLLECTION].find({}))
     prev_docs = {doc["_id"]: doc for doc in previous}
     meta = db[META_COLLECTION].find_one({"_id": META_ID}) or {}
     floor = max([int(meta.get("next_id") or 0)] + [d["_id"] for d in previous if isinstance(d["_id"], int)])
@@ -1290,7 +1323,7 @@ def rebuild_campaigns(db, now: Optional[datetime] = None) -> Dict:
     threats = load_threats(db, new_owner)
     rule_tags = _rule_tags()
     now_iso = _utc_iso(now)
-    ops = []
+    docs: Dict[int, Dict] = {}
     evidence = evidence_by_cluster(clusters, shared, n)
     for idx, (cid, members) in enumerate(assigned):
         prev = prev_docs.get(cid)
@@ -1304,18 +1337,13 @@ def rebuild_campaigns(db, now: Optional[datetime] = None) -> Dict:
             doc["name"] = title_text(doc["title"])
         doc.update(evolution(cid, members, prev, prev_owner, absorbed_into, kept, new_owner, now))
         doc["created_at"] = (prev or {}).get("created_at") or now_iso
-        doc["updated_at"] = now_iso
-        ops.append(UpdateOne({"_id": cid}, {"$set": doc}, upsert=True))
+        docs[cid] = doc
 
-    if ops:
-        db[COLLECTION].bulk_write(ops, ordered=False)
-    db[COLLECTION].delete_many({"_id": {"$nin": list(kept)}})
-    db[COLLECTION].create_index("members")
-    db[COLLECTION].create_index([("last_seen", -1)])
     if absorbed_into:
         db[META_COLLECTION].update_one({"_id": META_ID}, {"$push": {"moved": {
             "$each": [{"id": old, "into": new, "at": now_iso} for old, new in sorted(absorbed_into.items())],
             "$slice": -MAX_MOVED}}}, upsert=True)
+    _store(db, docs, prev_docs, absorbed_into)
 
     summary = {
         "campaigns": len(kept),
