@@ -67,7 +67,8 @@ RUN sed -i '/pam_loginuid\|pam_securetty\|pam_lastlog/s/^/#/' /etc/pam.d/login &
 COPY modules/shell/rsyslog-audit.conf /etc/rsyslog.d/10-audit.conf
 COPY modules/shell/bash-audit.sh /tmp/bash-audit.sh
 RUN sed -i 's/__AUTH_LOG__/auth.log/' /etc/rsyslog.d/10-audit.conf && \
-    cat /tmp/bash-audit.sh >> /etc/bash.bashrc && rm -f /tmp/bash-audit.sh && \
+    cat /tmp/bash-audit.sh /etc/bash.bashrc > /tmp/bashrc && cat /tmp/bashrc > /etc/bash.bashrc && \
+    rm -f /tmp/bash-audit.sh /tmp/bashrc && ln -sf bash /bin/sh && \
     rsyslogd -N1 -f /etc/rsyslog.conf
 
 RUN echo 'telnet stream tcp nowait root /usr/sbin/tcpd /usr/sbin/telnetd' >> /etc/inetd.conf
