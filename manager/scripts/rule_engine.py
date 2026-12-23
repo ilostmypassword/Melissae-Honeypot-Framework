@@ -16,7 +16,7 @@ from pymongo.errors import PyMongoError
 import trusted_ips
 from melissae_config import mongo_uri
 
-from mql import QueryError, _eval as _eval_query, compile_query, is_complete, to_mongo
+from mql import MAX_DEPTH, QueryError, _eval as _eval_query, compile_query, is_complete, to_mongo
 
 MONGO_URI = mongo_uri()
 DB_NAME = os.getenv("MONGO_DB", "melissae")
@@ -163,8 +163,8 @@ def _rule_error(raw: Dict) -> Optional[str]:
     try:
         if not is_complete(query.strip()):
             return "incomplete mql: a term or a parenthesis is missing"
-    except QueryError as e:
-        return f"invalid mql: {e}"
+    except QueryError:
+        return f"invalid mql: nested more than {MAX_DEPTH} levels"
     return None
 
 
@@ -199,6 +199,17 @@ def _normalize_rule(raw, source: str) -> Dict:
     }
 
 
+# The dashboard shows this text: the exception itself holds the path of the file
+def _read_error(error: Exception) -> str:
+    if isinstance(error, yaml.MarkedYAMLError) and error.problem_mark:
+        return f"{str(error.problem or 'invalid YAML')[:160]}, line {error.problem_mark.line + 1}"
+    if isinstance(error, OSError):
+        return "it cannot be opened"
+    if isinstance(error, (UnicodeDecodeError, yaml.reader.ReaderError)):
+        return "it is not UTF-8 text"
+    return "invalid content"
+
+
 # Read every *.yml/*.yaml file of rules_dir, including the rules that cannot run
 def read_rules(rules_dir: str = RULES_DIR) -> List[Dict]:
     base = Path(rules_dir)
@@ -214,8 +225,7 @@ def read_rules(rules_dir: str = RULES_DIR) -> List[Dict]:
             with open(path, "r", encoding="utf-8") as f:
                 rule = _normalize_rule(yaml.safe_load(f), path.name)
         except (OSError, yaml.YAMLError, ValueError, RecursionError) as e:
-            rule = {**_normalize_rule({}, path.name),
-                    "error": f"unreadable file: {' '.join(str(e).split())[:200]}"}
+            rule = {**_normalize_rule({}, path.name), "error": f"unreadable file: {_read_error(e)}"}
         if rule["error"] is None and rule["id"] in seen_ids:
             rule["error"] = "another rule already has this id"
         if rule["error"] is None:
@@ -306,7 +316,7 @@ def _rule_cutoff(rule: Dict, last_run: Optional[datetime], now: datetime) -> dat
 # that reaches the manager after a sensor backlog has an old event timestamp
 # but must still get one evaluation pass (alert ids make re-evaluation
 # idempotent). Returns (event time, arrival time, log) tuples.
-def _fetch_logs(db, cutoff_dt: datetime, mql: str = "") -> List[Tuple[Optional[datetime], str, Dict]]:
+def _fetch_logs(db, cutoff_dt: datetime, rule: Optional[Dict] = None) -> List[Tuple[Optional[datetime], str, Dict]]:
     cutoff_iso = _format_utc_iso(cutoff_dt)
     cutoff_date = cutoff_dt.strftime("%Y-%m-%d")
     query = {
@@ -316,15 +326,16 @@ def _fetch_logs(db, cutoff_dt: datetime, mql: str = "") -> List[Tuple[Optional[d
             {"timestamp": {"$exists": False}, "date": {"$gte": cutoff_date}},
         ]
     }
-    if mql:
-        query = {"$and": [query, to_mongo(mql)]}
+    if rule:
+        query = {"$and": [query, to_mongo(rule["mql"])]}
     # Sort newest-first before applying the cap: without it Mongo returns an
     # arbitrary (oldest-first) subset once the day exceeds the limit, and the
     # logs inside the actual lookback window never reach the rules
     logs = list(db["logs"].find(query).sort("timestamp", -1).limit(MAX_LOGS_PER_RUN))
     if len(logs) == MAX_LOGS_PER_RUN:
+        # Not the query: it may hold a password
         print(f"[rule_engine] more than {MAX_LOGS_PER_RUN} events since {cutoff_iso}"
-              + (f" for '{mql[:80]}': only the newest are evaluated" if mql else ": each rule reads its own events"))
+              + (f" for {rule['id']}: only the newest are evaluated" if rule else ": each rule reads its own events"))
     out = []
     for log in logs:
         ingested = log.get("ingested_at")
@@ -364,7 +375,7 @@ def execute_rule(rule: Dict, db, now: datetime, last_run: Optional[datetime] = N
         if trusted is None:
             trusted = trusted_ips.load(db)
         emitted, groups = _evaluate_rule(
-            rule, db, now, cutoff, _fetch_logs(db, cutoff, rule["mql"]) if logs is None else logs, trusted)
+            rule, db, now, cutoff, _fetch_logs(db, cutoff, rule) if logs is None else logs, trusted)
     except PyMongoError as e:
         print(f"[rule_engine] {rule['id']}: failed, will retry: {e}")
         return None
