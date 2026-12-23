@@ -27,12 +27,12 @@
 Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, a verdict on every attacker, and an AI analyst that explains what just happened.**
 
 **Deceive**
-- **8 decoys** : Web, SSH, FTP, Telnet, Modbus/ICS, MQTT and two CVE decoys. Each sensor draws its own accounts, hostname and web page, so no two look alike.
+- **9 decoys** : Web, SSH, FTP, Telnet, Modbus/ICS, MQTT and three CVE decoys. Each sensor draws its own accounts, hostname and web page, so no two look alike.
 - **Sensor fleet** : Deploy sensors anywhere and run them from one manager, over mTLS with one-time enrollment tokens.
 - **Password capture** : Records the username and password of every SSH, Telnet and FTP login attempt.
 
 **Detect**
-- **Scoring** : 23 YAML rules rate each IP from 0 to 100 (benign · suspicious · malicious).
+- **Scoring** : 25 YAML rules rate each IP from 0 to 100 (benign · suspicious · malicious).
 - **Campaigns** : Links IPs that share a payload, a script, a toolkit or a credential list, and explains why.
 - **Notifications** : Sends grouped alerts and sensor outages to Discord, Slack or any JSON endpoint.
 - **Trusted IPs** : Your own scanners raise no alert and get no score.
