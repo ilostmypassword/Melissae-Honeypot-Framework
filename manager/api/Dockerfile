@@ -10,7 +10,9 @@ RUN pip install --no-cache-dir flask flask-cors pymongo gunicorn pyyaml
 RUN adduser --disabled-password --gecos "" apiuser
 
 COPY api/api.py /app/api.py
+COPY scripts/melissae_config.py /app/melissae_config.py
 COPY scripts/mql.py /app/mql.py
+COPY scripts/rule_engine.py /app/rule_engine.py
 COPY scripts/trusted_ips.py /app/trusted_ips.py
 COPY scripts/api_tokens.py /app/api_tokens.py
 COPY scripts/changes.py /app/changes.py

@@ -249,6 +249,22 @@ def compile_query(query: str) -> Tuple:
     return tree
 
 
+def _has_gap(node: Tuple) -> bool:
+    return node[0] == "TRUE" or (node[0] != "TERM" and any(_has_gap(child) for child in node[1:]))
+
+
+# compile_query reads a query that is still being typed ("a AND (") by ignoring what is
+# missing. A detection rule written that way would match more events than intended
+def is_complete(query: str) -> bool:
+    tokens = _tokenize(query)
+    depth = 0
+    for token in tokens:
+        depth += (token == "(") - (token == ")")
+        if depth < 0:
+            return False
+    return depth == 0 and not _has_gap(compile_query(query))
+
+
 _MATCH_NOTHING = {"_id": {"$in": []}}
 _MONGO_FIELDS = {
     "protocol": "protocol", "action": "action", "ip": "ip", "date": "date",

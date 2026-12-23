@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import ipaddress
 import json
@@ -24,7 +23,7 @@ import changes
 import ip_stats
 import migrations
 import trusted_ips
-from melissae_config import int_setting, mongo_uri, setting
+from melissae_config import int_setting, mongo_uri, setting, single_run
 
 from rule_engine import run_due_rules
 
@@ -531,10 +530,8 @@ def main() -> None:
 if __name__ == "__main__":
     # Cron fires every minute; under heavy log volume a run can exceed 60s and
     # overlapping runs compound the Mongo load. Skip if one is still going.
-    _lock = open("/tmp/melissae-threatintel.lock", "w")
-    try:
-        fcntl.flock(_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    _lock = single_run(__file__)
+    if _lock is None:
         print("[threatIntel] previous run still in progress, skipping")
         raise SystemExit(0)
     main()

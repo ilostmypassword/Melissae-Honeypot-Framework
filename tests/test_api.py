@@ -1,4 +1,8 @@
 import base64
+import io
+import json
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import pytest
@@ -239,6 +243,23 @@ def test_ingest_skips_invalid_events(db, sensor):
                   event(**{f"k{i}": i for i in range(40)}), event()) == (1, 0)
 
 
+def test_ingest_dates_events_from_the_future_at_their_arrival(db, sensor, now):
+    future = event(timestamp="9999-12-31T23:59:59Z")
+    assert sensor(future) == (1, 0)
+    assert sensor(future) == (0, 1)
+    ahead = iso(now + timedelta(minutes=3))
+    assert sensor(event(timestamp=ahead)) == (1, 0)
+    dates = sorted(log["timestamp"] for log in db["logs"].find())
+    assert iso(now) <= dates[0] < iso(now + timedelta(minutes=2))
+    assert dates[1] == ahead
+    assert db["ip_stats"].find_one()["last_seen"] == ahead
+
+
+def test_ingest_refuses_field_names_with_a_line_break(db, sensor):
+    assert sensor(event(**{"extra\n": 1, "extra": 2})) == (1, 0)
+    assert "extra\n" not in db["logs"].find_one()
+
+
 @pytest.mark.parametrize("body, headers, status", [
     ({"sensor_id": SENSOR, "batch": []}, {}, 401),
     ({"sensor_id": "sensor-3", "batch": []}, CERT, 403),
@@ -290,11 +311,45 @@ def test_enroll_refuses_unsafe_tokens(client, db, token, fields, status):
     assert db["sensors"].count_documents({}) == 0
 
 
+def test_enroll_token_survives_a_missing_bundle(client, db, token, tmp_path):
+    body = token()
+    key = tmp_path / SENSOR / f"{SENSOR}.key"
+    key.unlink()
+    assert client.post("/api/enroll", json=body).status_code == 500
+    assert db["sensors"].count_documents({}) == 0
+    key.write_text("key")
+    assert client.post("/api/enroll", json=body).status_code == 200
+
+
+def test_enroll_token_is_not_shared_by_simultaneous_requests(db, token):
+    body = token()
+    with ThreadPoolExecutor(8) as pool:
+        codes = list(pool.map(lambda _: api.app.test_client().post("/api/enroll", json=body).status_code, range(8)))
+    assert sorted(codes) == [200] + [403] * 7
+
+
 @pytest.mark.parametrize("body, status", [([], 400), ({}, 400), ({"token": {"$ne": ""}}, 400), ({"token": "abc"}, 403),
                                           ({"token": "c" * 64}, 403)])
 def test_enroll_errors(client, token, body, status):
     token()
     assert client.post("/api/enroll", json=body).status_code == status
+
+
+@pytest.mark.parametrize("address", ["10.0.0.1", "127.0.0.1", "0.0.0.0", "240.0.0.1", "::", "ff02::1"])
+def test_geoip_never_sends_reserved_addresses(client, address):
+    assert client.get(f"/api/geoip/{address}").get_json() == {"public": False}
+    assert client.post("/api/geoip", json={"ips": [address]}, headers=CSRF).get_json() == {}
+
+
+def test_geoip_retries_a_failed_lookup_after_a_day(client, db, now, monkeypatch):
+    answers = [{"query": "8.8.8.8", "countryCode": "US", "country": "United States"}]
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: io.BytesIO(json.dumps(answers).encode()))
+    empty = {"country": "??", "country_name": "", "region_name": "", "city": ""}
+    db["geoip_cache"].insert_one({"_id": "8.8.8.8", **empty, "cached_at": iso(now - timedelta(hours=1))})
+    assert client.get("/api/geoip/8.8.8.8").get_json()["country"] == "??"
+    db["geoip_cache"].update_one({}, {"$set": {"cached_at": iso(now - timedelta(days=2))}})
+    assert client.post("/api/geoip", json={"ips": ["8.8.8.8"]}, headers=CSRF).get_json() == {"8.8.8.8": "US"}
+    assert client.get("/api/geoip/8.8.8.8").get_json()["country_name"] == "United States"
 
 
 def test_notes(client):

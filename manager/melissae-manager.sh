@@ -140,8 +140,18 @@ MONGOJS
     success "MongoDB authentication enabled (credentials in .env)"
 }
 
-_validate_int() {
-    [[ "$1" =~ ^[0-9]+$ ]]
+_validate_count() {
+    [[ "$1" =~ ^[1-9][0-9]{0,5}$ ]]
+}
+
+_mongo_down() {
+    warn "Cannot connect to MongoDB. Is the manager started?"
+    return 1
+}
+
+# Text sent by a sensor or an attacker must not reach the terminal as control codes
+_plain_text() {
+    LC_ALL=C sed -e 's/\xc2[\x80-\x9f]//g' | tr -d '\000-\010\013-\037\177'
 }
 
 print_banner() {
@@ -188,7 +198,8 @@ get_running_count() {
 get_prompt() {
     local running_count
     running_count=$(get_running_count 2>/dev/null || echo "?")
-    echo -e "${BOLD}${MAGENTA}manager${RESET} ${DIM}[${running_count} active]${RESET} ${CYAN}>${RESET} "
+    # \x01 and \x02 keep the colors out of the line width: without them long commands are drawn over each other
+    echo -e "\x01${BOLD}${MAGENTA}\x02manager\x01${RESET}\x02 \x01${DIM}\x02[${running_count} active]\x01${RESET}\x02 \x01${CYAN}\x02>\x01${RESET}\x02 "
 }
 
 # Initialize the ECDSA P-384 Certificate Authority
@@ -562,7 +573,10 @@ cmd_start() {
 cmd_stop() {
     if ! ensure_compose_cmd; then return 1; fi
     info "Stopping manager services..."
-    "${compose_cmd[@]}" stop 2>/dev/null
+    if ! "${compose_cmd[@]}" stop; then
+        error "Some services could not be stopped: check the error above and 'status'"
+        return 1
+    fi
     success "Manager services stopped"
 }
 
@@ -573,7 +587,10 @@ cmd_restart() {
 cmd_build() {
     if ! ensure_compose_cmd; then return 1; fi
     info "Rebuilding manager containers..."
-    "${compose_cmd[@]}" build --no-cache
+    if ! "${compose_cmd[@]}" build --no-cache; then
+        error "Build failed."
+        return 1
+    fi
     success "Containers rebuilt"
 }
 
@@ -773,28 +790,24 @@ cmd_sensors() {
     echo -e "${BOLD}${WHITE}   REGISTERED SENSORS${RESET}"
     echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
 
-    _py_mongo -c "
+    local rows aid host status last_push last_check
+    rows=$(_py_mongo -c "
 from pymongo import MongoClient
 client = MongoClient(__import__('os').environ['MELISSAE_MONGO_URI'], serverSelectionTimeoutMS=2000)
 db = client['melissae']
 sensors = db['sensors'].find()
-found = False
 fmt = lambda v: (str(v)[:19].replace('T', ' ') + ' UTC') if v else 'never'
 for a in sensors:
-    found = True
     aid = a.get('sensor_id', '?')
     host = a.get('host', '?')
     status = a.get('status', 'unknown')
     last_push = fmt(a.get('last_push'))
     last_check = fmt(a.get('last_check'))
     print(f'{aid}|{host}|{status}|{last_push}|{last_check}')
-if not found:
-    print('EMPTY')
-" 2>/dev/null | while IFS='|' read -r aid host status last_push last_check; do
-        if [ "$aid" = "EMPTY" ]; then
-            info "   No sensors registered. Use 'enroll' to add one."
-            return
-        fi
+" 2>/dev/null) || { _mongo_down; return 1; }
+    [ -n "$rows" ] || info "   No sensors registered. Use 'enroll' to add one."
+    while IFS='|' read -r aid host status last_push last_check; do
+        [ -n "$aid" ] || continue
         local color="$GRAY"
         case "$status" in
             healthy)     color="$GREEN" ;;
@@ -804,7 +817,7 @@ if not found:
         esac
         printf "   ${color}●${RESET}  %-16s  %-16s  %-12s  ${DIM}push: %s  check: %s${RESET}\n" \
             "$aid" "$host" "$status" "$last_push" "$last_check"
-    done
+    done <<< "$rows"
     echo
 }
 
@@ -813,36 +826,48 @@ cmd_revoke() {
         warn "Usage: revoke <sensor-name>"
         return 1
     fi
-    local sensor_name="$1"
-
-    warn "This will revoke the certificate and unregister sensor '$sensor_name'."
-    read -p "Are you sure? (yes/no): " confirm
-    if [ "$confirm" != "yes" ]; then
-        info "Cancelled"
-        return 0
-    fi
+    local sensor_name="$1" confirm="" had_cert=0 removed
 
     if ! _validate_name "$sensor_name"; then
         error "Invalid sensor name."
         return 1
     fi
+    case "${sensor_name,,}" in
+        manager|ca|crl)
+            error "'$sensor_name' is not a sensor: revoking it would stop the manager."
+            echo -e "${DIM}  To replace the manager certificate, use 'certs renew manager'${RESET}"
+            return 1
+            ;;
+    esac
 
-    if [ -f "$CERTS_DIR/$sensor_name/$sensor_name.crt" ]; then
-        _revoke_cert "$sensor_name" || { error "Revocation failed: sensor left registered"; return 1; }
-    else
-        warn "No certificate on file for '$sensor_name' (already revoked?)"
+    warn "This will revoke the certificate and unregister sensor '$sensor_name'."
+    read -r -p "Are you sure? (yes/no): " confirm
+    if [ "$confirm" != "yes" ]; then
+        info "Cancelled"
+        return 0
     fi
 
-    if ! grep -q OK < <(_py_mongo -c "
+    if [ -f "$CERTS_DIR/$sensor_name/$sensor_name.crt" ]; then
+        had_cert=1
+        _revoke_cert "$sensor_name" || { error "Revocation failed: sensor left registered"; return 1; }
+    fi
+
+    if ! removed=$(_py_mongo -c "
 from pymongo import MongoClient
 client = MongoClient(__import__('os').environ['MELISSAE_MONGO_URI'], serverSelectionTimeoutMS=3000)
 db = client['melissae']
-db['sensors'].delete_one({'sensor_id': '$sensor_name'})
 db['enrollment_tokens'].delete_many({'sensor_id': '$sensor_name'})
-print('OK')
+print(db['sensors'].delete_one({'sensor_id': '$sensor_name'}).deleted_count)
 " 2>/dev/null); then
-        error "Certificate revoked but the sensor could not be unregistered (is MongoDB running?)"
+        error "The sensor could not be unregistered (is MongoDB running?): run 'revoke $sensor_name' again"
         return 1
+    fi
+    if [ "$had_cert" = 0 ]; then
+        if [ "$removed" = 0 ]; then
+            error "Unknown sensor '$sensor_name'. Use 'sensors' to list them."
+            return 1
+        fi
+        warn "No certificate on file for '$sensor_name' (already revoked?)"
     fi
 
     success "Sensor '$sensor_name' revoked and unregistered"
@@ -935,8 +960,8 @@ else:
         -d "{\"action\":\"$action\",\"module\":\"$module\"}" \
         -w "\n%{http_code}" 2>/dev/null)
 
-    http_code=$(echo "$response" | tail -1)
-    body=$(echo "$response" | sed '$d')
+    http_code=$(tail -1 <<< "$response")
+    body=$(sed '$d' <<< "$response" | _plain_text)
 
     if [ "$http_code" = "000" ]; then
         error "Sensor '$sensor_name' unreachable (${sensor_host}:${sensor_port})"
@@ -945,7 +970,7 @@ else:
 
     if [ "$http_code" != "200" ]; then
         error "Sensor returned HTTP $http_code"
-        echo -e "${DIM}$body${RESET}"
+        printf '%b%s%b\n' "$DIM" "$body" "$RESET"
         return 1
     fi
 
@@ -956,9 +981,10 @@ else:
         echo "$body" | python3 -c "
 import json, sys
 data = json.load(sys.stdin)
+clean = lambda v: ''.join(c for c in str(v) if c.isprintable())[:120]
 for svc in data.get('services', []):
-    name = svc.get('service', '?')
-    state = svc.get('state', '?')
+    name = clean(svc.get('service', '?'))
+    state = clean(svc.get('state', '?'))
     icon = '●' if 'Up' in state else '○'
     color = '\033[0;32m' if 'Up' in state else '\033[0;31m'
     print(f'   {color}{icon}\033[0m  {name:<24}  \033[0;90m{state}\033[0m')
@@ -971,7 +997,8 @@ for svc in data.get('services', []):
             success "Action '$action' completed on '$sensor_name' (module: $module)"
         else
             warn "Action '$action' on '$sensor_name' may have failed"
-            echo -e "${DIM}$body${RESET}"
+            printf '%b%s%b\n' "$DIM" "$body" "$RESET"
+            return 1
         fi
     fi
 }
@@ -988,8 +1015,8 @@ cmd_sensor_logs() {
         error "Invalid sensor name."
         return 1
     fi
-    if ! _validate_int "$count"; then
-        error "Count must be a number."
+    if ! _validate_count "$count"; then
+        error "Count must be a number between 1 and 999999."
         return 1
     fi
 
@@ -997,7 +1024,8 @@ cmd_sensor_logs() {
     echo -e "${BOLD}${WHITE}   LOGS FROM SENSOR: $sensor_name${RESET} ${DIM}(last $count)${RESET}"
     echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
 
-    _py_mongo -c "
+    local rows ts proto ip action
+    rows=$(_py_mongo -c "
 import re
 from pymongo import MongoClient
 client = MongoClient(__import__('os').environ['MELISSAE_MONGO_URI'], serverSelectionTimeoutMS=2000)
@@ -1010,14 +1038,17 @@ for e in events:
     ip = re.sub(r'[\x00-\x1f\x7f|]', '', str(e.get('ip', 'unknown')))
     action = re.sub(r'[\x00-\x1f\x7f|]', '', str(e.get('action', '')))[:30]
     print(f'{ts}|{proto}|{ip}|{action}')
-" 2>/dev/null | while IFS='|' read -r ts proto ip action; do
+" 2>/dev/null) || { _mongo_down; return 1; }
+    [ -n "$rows" ] || info "   No event from this sensor."
+    while IFS='|' read -r ts proto ip action; do
+        [ -n "$ts" ] || continue
         local color="$WHITE"
         case "$action" in
             *fail*|*denied*|*invalid*) color="$RED" ;;
             *success*|*accepted*) color="$GREEN" ;;
         esac
         printf "   ${DIM}%s${RESET}  %-8s  %-16s  ${color}%s${RESET}\n" "$ts" "$proto" "$ip" "$action"
-    done
+    done <<< "$rows"
     echo
 }
 
@@ -1112,6 +1143,7 @@ print(a.get('host', '') if a else '')
             ;;
         *)
             warn "Usage: certs <list|renew>"
+            return 1
             ;;
     esac
 }
@@ -1193,7 +1225,8 @@ cmd_threats() {
     echo -e "${BOLD}${WHITE}   THREAT INTELLIGENCE${RESET}"
     echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
 
-    _py_mongo -c "
+    local rows ip score sensors reasons
+    rows=$(_py_mongo -c "
 from pymongo import MongoClient
 import re
 client = MongoClient(__import__('os').environ['MELISSAE_MONGO_URI'], serverSelectionTimeoutMS=2000)
@@ -1206,17 +1239,21 @@ for t in threats:
     reasons = clean(', '.join(t.get('reasons', [])[:2]))
     sensors = clean(', '.join(t.get('sensors', [])))
     print(f'{ip}|{score}|{sensors}|{reasons}')
-" 2>/dev/null | {
-        printf "   ${DIM}%-18s %-8s %-12s %s${RESET}\n" "IP" "SCORE" "SENSORS" "REASONS"
-        echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
-        while IFS='|' read -r ip score sensors reasons; do
-            local color="$GREEN"
-            if [ "$score" -ge 70 ]; then color="$RED"
-            elif [ "$score" -ge 30 ]; then color="$YELLOW"
-            fi
-            printf "   %-18s ${color}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "$ip" "$score" "$sensors" "$reasons"
-        done
-    }
+" 2>/dev/null) || { _mongo_down; return 1; }
+    if [ -z "$rows" ]; then
+        info "   No threat yet."
+        echo
+        return 0
+    fi
+    printf "   ${DIM}%-18s %-8s %-12s %s${RESET}\n" "IP" "SCORE" "SENSORS" "REASONS"
+    echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
+    while IFS='|' read -r ip score sensors reasons; do
+        local color="$GREEN"
+        if [ "$score" -ge 70 ]; then color="$RED"
+        elif [ "$score" -ge 30 ]; then color="$YELLOW"
+        fi
+        printf "   %-18s ${color}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "$ip" "$score" "$sensors" "$reasons"
+    done <<< "$rows"
     echo
 }
 
@@ -1239,7 +1276,8 @@ cmd_campaigns() {
     echo -e "${BOLD}${WHITE}   ATTACKER CAMPAIGNS${RESET}"
     echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
 
-    _py_mongo -c "
+    local rows id size stage last name printed=0 meta_run="" meta_err=""
+    rows=$(_py_mongo -c "
 from pymongo import MongoClient
 import re
 client = MongoClient(__import__('os').environ['MELISSAE_MONGO_URI'], serverSelectionTimeoutMS=2000)
@@ -1250,28 +1288,26 @@ meta = db.meta.find_one({'_id': 'campaigns'}) or {}
 print('META|' + fmt(meta.get('last_run_at')) + '|' + clean(meta.get('last_error') or ''))
 for c in db.campaigns.find({}, {'name': 1, 'size': 1, 'stage': 1, 'last_seen': 1}).sort([('last_seen', -1), ('_id', 1)]).limit(20):
     print(f\"{c['_id']}|{int(c.get('size') or 0)}|{clean(c.get('stage') or '-')}|{fmt(c.get('last_seen'))}|{clean(c.get('name') or '')[:60]}\")
-" 2>/dev/null | {
-        local printed=0
-        printf "   ${DIM}%-6s %-8s %-10s %-22s %s${RESET}\n" "ID" "IPS" "STAGE" "LAST SEEN" "NAME"
-        echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
-        while IFS='|' read -r id size stage last name; do
-            if [ "$id" = "META" ]; then
-                local meta_run="$size" meta_err="$stage"
-                continue
-            fi
-            printed=1
-            local color="$WHITE"
-            case "$stage" in
-                payload|execution) color="$RED" ;;
-                access) color="$YELLOW" ;;
-            esac
-            printf "   %-6s %-8s ${color}%-10s${RESET} %-22s ${DIM}%s${RESET}\n" "#$id" "$size" "$stage" "$last" "$name"
-        done
-        [ "$printed" -eq 0 ] && echo -e "   ${DIM}No campaign yet${RESET}"
-        echo
-        echo -e "   ${DIM}Last clustering: ${meta_run:-never}${RESET}"
-        [ -n "${meta_err:-}" ] && echo -e "   ${RED}Last error: ${meta_err}${RESET}"
-    }
+" 2>/dev/null) || { _mongo_down; return 1; }
+    printf "   ${DIM}%-6s %-8s %-10s %-22s %s${RESET}\n" "ID" "IPS" "STAGE" "LAST SEEN" "NAME"
+    echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
+    while IFS='|' read -r id size stage last name; do
+        if [ "$id" = "META" ]; then
+            meta_run="$size" meta_err="$stage"
+            continue
+        fi
+        printed=1
+        local color="$WHITE"
+        case "$stage" in
+            payload|execution) color="$RED" ;;
+            access) color="$YELLOW" ;;
+        esac
+        printf "   %-6s %-8s ${color}%-10s${RESET} %-22s ${DIM}%s${RESET}\n" "#$id" "$size" "$stage" "$last" "$name"
+    done <<< "$rows"
+    [ "$printed" -eq 0 ] && echo -e "   ${DIM}No campaign yet${RESET}"
+    echo
+    echo -e "   ${DIM}Last clustering: ${meta_run:-never}${RESET}"
+    [ -n "$meta_err" ] && echo -e "   ${RED}Last error: ${meta_err}${RESET}"
     echo
 }
 
@@ -1517,15 +1553,16 @@ cmd_webhook() {
 
 cmd_events() {
     local count=${1:-20}
-    if ! _validate_int "$count"; then
-        error "Count must be a number."
+    if ! _validate_count "$count"; then
+        error "Count must be a number between 1 and 999999."
         return 1
     fi
     echo
     echo -e "${BOLD}${WHITE}   RECENT EVENTS${RESET} ${DIM}(last $count)${RESET}"
     echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
 
-    _py_mongo -c "
+    local rows ts proto ip action sensor
+    rows=$(_py_mongo -c "
 from pymongo import MongoClient
 import re
 client = MongoClient(__import__('os').environ['MELISSAE_MONGO_URI'], serverSelectionTimeoutMS=2000)
@@ -1540,14 +1577,17 @@ for e in events:
     action = clean(e.get('action', ''))[:30]
     sensor = clean(e.get('sensor_id', '-'))[:10]
     print(f'{ts}|{proto}|{ip}|{action}|{sensor}')
-" 2>/dev/null | while IFS='|' read -r ts proto ip action sensor; do
+" 2>/dev/null) || { _mongo_down; return 1; }
+    [ -n "$rows" ] || info "   No event yet."
+    while IFS='|' read -r ts proto ip action sensor; do
+        [ -n "$ts" ] || continue
         local color="$WHITE"
         case "$action" in
             *fail*|*denied*|*invalid*) color="$RED" ;;
             *success*|*accepted*) color="$GREEN" ;;
         esac
         printf "   ${DIM}%s${RESET}  %-8s  %-16s  ${color}%-30s${RESET}  ${DIM}%s${RESET}\n" "$ts" "$proto" "$ip" "$action" "$sensor"
-    done
+    done <<< "$rows"
     echo
 }
 
@@ -1560,7 +1600,10 @@ cmd_destroy() {
         return 0
     fi
     if ! ensure_compose_cmd; then return 1; fi
-    "${compose_cmd[@]}" down 2>/dev/null
+    if ! "${compose_cmd[@]}" down; then
+        error "Some containers could not be removed: check the error above"
+        return 1
+    fi
     success "Manager stack destroyed"
 }
 
@@ -1845,7 +1888,7 @@ main_loop() {
             local prompt
             prompt=$(get_prompt)
 
-            if ! read -e -p "$prompt" input; then
+            if ! read -r -e -p "$prompt" input; then
                 echo
                 break
             fi

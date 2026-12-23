@@ -1,3 +1,4 @@
+import fcntl
 import os
 from typing import Dict
 
@@ -26,6 +27,18 @@ def setting(name: str, default: str = "") -> str:
     if value is not None and value != "":
         return value
     return load_env().get(name, default)
+
+
+# Only one run of a script at a time. The lock is taken on the script itself:
+# a file in /tmp could be created first by another account
+def single_run(script: str):
+    handle = open(script, "rb")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return None
+    return handle
 
 
 def int_setting(name: str, default: int, lo: int, hi: int) -> int:
