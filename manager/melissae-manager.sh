@@ -6,7 +6,7 @@ WORKING_DIRECTORY=$(cd "$(dirname "$0")" && pwd)
 cd "$WORKING_DIRECTORY" || exit 1
 compose_cmd=()
 COMPOSE_FILE="docker-compose.yml"
-VERSION="2.13"
+VERSION="2.14"
 PKI_DIR="$WORKING_DIRECTORY/pki/ca"
 CERTS_DIR="$PKI_DIR/certs"
 CRL_FILE="$CERTS_DIR/manager/crl.pem"
