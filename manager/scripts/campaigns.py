@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import ipaddress
 import json
@@ -19,7 +18,7 @@ from pymongo.errors import PyMongoError
 import changes
 import rule_engine
 import trusted_ips
-from melissae_config import mongo_uri, setting
+from melissae_config import mongo_uri, setting, single_run
 
 MONGO_URI = mongo_uri()
 DB_NAME = os.getenv("MONGO_DB", "melissae")
@@ -27,7 +26,6 @@ DB_NAME = os.getenv("MONGO_DB", "melissae")
 COLLECTION = "campaigns"
 META_COLLECTION = "meta"
 META_ID = "campaigns"
-LOCK_PATH = "/tmp/melissae-campaigns.lock"
 
 SHELL_PROTOCOLS = ("ssh", "telnet")
 AUTH_PROTOCOLS = ("ssh", "ftp", "telnet")
@@ -1432,14 +1430,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    try:
-        _lock = open(LOCK_PATH, "a")
-    except OSError as e:
-        print(f"[campaigns] cannot open lock file {LOCK_PATH}: {e}")
-        raise SystemExit(1)
-    try:
-        fcntl.flock(_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    _lock = single_run(__file__)
+    if _lock is None:
         print("[campaigns] previous run still in progress, skipping")
         raise SystemExit(75)
     sys.exit(main())

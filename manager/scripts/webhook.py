@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import http.client
 import ipaddress
 import json
@@ -23,7 +22,7 @@ from pymongo import MongoClient, UpdateOne
 from pymongo.errors import PyMongoError
 
 import trusted_ips
-from melissae_config import MANAGER_DIR, int_setting, mongo_uri, setting
+from melissae_config import MANAGER_DIR, int_setting, mongo_uri, setting, single_run
 
 COLLECTION = "webhook_state"
 CURSOR_ID = "cursor"
@@ -517,10 +516,8 @@ def _connect():
 
 
 def _run_once(until: Optional[datetime]) -> int:
-    lock = open("/tmp/melissae-webhook.lock", "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    lock = single_run(__file__)
+    if lock is None:
         return 0
     cfg = load_config()
     if cfg is None:

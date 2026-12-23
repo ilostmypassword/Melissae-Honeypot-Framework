@@ -22,6 +22,7 @@ from pathlib import Path
 from mql import QueryError, search_terms, to_mongo
 import api_tokens
 import changes
+import rule_engine
 import skill_catalog
 import trusted_ips
 
@@ -109,6 +110,7 @@ REQUIRED_LOG_FIELDS = {"protocol", "ip", "action"}
 
 MAX_FIELD_LEN = 4096
 MAX_PASSWORD_LEN = 512
+MAX_CLOCK_AHEAD = timedelta(minutes=5)
 
 _mongo_client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=5000, maxPoolSize=50)
 
@@ -149,7 +151,7 @@ def _page_args(args, default_limit, max_limit):
     return limit, max(0, min(int(args.get("skip", 0)), MAX_SEARCH_SKIP))
 
 MAX_LOG_KEYS = 32
-_LOG_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_LOG_KEY_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _SERVER_LOG_KEYS = {"_id", "hash", "sensor_id", "ingested_at"}
 _CREDENTIAL_KEYS = {"user": MAX_FIELD_LEN, "password": MAX_PASSWORD_LEN}
 _TEXT_LOG_KEYS = {"protocol", "action", "ip", "path", "user", "password", "user-agent", "cve", "kind",
@@ -161,7 +163,7 @@ def _sanitize_log_entry(entry):
         return None
     sanitized = {}
     for k, v in entry.items():
-        if not isinstance(k, str) or not _LOG_KEY_RE.match(k) or k in _SERVER_LOG_KEYS:
+        if not isinstance(k, str) or not _LOG_KEY_RE.fullmatch(k) or k in _SERVER_LOG_KEYS:
             continue
         if k in _TEXT_LOG_KEYS and not isinstance(v, str):
             continue
@@ -277,6 +279,14 @@ def _normalize_log_timestamp(log):
     log["date"] = dt.strftime("%Y-%m-%d")
     log["hour"] = dt.strftime("%H:%M:%S")
     return True
+
+# An event dated in the future would stay on top of every list and never be purged
+def _limit_to_arrival(log, arrival):
+    if log["timestamp"] > _format_utc_iso(arrival + MAX_CLOCK_AHEAD):
+        log["timestamp"] = _format_utc_iso(arrival)
+        log["date"] = arrival.strftime("%Y-%m-%d")
+        log["hour"] = arrival.strftime("%H:%M:%S")
+
 
 def _build_alert_query(args):
     query = {}
@@ -1466,7 +1476,8 @@ def api_ingest():
         docs = []
         seen = set()
         duplicates = 0
-        ingested_at = _utc_now_iso()
+        arrival = datetime.now(timezone.utc)
+        ingested_at = _format_utc_iso(arrival)
 
         for entry in batch:
             if not isinstance(entry, dict):
@@ -1496,6 +1507,7 @@ def api_ingest():
                 continue
             seen.add(uid)
 
+            _limit_to_arrival(sanitized, arrival)
             sanitized["_id"] = uid
             docs.append(sanitized)
             bulk_ops.append(UpdateOne(
@@ -1526,6 +1538,17 @@ def _geo_text(value, max_len=128):
     return _sanitize_str(value, max_len) if isinstance(value, str) else ""
 
 
+def _is_public(addr):
+    return not (addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_multicast
+                or addr.is_reserved or addr.is_unspecified)
+
+
+# A failed lookup is only remembered for a day
+def _geo_is_stale(doc):
+    return (doc.get("country") or "??") == "??" and (doc.get("cached_at") or "") < _format_utc_iso(
+        datetime.now(timezone.utc) - timedelta(days=1))
+
+
 @app.route("/api/geoip", methods=["POST"])
 def api_geoip():
     data = request.get_json(silent=True)
@@ -1539,12 +1562,10 @@ def api_geoip():
             continue
         try:
             addr = ipaddress.ip_address(ip)
-            if (not addr.is_private and not addr.is_loopback
-                    and not addr.is_link_local and not addr.is_multicast
-                    and not addr.is_reserved and not addr.is_unspecified):
-                ips.append(str(addr))
         except ValueError:
             continue
+        if _is_public(addr):
+            ips.append(str(addr))
 
     ips = list(set(ips))
     result = {}
@@ -1555,7 +1576,8 @@ def api_geoip():
 
         cached = list(cache.find({"_id": {"$in": ips}}))
         for doc in cached:
-            result[doc["_id"]] = doc.get("country", "??")
+            if not _geo_is_stale(doc):
+                result[doc["_id"]] = doc.get("country", "??")
 
         uncached = [ip for ip in ips if ip not in result]
 
@@ -1603,7 +1625,7 @@ def api_geoip_details(ip):
     except ValueError:
         return jsonify({"error": "Invalid IP address"}), 400
 
-    if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_multicast:
+    if not _is_public(addr):
         return jsonify({"public": False}), 200
 
     ip_str = str(addr)
@@ -1613,7 +1635,8 @@ def api_geoip_details(ip):
         cache = db["geoip_cache"]
         doc = cache.find_one({"_id": ip_str}) or {}
 
-        needs_refresh = not all(k in doc for k in ("country_name", "city", "region_name"))
+        known = (doc.get("country") or "??") != "??"
+        needs_refresh = not doc.get("country_name") if known else _geo_is_stale(doc)
 
         if needs_refresh:
             try:
@@ -1627,7 +1650,7 @@ def api_geoip_details(ip):
                     method="POST",
                 )
                 with urllib.request.urlopen(req, timeout=3) as resp:
-                    api_result = json.loads(resp.read())
+                    api_result = json.loads(resp.read(1 << 20))
                     if api_result and isinstance(api_result, list):
                         entry = api_result[0]
                         doc = {
@@ -1670,11 +1693,8 @@ def api_enroll():
         db = get_db()
         col = db["enrollment_tokens"]
 
-        doc = col.find_one_and_delete({
-            "token": token,
-            "expires_at": {"$gt": _utc_now_iso()}
-        })
-
+        valid = {"token": token, "expires_at": {"$gt": _utc_now_iso()}}
+        doc = col.find_one(valid)
         if not doc:
             return jsonify({"error": "Invalid or expired token"}), 403
 
@@ -1703,6 +1723,9 @@ def api_enroll():
                 return jsonify({"error": f"Missing {os.path.basename(fpath)}"}), 500
             with open(fpath, 'rb') as f:
                 bundle[key] = base64.b64encode(f.read()).decode()
+
+        if not col.find_one_and_delete(valid):
+            return jsonify({"error": "Invalid or expired token"}), 403
 
         db["sensors"].update_one(
             {"sensor_id": sensor_id},
@@ -1735,6 +1758,7 @@ def api_sensors():
 
 
 MAX_RESULTS_ALERTS = 5000
+_ALERT_ID_RE = re.compile(r"[a-f0-9]{32,128}")
 VALID_ALERT_STATUSES = {"new", "acknowledged", "resolved"}
 VALID_SEVERITIES = {"low", "medium", "high", "critical"}
 RULES_DIR = os.getenv("MELISSAE_RULES_DIR", "/rules")
@@ -1866,7 +1890,7 @@ def api_alert_groups():
 
 @app.route("/api/alerts/<alert_id>/status", methods=["POST", "PATCH"])
 def api_alerts_set_status(alert_id):
-    if not re.match(r"^[a-f0-9]{32,128}$", alert_id):
+    if not _ALERT_ID_RE.fullmatch(alert_id):
         return jsonify({"error": "Invalid alert id"}), 400
 
     data = request.get_json(silent=True)
@@ -1904,7 +1928,7 @@ def api_alerts_bulk_status():
     if new_status not in VALID_ALERT_STATUSES:
         return jsonify({"error": "Invalid status"}), 400
 
-    safe_ids = [i for i in ids if isinstance(i, str) and re.match(r"^[a-f0-9]{32,128}$", i)]
+    safe_ids = [i for i in ids if isinstance(i, str) and _ALERT_ID_RE.fullmatch(i)]
     if not safe_ids:
         return jsonify({"error": "No valid ids"}), 400
     if len(safe_ids) > 1000:
@@ -1931,44 +1955,10 @@ def _as_int(value, default, lo, hi):
         return default
 
 
-def _rule_view(raw, fname):
-    severity = str(raw.get("severity", "medium")).lower()
-    return {
-        "id": raw.get("id"),
-        "name": raw.get("name") or raw.get("id"),
-        "description": raw.get("description"),
-        "severity": severity if severity in VALID_SEVERITIES else "medium",
-        "enabled": bool(raw.get("enabled", True)),
-        "schedule": raw.get("schedule") or "*/1 * * * *",
-        "lookback": str(raw.get("lookback") or "5m"),
-        "mql": raw.get("mql"),
-        "group_by": str(raw.get("group_by") or "ip").strip() or "ip",
-        "threshold": _as_int(raw.get("threshold", 1), 1, 1, 10 ** 9),
-        "score": _as_int(raw.get("score", 10), 10, 0, 100),
-        "tags": raw.get("tags") or [],
-        "mitre": raw.get("mitre") or [],
-        "source_file": fname,
-    }
-
-
 @app.route("/api/rules", methods=["GET"])
 def api_rules():
-    rules = []
     try:
-        if os.path.isdir(RULES_DIR):
-            import yaml
-            for fname in sorted(os.listdir(RULES_DIR)):
-                if not fname.endswith((".yml", ".yaml")):
-                    continue
-                fpath = os.path.join(RULES_DIR, fname)
-                try:
-                    with open(fpath, "r", encoding="utf-8") as f:
-                        raw = yaml.safe_load(f)
-                except (OSError, yaml.YAMLError):
-                    continue
-                if not isinstance(raw, dict):
-                    continue
-                rules.append(_rule_view(raw, fname))
+        rules = rule_engine.read_rules(RULES_DIR)
     except OSError:
         return jsonify({"error": "Rules directory unavailable"}), 500
 

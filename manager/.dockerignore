@@ -1,6 +1,8 @@
 *
 !api/api.py
+!scripts/melissae_config.py
 !scripts/mql.py
+!scripts/rule_engine.py
 !scripts/trusted_ips.py
 !scripts/api_tokens.py
 !scripts/changes.py

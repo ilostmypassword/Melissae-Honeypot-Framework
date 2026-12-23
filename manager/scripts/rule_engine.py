@@ -16,7 +16,7 @@ from pymongo.errors import PyMongoError
 import trusted_ips
 from melissae_config import mongo_uri
 
-from mql import QueryError, _eval as _eval_query, compile_query
+from mql import QueryError, _eval as _eval_query, compile_query, is_complete, to_mongo
 
 MONGO_URI = mongo_uri()
 DB_NAME = os.getenv("MONGO_DB", "melissae")
@@ -24,14 +24,20 @@ RULES_DIR = os.getenv("MELISSAE_RULES_DIR",
                       str(Path(__file__).resolve().parent.parent.parent / "rules"))
 
 VALID_SEVERITIES = ("low", "medium", "high", "critical")
+DEFAULT_SCHEDULE = "*/1 * * * *"
+DEFAULT_LOOKBACK = "5m"
 
 ALERT_RETENTION_DAYS = 90
 
 MAX_CATCH_UP = timedelta(hours=24)
 ARRIVAL_MARGIN = timedelta(seconds=30)
 MAX_LOGS_PER_RUN = 50000
+MAX_LOOKBACK = timedelta(days=3650)
 
 _LOOKBACK_RE = re.compile(r"^\s*(\d+)\s*([smhd])\s*$", re.IGNORECASE)
+_RULE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{1,63}")
+_LOOKBACK_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+_FALSE_WORDS = {"false", "no", "off", "0", ""}
 
 
 # Parse a lookback string like '5m', '2h', '1d'. Defaults to 5 minutes.
@@ -41,13 +47,14 @@ def parse_lookback(value: str) -> timedelta:
     m = _LOOKBACK_RE.match(value)
     if not m:
         return timedelta(minutes=5)
-    n, unit = int(m.group(1)), m.group(2).lower()
-    return {
-        "s": timedelta(seconds=n),
-        "m": timedelta(minutes=n),
-        "h": timedelta(hours=n),
-        "d": timedelta(days=n),
-    }[unit]
+    seconds = int(m.group(1)[:12]) * _LOOKBACK_UNITS[m.group(2).lower()]
+    return min(timedelta(seconds=min(seconds, 10 ** 9)), MAX_LOOKBACK)
+
+
+def parse_enabled(value) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() not in _FALSE_WORDS
+    return bool(value)
 
 
 def _expand_cron_field(field: str, lo: int, hi: int) -> set:
@@ -81,8 +88,8 @@ def _expand_cron_field(field: str, lo: int, hi: int) -> set:
                 start = end = v
             except ValueError:
                 continue
-        for v in range(start, end + 1):
-            if v < lo or v > hi:
+        for v in range(start, min(end, hi) + 1):
+            if v < lo:
                 continue
             if (v - start) % step == 0:
                 result.add(v)
@@ -132,60 +139,68 @@ def cron_due(expr: str, last_run: Optional[datetime], now: datetime) -> bool:
     return False
 
 
-# Validate a parsed YAML rule and normalize its fields
-def _validate_rule(raw: Dict, source: str) -> Optional[Dict]:
-    if not isinstance(raw, dict):
-        print(f"[rule_engine] {source}: not a YAML mapping, skipped")
-        return None
-    rid = raw.get("id")
-    if not isinstance(rid, str) or not re.match(r"^[A-Za-z0-9][A-Za-z0-9_-]{1,63}$", rid):
-        print(f"[rule_engine] {source}: missing/invalid id, skipped")
-        return None
-    mql_query = raw.get("mql")
-    if not isinstance(mql_query, str) or not mql_query.strip():
-        print(f"[rule_engine] {rid}: missing mql, skipped")
-        return None
-    schedule = raw.get("schedule", "*/1 * * * *")
+def _number(value, default: int, lo: int, hi: int) -> int:
+    try:
+        return max(lo, min(hi, int(value)))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _labels(value, max_len: int) -> List[str]:
+    values = value if isinstance(value, list) else [value]
+    return [str(v)[:max_len] for v in values if isinstance(v, (str, int)) and str(v).strip()][:32]
+
+
+def _rule_error(raw: Dict) -> Optional[str]:
+    if not isinstance(raw.get("id"), str) or not _RULE_ID_RE.fullmatch(raw["id"]):
+        return "missing or invalid id"
+    query = raw.get("mql")
+    if not isinstance(query, str) or not query.strip():
+        return "missing mql"
+    schedule = raw.get("schedule", DEFAULT_SCHEDULE)
     if not isinstance(schedule, str) or not all(_parse_cron(schedule) or [None]):
-        print(f"[rule_engine] {rid}: invalid schedule, skipped")
-        return None
+        return "invalid schedule"
     try:
-        compile_query(mql_query.strip())
+        if not is_complete(query.strip()):
+            return "incomplete mql: a term or a parenthesis is missing"
     except QueryError as e:
-        print(f"[rule_engine] {rid}: invalid mql, skipped: {e}")
-        return None
+        return f"invalid mql: {e}"
+    return None
+
+
+# Normalize a parsed YAML rule. "error" tells why the engine cannot run it
+def _normalize_rule(raw, source: str) -> Dict:
+    error = None if isinstance(raw, dict) else "not a YAML mapping"
+    if error:
+        raw = {}
+    error = error or _rule_error(raw)
+    rid = str(raw.get("id") or source)[:64]
+    lookback = str(raw.get("lookback", DEFAULT_LOOKBACK))
+    if not _LOOKBACK_RE.match(lookback):
+        print(f"[rule_engine] {rid}: invalid lookback '{lookback[:40]}', {DEFAULT_LOOKBACK} is used")
+        lookback = DEFAULT_LOOKBACK
     severity = str(raw.get("severity", "medium")).lower()
-    if severity not in VALID_SEVERITIES:
-        severity = "medium"
-    try:
-        score = int(raw.get("score", 10))
-    except (TypeError, ValueError):
-        score = 10
-    score = max(0, min(100, score))
-    try:
-        threshold = max(1, int(raw.get("threshold", 1)))
-    except (TypeError, ValueError):
-        threshold = 1
     return {
         "id": rid,
-        "name": str(raw.get("name", rid))[:200],
-        "description": str(raw.get("description", ""))[:2000],
-        "severity": severity,
-        "enabled": bool(raw.get("enabled", True)),
-        "schedule": schedule,
-        "lookback": str(raw.get("lookback", "5m")),
-        "mql": mql_query.strip(),
-        "group_by": str(raw.get("group_by", "ip")).strip() or "ip",
-        "threshold": threshold,
-        "score": score,
-        "tags": [str(t)[:64] for t in (raw.get("tags") or []) if t][:32],
-        "mitre": [str(t)[:32] for t in (raw.get("mitre") or []) if t][:32],
+        "name": str(raw.get("name") or rid)[:200],
+        "description": str(raw.get("description") or "")[:2000],
+        "severity": severity if severity in VALID_SEVERITIES else "medium",
+        "enabled": parse_enabled(raw.get("enabled", True)),
+        "schedule": str(raw.get("schedule", DEFAULT_SCHEDULE))[:200],
+        "lookback": lookback,
+        "mql": str(raw.get("mql") or "").strip(),
+        "group_by": str(raw.get("group_by") or "ip").strip() or "ip",
+        "threshold": _number(raw.get("threshold", 1), 1, 1, 10 ** 9),
+        "score": _number(raw.get("score", 10), 10, 0, 100),
+        "tags": _labels(raw.get("tags"), 64),
+        "mitre": _labels(raw.get("mitre"), 32),
         "source_file": source,
+        "error": error,
     }
 
 
-# Load and validate all *.yml/*.yaml rules from rules_dir
-def load_rules(rules_dir: str = RULES_DIR) -> List[Dict]:
+# Read every *.yml/*.yaml file of rules_dir, including the rules that cannot run
+def read_rules(rules_dir: str = RULES_DIR) -> List[Dict]:
     base = Path(rules_dir)
     if not base.is_dir():
         print(f"[rule_engine] rules dir not found: {rules_dir}")
@@ -197,19 +212,25 @@ def load_rules(rules_dir: str = RULES_DIR) -> List[Dict]:
             continue
         try:
             with open(path, "r", encoding="utf-8") as f:
-                raw = yaml.safe_load(f)
-        except (OSError, yaml.YAMLError) as e:
-            print(f"[rule_engine] cannot read {path.name}: {e}")
-            continue
-        rule = _validate_rule(raw, path.name)
-        if rule is None:
-            continue
-        if rule["id"] in seen_ids:
-            print(f"[rule_engine] duplicate rule id '{rule['id']}' in {path.name}, skipped")
-            continue
-        seen_ids.add(rule["id"])
+                rule = _normalize_rule(yaml.safe_load(f), path.name)
+        except (OSError, yaml.YAMLError, ValueError, RecursionError) as e:
+            rule = {**_normalize_rule({}, path.name),
+                    "error": f"unreadable file: {' '.join(str(e).split())[:200]}"}
+        if rule["error"] is None and rule["id"] in seen_ids:
+            rule["error"] = "another rule already has this id"
+        if rule["error"] is None:
+            seen_ids.add(rule["id"])
         out.append(rule)
     return out
+
+
+# The rules that the engine can run
+def load_rules(rules_dir: str = RULES_DIR) -> List[Dict]:
+    rules = read_rules(rules_dir)
+    for rule in rules:
+        if rule["error"]:
+            print(f"[rule_engine] {rule['source_file']} skipped: {rule['error']}")
+    return [rule for rule in rules if not rule["error"]]
 
 
 def _alert_id(rule_id: str, log_id: str) -> str:
@@ -285,7 +306,7 @@ def _rule_cutoff(rule: Dict, last_run: Optional[datetime], now: datetime) -> dat
 # that reaches the manager after a sensor backlog has an old event timestamp
 # but must still get one evaluation pass (alert ids make re-evaluation
 # idempotent). Returns (event time, arrival time, log) tuples.
-def _fetch_logs(db, cutoff_dt: datetime) -> List[Tuple[Optional[datetime], str, Dict]]:
+def _fetch_logs(db, cutoff_dt: datetime, mql: str = "") -> List[Tuple[Optional[datetime], str, Dict]]:
     cutoff_iso = _format_utc_iso(cutoff_dt)
     cutoff_date = cutoff_dt.strftime("%Y-%m-%d")
     query = {
@@ -295,13 +316,15 @@ def _fetch_logs(db, cutoff_dt: datetime) -> List[Tuple[Optional[datetime], str, 
             {"timestamp": {"$exists": False}, "date": {"$gte": cutoff_date}},
         ]
     }
+    if mql:
+        query = {"$and": [query, to_mongo(mql)]}
     # Sort newest-first before applying the cap: without it Mongo returns an
     # arbitrary (oldest-first) subset once the day exceeds the limit, and the
     # logs inside the actual lookback window never reach the rules
     logs = list(db["logs"].find(query).sort("timestamp", -1).limit(MAX_LOGS_PER_RUN))
     if len(logs) == MAX_LOGS_PER_RUN:
-        print(f"[rule_engine] more than {MAX_LOGS_PER_RUN} events since {cutoff_iso}: "
-              "only the newest are evaluated")
+        print(f"[rule_engine] more than {MAX_LOGS_PER_RUN} events since {cutoff_iso}"
+              + (f" for '{mql[:80]}': only the newest are evaluated" if mql else ": each rule reads its own events"))
     out = []
     for log in logs:
         ingested = log.get("ingested_at")
@@ -341,7 +364,7 @@ def execute_rule(rule: Dict, db, now: datetime, last_run: Optional[datetime] = N
         if trusted is None:
             trusted = trusted_ips.load(db)
         emitted, groups = _evaluate_rule(
-            rule, db, now, cutoff, _fetch_logs(db, cutoff) if logs is None else logs, trusted)
+            rule, db, now, cutoff, _fetch_logs(db, cutoff, rule["mql"]) if logs is None else logs, trusted)
     except PyMongoError as e:
         print(f"[rule_engine] {rule['id']}: failed, will retry: {e}")
         return None
@@ -484,6 +507,8 @@ def run_due_rules(now: Optional[datetime] = None,
             return {"due": 0, "executed": 0, "alerts": 0}
         trusted = trusted_ips.load(db)
         logs = _fetch_logs(db, min(_rule_cutoff(r, last_runs.get(r["id"]), now) for r in due))
+        if len(logs) >= MAX_LOGS_PER_RUN:
+            logs = None
     except PyMongoError as e:
         print(f"[rule_engine] cannot read logs: {e}")
         return {"due": 0, "executed": 0, "alerts": 0}

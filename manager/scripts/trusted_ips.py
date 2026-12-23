@@ -16,7 +16,8 @@ import changes
 COLLECTION = "trusted_ips"
 MAX_COMMENT = 200
 MAX_ENTRIES = 1000
-LOCKS = ("/tmp/melissae-threatintel.lock", "/tmp/melissae-campaigns.lock")
+LOCKS = tuple(os.path.join(os.path.dirname(os.path.abspath(__file__)), script)
+              for script in ("threatIntel.py", "campaigns.py"))
 LOCK_WAIT = 20
 
 _WIDEST = {4: 16, 6: 32}

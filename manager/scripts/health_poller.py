@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 
+import http.client
 import json
 import os
 import re
+import socket
 import ssl
-import urllib.request
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
@@ -107,25 +110,57 @@ def _being_installed(sensor: dict) -> bool:
         datetime.now(timezone.utc) - INSTALL_GRACE)
 
 
+def _abort(sock: ssl.SSLSocket) -> None:
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except (OSError, ValueError):
+        pass
+
+
+# The sensor may be compromised: redirects are not followed, and the timer ends
+# a connection that is kept open by sending the answer byte by byte
+def _fetch_health(host: str, port: int, ssl_ctx: ssl.SSLContext) -> bytes:
+    deadline = time.monotonic() + TIMEOUT
+    with socket.create_connection((host, port), timeout=TIMEOUT) as plain, \
+            ssl_ctx.wrap_socket(plain, server_hostname=host, do_handshake_on_connect=False) as sock:
+        timer = threading.Timer(TIMEOUT, _abort, (sock,))
+        timer.daemon = True
+        timer.start()
+        try:
+            sock.do_handshake()
+            conn = http.client.HTTPSConnection(host, port, timeout=TIMEOUT)
+            conn.sock = sock
+            conn.request("GET", "/health")
+            resp = conn.getresponse()
+            if resp.status != 200:
+                raise ValueError(f"HTTP {resp.status}")
+            raw = resp.read(MAX_HEALTH_BYTES + 1)
+        except Exception:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("health report too slow") from None
+            raise
+        finally:
+            timer.cancel()
+    if time.monotonic() >= deadline:
+        raise TimeoutError("health report too slow")
+    if len(raw) > MAX_HEALTH_BYTES:
+        raise ValueError("health report too large")
+    return raw
+
+
 def poll_sensor(sensor: dict, ssl_ctx: ssl.SSLContext) -> dict:
     host = sensor.get("host", "")
     port = sensor.get("health_port", 8444)
     sensor_id = sensor.get("sensor_id", "unknown")
-    url = f"https://{host}:{port}/health"
 
     try:
-        req = urllib.request.Request(url)
-        with urllib.request.urlopen(req, timeout=TIMEOUT, context=ssl_ctx) as resp:
-            raw = resp.read(MAX_HEALTH_BYTES + 1)
-            if len(raw) > MAX_HEALTH_BYTES:
-                raise ValueError("health report too large")
-            data = clean_health(json.loads(raw))
-            return {
-                "status": data["status"],
-                "last_health": data,
-                "last_check": _utc_now_iso(),
-                "error": None,
-            }
+        data = clean_health(json.loads(_fetch_health(host, int(port), ssl_ctx)))
+        return {
+            "status": data["status"],
+            "last_health": data,
+            "last_check": _utc_now_iso(),
+            "error": None,
+        }
     except Exception as e:
         if _being_installed(sensor):
             return {"last_check": _utc_now_iso()}
@@ -156,7 +191,7 @@ def purge_delivered_sensor_keys(db) -> None:
 
     certs_root = os.path.realpath(os.path.join(CERTS_DIR, "certs"))
     for sensor_id in sensor_ids:
-        if not isinstance(sensor_id, str) or not _SENSOR_ID_RE.match(sensor_id):
+        if not isinstance(sensor_id, str) or not _SENSOR_ID_RE.fullmatch(sensor_id):
             continue
         if sensor_id in waiting or sensor_id == "manager":
             continue

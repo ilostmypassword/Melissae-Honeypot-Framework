@@ -289,6 +289,9 @@ def _history_to_messages(history) -> List:
             messages.append(HumanMessage(content=content))
         elif role in ("assistant", "ai", "inspektor"):
             messages.append(AIMessage(content=content))
+    # Bedrock refuses a conversation that starts with the assistant
+    if messages and isinstance(messages[0], AIMessage):
+        messages.insert(0, HumanMessage(content="Show the latest briefing."))
     return messages
 
 
