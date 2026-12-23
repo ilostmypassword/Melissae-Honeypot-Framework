@@ -4,6 +4,8 @@ if [ -z "${__audit_from+x}" ]; then
     [ -n "$__audit_from" ] || __audit_from=$(LC_ALL=C who -m 2>/dev/null | sed -n 's/.*(\(.*\)).*/\1/p')
     __audit_user=$(id -un 2>/dev/null)
     __audit_last=
+    __audit_line=
+    declare -A __audit_seen=()
     # An interactive sh, which is bash in the decoys, reads this file through ENV
     export ENV=/etc/bash.bashrc
     __audit_log() {
@@ -15,19 +17,40 @@ if [ -z "${__audit_from+x}" ]; then
     # Called before each command, so that a command still running when the session
     # ends is recorded, and before each prompt for what the DEBUG trap does not see
     __audit_cmd() {
-        local entry
+        local seen entry=
         [[ ${FUNCNAME[1]-} != __audit_* && $1 != __audit_* ]] || return 0
-        # A line read from a startup file is not a command of the visitor
-        if [[ ! -o history ]]; then
-            [[ -z $1 || ${BASH_SOURCE[1]-} == /* ]] || __audit_log "$1"
+        if [[ -z $1 ]]; then
+            __audit_line=
+            __audit_seen=()
+            trap '__audit_cmd "$BASH_COMMAND"' DEBUG
+        elif [[ -n $__audit_line && $__audit_line == "$HISTCMD" ]]; then
+            # Next command of a line already recorded: a loop must stay fast
             return 0
         fi
-        HISTCONTROL=; HISTIGNORE=
-        entry=$(HISTTIMEFORMAT='' builtin history 1)
-        [ "$entry" != "$__audit_last" ] || return 0
+        if [[ -o history ]]; then
+            HISTCONTROL=; HISTIGNORE=
+            entry=$(HISTTIMEFORMAT='' builtin history 1)
+        fi
+        # Without history (set +o history, HISTSIZE=0), the commands are recorded
+        # one by one, and only once each in a loop
+        if [[ -z $entry ]]; then
+            [[ ! -o history ]] || __audit_last=
+            seen="${BASH_LINENO[0]} $1"
+            # A line read from a startup file is not a command of the visitor
+            if [[ -n $1 && ${BASH_SOURCE[1]-} != /* && -z ${__audit_seen["$seen"]-} ]]; then
+                __audit_seen["$seen"]=1
+                __audit_log "$1"
+            fi
+            return 0
+        fi
+        [[ -z $1 || $- != *i* ]] || __audit_line=$HISTCMD
+        [[ $entry != "$__audit_last" ]] || return 0
         __audit_last=$entry
-        if [[ ${BASH_SOURCE[1]-} != /* && $entry =~ ^\ *[0-9]+\*?\ +(.*)$ ]]; then
-            __audit_log "${BASH_REMATCH[1]}"
+        if [[ ${BASH_SOURCE[1]-} != /* ]]; then
+            # "  12* command": no regular expression, it fails on bytes that are not UTF-8
+            entry=${entry#"${entry%%[0-9]*}"}
+            entry=${entry#*[ *]}
+            __audit_log "${entry#"${entry%%[! ]*}"}"
         fi
     }
     __audit_start() {

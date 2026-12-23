@@ -18,6 +18,7 @@ SYSLOG_LINE_RE = re.compile(
 )
 
 SYSLOG_REPEATED_RE = re.compile(r'^message repeated (?P<times>\d+) times: \[ ?(?P<inner>.*)\]$')
+REPEATED_COMMAND_RE = re.compile(r'^(?P<ts>\S+ \| )message repeated (?P<times>\d+) times: \[ ?(?P<inner>.*)\]$')
 
 ATTEMPT = (rf'attempt from=(?P<ip>{_IPV4})(?: port=(?P<port>\d{{1,5}}))?'
            r' user=(?P<user>(?:[0-9a-f]{2}){0,256})(?: secret=(?P<secret>(?:[0-9a-f]{2}){0,128}))?')
@@ -409,7 +410,7 @@ def parse_ssh_auth(logs_dir: str, file_states: Dict,
         times = 1
         if repeated:
             msg = repeated.group('inner').rstrip()
-            times = max(1, min(int(repeated.group('times')[:6]), MAX_REPEATED))
+            times = _repetitions(repeated)
 
         attempt = SSH_ATTEMPT_RE.fullmatch(msg)
         if attempt:
@@ -457,6 +458,10 @@ def parse_ssh_auth(logs_dir: str, file_states: Dict,
     return logs
 
 
+def _repetitions(match: "re.Match") -> int:
+    return max(1, min(int(match.group('times')[:6]), MAX_REPEATED))
+
+
 def _parse_syslog_ts(raw: str) -> Optional[datetime]:
     try:
         if raw[:4].isdigit():
@@ -492,19 +497,30 @@ def _shell_command(line: str, legacy: "re.Pattern") -> Optional[tuple]:
     return dt, match.group('ip'), user, re.sub(r'^\d+\s+', '', match.group('command').strip())
 
 
-def parse_ssh_commands(logs_dir: str, file_states: Dict,
-                       logins: Optional[Dict[str, str]] = None) -> List[Dict]:
+def _parse_shell_commands(logs_dir: str, file_states: Dict, logins: Optional[Dict[str, str]],
+                          source: str, protocol: str, module: str, **fields) -> List[Dict]:
     logs = []
-    source = os.path.join(logs_dir, PATTERNS['ssh_commands']['source'])
-    for line in read_new_lines(source, file_states):
-        parsed = _shell_command(line, PATTERNS['ssh_commands']['pattern'])
+    for line in read_new_lines(os.path.join(logs_dir, PATTERNS[source]['source']), file_states):
+        # rsyslog may group the same command sent several times in a row
+        repeated = REPEATED_COMMAND_RE.match(line.strip())
+        times = 1
+        if repeated:
+            line = repeated.group('ts') + repeated.group('inner')
+            times = _repetitions(repeated)
+        parsed = _shell_command(line, PATTERNS[source]['pattern'])
         if not parsed:
             continue
         dt, ip, user, command = parsed
-        if not command or not shell_login_trusted(logins, 'ssh', ip, dt):
+        if not command or not shell_login_trusted(logins, module, ip, dt):
             continue
-        logs.append(create_entry('ssh', dt, ip, command, user=user, kind='command'))
+        entry = create_entry(protocol, dt, ip, command, user=user, kind='command', **fields)
+        logs.extend(dict(entry) for _ in range(times))
     return logs
+
+
+def parse_ssh_commands(logs_dir: str, file_states: Dict,
+                       logins: Optional[Dict[str, str]] = None) -> List[Dict]:
+    return _parse_shell_commands(logs_dir, file_states, logins, 'ssh_commands', 'ssh', 'ssh')
 
 _FTP_CMD_LABELS = {
     'DELE': 'DELETE',
@@ -798,17 +814,7 @@ def parse_telnet(logs_dir: str, file_states: Dict, pid_to_ip: Dict[str, str],
 
 def parse_telnet_commands(logs_dir: str, file_states: Dict,
                           logins: Optional[Dict[str, str]] = None) -> List[Dict]:
-    logs = []
-    source = os.path.join(logs_dir, PATTERNS['telnet_commands']['source'])
-    for line in read_new_lines(source, file_states):
-        parsed = _shell_command(line, PATTERNS['telnet_commands']['pattern'])
-        if not parsed:
-            continue
-        dt, ip, user, command = parsed
-        if not command or not shell_login_trusted(logins, 'telnet', ip, dt):
-            continue
-        logs.append(create_entry('telnet', dt, ip, command, user=user, kind='command'))
-    return logs
+    return _parse_shell_commands(logs_dir, file_states, logins, 'telnet_commands', 'telnet', 'telnet')
 
 def parse_telnet_cve(logs_dir: str, file_states: Dict, pid_to_ip: Dict[str, str],
                      logins: Optional[Dict[str, str]] = None,
@@ -820,18 +826,8 @@ def parse_telnet_cve(logs_dir: str, file_states: Dict, pid_to_ip: Dict[str, str]
 
 def parse_telnet_cve_commands(logs_dir: str, file_states: Dict,
                               logins: Optional[Dict[str, str]] = None) -> List[Dict]:
-    logs = []
-    source = os.path.join(logs_dir, PATTERNS['telnet_cve_2026_24061_commands']['source'])
-    for line in read_new_lines(source, file_states):
-        parsed = _shell_command(line, PATTERNS['telnet_cve_2026_24061_commands']['pattern'])
-        if not parsed:
-            continue
-        dt, ip, user, command = parsed
-        if not command or not shell_login_trusted(logins, 'cve-2026-24061', ip, dt):
-            continue
-        logs.append(create_entry('telnet', dt, ip, command, user=user,
-                                 kind='command', cve='CVE-2026-24061'))
-    return logs
+    return _parse_shell_commands(logs_dir, file_states, logins, 'telnet_cve_2026_24061_commands',
+                                 'telnet', 'cve-2026-24061', cve='CVE-2026-24061')
 
 _LOG_ESCAPES = {b'"': b'"', b'\\': b'\\', b'n': b'\n', b'r': b'\r', b't': b'\t', b'b': b'\b', b'v': b'\v'}
 _LOG_ESCAPE_RE = re.compile(rb'\\(x[0-9a-fA-F]{2}|.)', re.DOTALL)

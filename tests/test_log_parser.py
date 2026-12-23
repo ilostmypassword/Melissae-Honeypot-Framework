@@ -73,3 +73,22 @@ def test_http_paths_are_read_as_utf8(tmp_path, logged, path):
     log.write_text(f'203.0.113.5 - - [01/Jun/2026:10:00:00 +0000] "GET {logged} HTTP/1.1" 404 0 "-" "{logged}"\n')
     event, = parse("http", tmp_path)
     assert (event["path"], event["user-agent"]) == (path, path)
+
+
+@pytest.mark.parametrize("module, source, login", [
+    ("ssh", "ssh/sshd.log", "sshd[7]: Accepted password for root from 203.0.113.9 port 4000 ssh2"),
+    ("telnet", "telnet/auth.log", "login[7]: ROOT LOGIN  on '/dev/pts/0' from '203.0.113.9'"),
+    ("cve-2026-24061", "telnetd/auth.log", "login[7]: ROOT LOGIN  on '/dev/pts/0' from '203.0.113.9'")])
+def test_commands_grouped_by_rsyslog_are_all_counted(tmp_path, module, source, login):
+    log = tmp_path / source
+    log.parent.mkdir()
+    log.write_text(f"2026-06-01T09:00:00.100000+00:00 srv {login}\n")
+    log.with_name("commands.log").write_text(
+        "2026-06-01T09:00:01.500000+00:00 | 203.0.113.9 | root | uptime\n"
+        "2026-06-01T09:00:04.500000+00:00 | message repeated 3 times: [ 203.0.113.9 | root | uptime]\n"
+        "2026-06-01T09:00:05.500000+00:00 | message repeated 9999999 times: [ 203.0.113.9 | root | w]\n"
+        "2026-06-01T09:00:06.500000+00:00 | message repeated 2 times: [ broken\n")
+    commands = [e for e in parse(module, tmp_path) if e.get("kind") == "command"]
+    assert [e["action"] for e in commands] == ["uptime"] * 4 + ["w"] * log_parser.MAX_REPEATED
+    # The manager tells identical events apart by their rank
+    assert len({(e["timestamp"], e.get("occurrence")) for e in commands}) == len(commands)
