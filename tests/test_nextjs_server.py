@@ -195,6 +195,8 @@ def test_one_client_cannot_block_the_others(decoy):
     ("execSync('id', 'x')", [["/bin/sh", "-c", "id"]]),
     ("spawnSync('sh', ['-c', 'id'])", [["sh", "-c", "id"]]),
     ("execSync('echo \\'a\\'')", [["/bin/sh", "-c", "echo 'a'"]]),
+    ("execSync('a\\\\')", [["/bin/sh", "-c", "a\\"]]),
+    ("execSync('open\\')", []),
     ("nothing here", []),
 ])
 def test_attempted_commands(decoy, payload, calls):
@@ -220,7 +222,9 @@ def test_broken_lines_are_ignored(tmp_path):
 def test_hostile_payload_is_parsed_quickly(decoy):
     start = time.monotonic()
     for body in (b"exec('" * 170000, b"$1:" * 340000, b"exec(['a'," * 100000, b"\\" * 1000000,
-                 b"NEXT_REDIRECT;push;" * 50000, b"$" * 1000000, b"$" + b"a" * 1000000):
+                 b"NEXT_REDIRECT;push;" * 50000,
+                 b"exec('" + b"\\a" * 500000, b"exec('" + b"\\\\" * 250000, b"NEXT_REDIRECT;push;${" * 50000,
+                 b"$" * 1000000, b"$" + b"a" * 1000000):
         payload = decoy.plain_payload(body)
         decoy.FLIGHT_REFERENCE.search(payload)
         decoy.attempted_commands(payload)
