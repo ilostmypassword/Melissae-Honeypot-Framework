@@ -66,6 +66,7 @@ def test_a_clock_moved_back_does_not_read_the_log_twice(tmp_path):
     (r"/%C3%A9?q=\xE2\x82\xAC", "/%C3%A9?q=€"),
     (r"/latin\xE9", r"/latin\xe9"),
     (r"/a\x22b\x5Cc", r'/a"b\c'),
+    (r"/a\x16\x00b", r"/a\x16\x00b"),
 ])
 def test_http_paths_are_read_as_utf8(tmp_path, logged, path):
     log = tmp_path / "web" / "access.log"

@@ -20,7 +20,7 @@ http:
   - {timestamp: "2026-06-01T10:02:00.000000Z", protocol: http, ip: 203.0.113.30, action: GET, path: /wp-login.php, user-agent: 'sqlmap/1.7 "quoted"', status: 404}
   - {timestamp: "2026-06-01T10:02:01.000000Z", protocol: http, ip: 203.0.113.30, action: GET, path: /.env, status: 404}
   - {timestamp: "2026-06-01T10:02:02.000000Z", protocol: http, ip: 203.0.113.30, action: POST, path: "/admin?u=a%20b", status: 405}
-  - {timestamp: "2026-06-01T10:02:03.000000Z", protocol: http, ip: 203.0.113.30, action: INVALID, path: "\x16\x03\x01\x02\0\x01\0", status: 400}
+  - {timestamp: "2026-06-01T10:02:03.000000Z", protocol: http, ip: 203.0.113.30, action: INVALID, path: '\x16\x03\x01\x02\x00\x01\x00', status: 400}
   - {timestamp: "2026-06-01T10:02:04.000000Z", protocol: http, ip: 198.51.100.30, action: GET, path: /, user-agent: Mozilla/5.0, status: 200}
 
 modbus:

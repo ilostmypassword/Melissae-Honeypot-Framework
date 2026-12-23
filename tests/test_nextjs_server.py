@@ -146,6 +146,37 @@ def test_errors_do_not_reveal_python(decoy, data):
     assert decoy.events()[0]["status"] == 400
 
 
+def test_binary_probe_is_refused_at_once_and_stays_readable(decoy):
+    for data in (b"\x16\x03\x01\x00\x05\xff", b"\x00\x01", b"HELP"):
+        with socket.create_connection(("127.0.0.1", decoy.port), timeout=3) as s:
+            s.sendall(data)
+            assert s.recv(100).startswith(b"HTTP/1.1 400 Bad Request\r\n")
+    events = log_parser.parse_all_modules(str(decoy.logs_dir), {"cve-2025-55182": "enabled"}, {})
+    assert [(e["action"], e["path"]) for e in events] == [
+        ("INVALID", "\\x16\\x03\\x01\\x00\\x05\\xff"), ("INVALID", "\\x00\\x01"), ("INVALID", "HELP")]
+
+
+def test_request_sent_in_pieces_is_served(decoy):
+    with socket.create_connection(("127.0.0.1", decoy.port), timeout=5) as s:
+        for part in (b"\r\n", b"G", b"ET / HT", b"TP/1.1\r\nHost: x\r\n\r\n"):
+            s.sendall(part)
+            time.sleep(0.1)
+        assert s.recv(100).startswith(b"HTTP/1.1 200 OK\r\n")
+
+
+def test_a_bad_request_does_not_repeat_the_previous_one(decoy):
+    body = b'["$1:a:a"]'
+    raw(decoy, b"POST /first HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n%s\x01bad\r\n" % (len(body), body))
+    assert [(e["method"], e["path"], e["exploit"]) for e in decoy.events()] == [
+        ("POST", "/first", True), ("INVALID", "\x01bad", False)]
+
+
+def test_other_methods_are_not_malformed(decoy):
+    assert [ask(decoy, m)[0].status for m in ("PROPFIND", "TRACE", "M-SEARCH")] == [405] * 3
+    assert b" 404 " in raw(decoy, "GET /café HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+    assert decoy.events()[-1]["path"] == "/café"
+
+
 def test_one_client_cannot_block_the_others(decoy):
     flood = [socket.create_connection(("127.0.0.1", decoy.port)) for _ in range(80)]
     try:
