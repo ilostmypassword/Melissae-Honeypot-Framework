@@ -51,8 +51,10 @@ RUN userdel -r ubuntu 2>/dev/null || true
 
 RUN sed -i '/imklog/s/^/#/' /etc/rsyslog.conf && \
     sed -i '/^\$ActionFileDefaultTemplate/s/^/#/' /etc/rsyslog.conf && \
+    sed -i 's/^\$RepeatedMsgReduction.*/$RepeatedMsgReduction off/' /etc/rsyslog.conf && \
     sed -i 's/^module(load="imuxsock").*/module(load="imuxsock" SysSock.Annotate="on" SysSock.ParseTrusted="on")/' /etc/rsyslog.conf && \
-    grep -q 'SysSock.ParseTrusted="on"' /etc/rsyslog.conf
+    grep -q 'SysSock.ParseTrusted="on"' /etc/rsyslog.conf && \
+    grep -q '^$RepeatedMsgReduction off' /etc/rsyslog.conf
 
 RUN sed -i '/pam_loginuid\|pam_securetty\|pam_lastlog/s/^/#/' /etc/pam.d/login && \
     echo 'session    optional   pam_warn.so' >> /etc/pam.d/login && \

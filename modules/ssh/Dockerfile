@@ -42,8 +42,10 @@ RUN printf 'MaxStartups 60:30:100\nPerSourceMaxStartups 40\nLoginGraceTime 60\n'
 # a single event
 RUN sed -i '/imklog/s/^/#/' /etc/rsyslog.conf && \
     sed -i '/^\$ActionFileDefaultTemplate/s/^/#/' /etc/rsyslog.conf && \
+    sed -i 's/^\$RepeatedMsgReduction.*/$RepeatedMsgReduction off/' /etc/rsyslog.conf && \
     sed -i 's/^module(load="imuxsock").*/module(load="imuxsock" SysSock.Annotate="on" SysSock.ParseTrusted="on")/' /etc/rsyslog.conf && \
-    grep -q 'SysSock.ParseTrusted="on"' /etc/rsyslog.conf
+    grep -q 'SysSock.ParseTrusted="on"' /etc/rsyslog.conf && \
+    grep -q '^$RepeatedMsgReduction off' /etc/rsyslog.conf
 
 COPY modules/shell/rsyslog-audit.conf /etc/rsyslog.d/10-audit.conf
 COPY modules/shell/bash-audit.sh /tmp/bash-audit.sh
