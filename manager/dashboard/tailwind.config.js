@@ -30,6 +30,8 @@ export default {
           modbus: '#c98500',
           mqtt: '#9085e9',
           telnet: '#d55181',
+          // Lighter shades for small text on a tinted background
+          label: { ssh: '#62a1ec', ftp: '#e27a50', http: '#2bab7c', modbus: '#c98500', mqtt: '#9085e9', telnet: '#e07ba2' },
         },
         severity: { high: '#cc8b62' },
         verdict: {

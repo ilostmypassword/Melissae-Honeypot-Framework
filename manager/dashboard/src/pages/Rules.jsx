@@ -8,6 +8,7 @@ import { ALERT_TABS } from './Alerts'
 import { every, formatTimestampUTC, mitreUrl } from '../utils'
 
 const REFRESH_INTERVAL = 30_000
+const isActive = rule => rule.enabled && !rule.error
 const SEVERITIES = ['critical', 'high', 'medium', 'low']
 // Trigger and last-run columns only show on wide screens
 const COLS = 'md:grid-cols-[72px_1fr_96px_56px_20px] xl:grid-cols-[80px_1fr_100px_64px_100px_180px_20px]'
@@ -48,10 +49,10 @@ export default function Rules() {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     return rules.filter(r => {
-      if (!showDisabled && !r.enabled) return false
+      if (!showDisabled && !r.enabled && !r.error) return false
       if (severity && (r.severity || '').toLowerCase() !== severity) return false
       if (!q) return true
-      const haystack = [r.id, r.name, r.description, r.mql, ...(r.tags || []), ...(r.mitre || [])]
+      const haystack = [r.id, r.name, r.description, r.mql, r.source_file, r.error, ...(r.tags || []), ...(r.mitre || [])]
         .filter(Boolean).join(' ').toLowerCase()
       return haystack.includes(q)
     })
@@ -72,7 +73,9 @@ export default function Rules() {
 
   if (error && rules.length === 0) return <LoadError title="Unable to load rules" message={error} onRetry={retry} />
 
-  const enabledCount = rules.filter(r => r.enabled).length
+  const enabledCount = rules.filter(isActive).length
+  const invalid = rules.filter(r => r.error)
+  const disabledCount = rules.length - enabledCount - invalid.length
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -83,9 +86,8 @@ export default function Rules() {
         <div>
           <p className="text-xs text-text-muted">
             {rules.length} rules · {enabledCount} enabled
-            {rules.length - enabledCount > 0 && (
-              <span className="text-text-muted">, {rules.length - enabledCount} disabled</span>
-            )}
+            {disabledCount > 0 && `, ${disabledCount} disabled`}
+            {invalid.length > 0 && <span className="text-verdict-malicious">, {invalid.length} invalid</span>}
           </p>
         </div>
         <p className="text-xs text-text-muted">
@@ -151,10 +153,10 @@ export default function Rules() {
           </div>
           {filtered.map(rule => (
             <RuleRow
-              key={rule.id || rule.source_file}
+              key={rule.source_file || rule.id}
               rule={rule}
-              open={expanded === rule.id}
-              onToggle={() => setExpanded(expanded === rule.id ? null : rule.id)}
+              open={expanded === rule.source_file}
+              onToggle={() => setExpanded(expanded === rule.source_file ? null : rule.source_file)}
             />
           ))}
         </div>
@@ -165,7 +167,7 @@ export default function Rules() {
 
 function RuleRow({ rule, open, onToggle }) {
   const navigate = useNavigate()
-  const disabled = !rule.enabled
+  const disabled = !rule.enabled && !rule.error
 
   return (
     <div className={`border-b border-border/60 last:border-b-0 ${disabled ? 'opacity-55' : ''}`}>
@@ -180,6 +182,11 @@ function RuleRow({ rule, open, onToggle }) {
           {disabled && (
             <span className="shrink-0 px-1.5 py-0.5 rounded text-[11px] font-medium bg-gray-500/15 text-gray-400">
               Disabled
+            </span>
+          )}
+          {rule.error && (
+            <span className="shrink-0 px-1.5 py-0.5 rounded text-[11px] font-medium bg-verdict-malicious/15 text-verdict-malicious">
+              Not evaluated
             </span>
           )}
         </span>
@@ -203,6 +210,11 @@ function RuleRow({ rule, open, onToggle }) {
 
       {open && (
         <div className="px-4 pb-4 pt-1 space-y-4 animate-fade-in">
+          {rule.error && (
+            <p className="text-sm text-verdict-malicious [overflow-wrap:anywhere]">
+              This rule never runs: {rule.error}. Fix <code className="font-mono">rules/{rule.source_file}</code> on the manager.
+            </p>
+          )}
           {rule.description && (
             <p className="text-sm text-text-secondary leading-relaxed max-w-3xl">{String(rule.description).trim()}</p>
           )}

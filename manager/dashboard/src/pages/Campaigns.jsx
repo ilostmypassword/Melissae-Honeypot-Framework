@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { fetchCampaigns } from '../api'
 import LoadError from '../components/LoadError'
@@ -6,9 +6,11 @@ import PageTabs from '../components/PageTabs'
 import { ProtocolTag } from '../components/Tags'
 import { AttributionTag, CampaignTitle, ConfidenceTag, StageTag, StatusTag, VerdictBar } from '../components/CampaignBits'
 import { useScope } from '../context/ScopeContext'
+import { useRemote } from '../hooks'
 import { countryFlag, formatNumber, formatTimestampUTC, rowLink, timeAgo, timestampToMs } from '../utils'
 
 const PAGE = 50
+const REFRESH_INTERVAL = 60_000
 const SORTS = {
   recent: (a, b) => (timestampToMs(b.last_seen) || 0) - (timestampToMs(a.last_seen) || 0) || a.id - b.id,
   size: (a, b) => b.size - a.size || a.id - b.id,
@@ -37,22 +39,11 @@ function CampaignList() {
   const { params } = useScope()
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
-  const [state, setState] = useState({ data: null, loading: true, error: null })
   const filter = searchParams.get('filter') || ''
   const sort = SORTS[searchParams.get('sort')] ? searchParams.get('sort') : 'recent'
   const show = STATUS_FILTERS[searchParams.get('show')] ? searchParams.get('show') : ''
   const [shown, setShown] = useState(PAGE)
-  const [attempt, setAttempt] = useState(0)
-  const retry = () => setAttempt(n => n + 1)
-
-  useEffect(() => {
-    let cancelled = false
-    setState(s => ({ ...s, loading: true }))
-    fetchCampaigns(params)
-      .then(data => { if (!cancelled) setState({ data, loading: false, error: null }) })
-      .catch(err => { if (!cancelled) setState(s => ({ ...s, loading: false, error: err.message })) })
-    return () => { cancelled = true }
-  }, [params, attempt])
+  const state = useRemote(useCallback(() => fetchCampaigns(params), [params]), REFRESH_INTERVAL)
 
   const setParam = (key, value) => {
     setSearchParams(prev => {
@@ -96,7 +87,7 @@ function CampaignList() {
     return (
       <>
         {header}
-        <LoadError title="Unable to load campaigns" message={state.error} onRetry={retry} />
+        <LoadError title="Unable to load campaigns" message={state.error.message} onRetry={state.retry} />
       </>
     )
   }
@@ -104,7 +95,7 @@ function CampaignList() {
   return (
     <>
       {header}
-      {state.error && <LoadError stale message={state.error} onRetry={retry} />}
+      {state.error && <LoadError stale message={state.error.message} onRetry={state.retry} />}
       <div className="flex flex-wrap items-center gap-3">
         <input
           type="search"

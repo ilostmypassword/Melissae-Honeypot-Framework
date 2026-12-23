@@ -192,7 +192,7 @@ export default function Layout({ children }) {
                     ? 'bg-accent/20 text-accent-hover'
                     : item.badge === 'sensors' && !issues.some(i => i.level === 'critical')
                       ? 'bg-verdict-suspicious/15 text-verdict-suspicious'
-                      : 'bg-verdict-malicious/15 text-verdict-malicious'
+                      : 'bg-verdict-malicious/15 text-[#dba3a3]'
                   return (
                     <NavLink
                       key={item.to}

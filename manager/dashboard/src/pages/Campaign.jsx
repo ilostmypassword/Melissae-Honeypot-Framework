@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { fetchCampaign, fetchInspektorStatus, fetchThreats } from '../api'
 import { useInspektor } from '../context/InspektorContext'
 import IpLink from '../components/IpLink'
-import { useDocumentTitle } from '../hooks'
+import LoadError from '../components/LoadError'
+import { useDocumentTitle, useRemote } from '../hooks'
 import { passwordText } from '../components/Password'
 import RankedList from '../components/RankedList'
 import { ProtocolTag, SeverityTag, VerdictTag } from '../components/Tags'
@@ -17,6 +18,7 @@ import {
 } from '../utils'
 
 const MEMBER_PAGE = 50
+const REFRESH_INTERVAL = 60_000
 const MAX_MQL = 1900
 
 function plural(n, word) {
@@ -142,45 +144,28 @@ export default function Campaign() {
   const { id } = useParams()
   const [searchParams] = useSearchParams()
   const mergedFrom = /^\d+$/.test(searchParams.get('merged') || '') ? searchParams.get('merged') : null
-  const [data, setData] = useState(null)
-  const [error, setError] = useState(null)
+  const { data, error, fresh, retry } = useRemote(useCallback(() => fetchCampaign(id), [id]), REFRESH_INTERVAL)
   useDocumentTitle(`Campaign #${id}`)
 
-  useEffect(() => {
-    let cancelled = false
-    setData(null)
-    setError(null)
-    fetchCampaign(id)
-      .then(d => { if (!cancelled) setData(d) })
-      .catch(err => {
-        if (cancelled) return
-        err.forId = id
-        setError(err)
-      })
-    return () => { cancelled = true }
-  }, [id])
-
-  if (error && error.forId !== id) return <CampaignSkeleton />
+  if (!fresh) return <CampaignSkeleton />
   if (error?.data?.merged_into) {
     return <Navigate to={`/campaigns/${error.data.merged_into}?merged=${encodeURIComponent(id)}`} replace />
   }
-  if (error) {
+  if (error && (!data || error.status === 404)) {
     return (
       <div className="space-y-4 animate-fade-in">
         <BackLink />
-        <div className="glass-card p-8 text-center">
-          <div className="font-mono text-text-primary">Campaign #{id}</div>
-          <div className="text-sm text-text-muted mt-2">
-            {error.status === 404
-              ? 'This campaign no longer exists: its members stopped sharing evidence or left the clustering window.'
-              : `Unable to load campaign: ${error.message}`}
+        {error.status === 404 ? (
+          <div className="glass-card p-8 text-center">
+            <div className="font-mono text-text-primary">Campaign #{id}</div>
+            <div className="text-sm text-text-muted mt-2">
+              This campaign no longer exists: its members stopped sharing evidence or left the clustering window.
+            </div>
           </div>
-        </div>
+        ) : <LoadError title={`Unable to load campaign #${id}`} message={error.message} onRetry={retry} />}
       </div>
     )
   }
-  if (!data) return <CampaignSkeleton />
-
   const iocs = data.iocs || { urls: [], domains: [], ips: [] }
   const toCount = list => (list || []).map(i => ({ value: i.value, count: i.members }))
   const network = { urls: toCount(iocs.urls), domains: toCount(iocs.domains), ips: toCount(iocs.ips) }
@@ -196,6 +181,7 @@ export default function Campaign() {
         </div>
       )}
       <Header data={data} />
+      {error && <LoadError stale message={error.message} onRetry={retry} />}
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5 items-start">
         <div className="xl:col-span-2 space-y-5 min-w-0">
@@ -391,7 +377,7 @@ function Evidence({ evidence, size, cohesion }) {
       subtitle="Behaviour shared by several members. A strong link groups IPs on its own; supporting evidence only counts when several rare traits add up."
     >
       <CohesionLine cohesion={cohesion} size={size} />
-      <div className="panel-scroll max-h-[420px] -mr-3 pr-1 divide-y divide-border/40">
+      <div tabIndex={0} role="region" aria-label="Shared evidence" className="panel-scroll max-h-[420px] -mr-3 pr-1 divide-y divide-border/40">
         {rows.map(e => (
           <div key={e.key} className="flex items-start gap-3 py-2.5 first:pt-0 last:pb-0">
             <div className="w-28 shrink-0 pt-0.5"><StrengthTag strength={e.strength} /></div>
@@ -414,7 +400,7 @@ function Evidence({ evidence, size, cohesion }) {
 function Commands({ commands, size }) {
   return (
     <Section title="Typical commands" subtitle="Most shared shell commands, one real example each">
-      <div className="space-y-1.5 panel-scroll max-h-[360px] -mr-3 pr-1">
+      <div tabIndex={0} role="region" aria-label="Commands" className="space-y-1.5 panel-scroll max-h-[360px] -mr-3 pr-1">
         {commands.map(c => (
           <div key={c.normalized} className="flex items-start gap-3 rounded-lg bg-surface-tertiary/40 px-3 py-2">
             <code className="flex-1 min-w-0 text-[11px] font-mono text-text-primary break-all whitespace-pre-wrap" title={c.normalized}>{c.command}</code>

@@ -1,10 +1,10 @@
 const protocolStyles = {
-  ssh:    'bg-protocol-ssh/10 text-protocol-ssh',
-  ftp:    'bg-protocol-ftp/10 text-protocol-ftp',
-  http:   'bg-protocol-http/10 text-protocol-http',
-  modbus: 'bg-protocol-modbus/10 text-protocol-modbus',
-  mqtt:   'bg-protocol-mqtt/10 text-protocol-mqtt',
-  telnet: 'bg-protocol-telnet/10 text-protocol-telnet',
+  ssh:    'bg-protocol-ssh/10 text-protocol-label-ssh',
+  ftp:    'bg-protocol-ftp/10 text-protocol-label-ftp',
+  http:   'bg-protocol-http/10 text-protocol-label-http',
+  modbus: 'bg-protocol-modbus/10 text-protocol-label-modbus',
+  mqtt:   'bg-protocol-mqtt/10 text-protocol-label-mqtt',
+  telnet: 'bg-protocol-telnet/10 text-protocol-label-telnet',
 }
 
 const capitalize = s => (s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : s)

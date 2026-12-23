@@ -5,6 +5,9 @@ import { useNavigate } from 'react-router-dom'
 import { fetchInspektorReport, generateInspektorReport, sendInspektorChat } from '../api'
 
 const STORAGE_KEY = 'melissae.inspektor.chat'
+// What the API keeps of a conversation: sending more only makes the request too large
+const HISTORY_TURNS = 20
+const HISTORY_CHARS = 8000
 
 let _idSeq = 0
 const nextId = () => `m${Date.now().toString(36)}-${++_idSeq}`
@@ -22,7 +25,11 @@ function loadStored() {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw)
-    if (Array.isArray(parsed) && parsed.length > 0) return parsed
+    if (!Array.isArray(parsed)) return null
+    const messages = parsed
+      .filter(m => m && typeof m.content === 'string' && (m.role === 'user' || m.role === 'assistant'))
+      .map(m => ({ ...m, id: String(m.id ?? nextId()) }))
+    if (messages.length > 0) return messages
   } catch {
     /* ignore corrupted storage */
   }
@@ -132,8 +139,9 @@ export function InspektorProvider({ children }) {
     ensurePermission()
     setError(null)
     const history = messagesRef.current
-      .filter(m => m.role === 'user' || m.role === 'assistant')
-      .map(m => ({ role: m.role, content: m.content }))
+      .filter(m => m.id !== INTRO.id)
+      .slice(-HISTORY_TURNS)
+      .map(m => ({ role: m.role, content: m.content.slice(0, HISTORY_CHARS) }))
     setMessages(prev => [...prev, { id: nextId(), role: 'user', kind: 'chat', content: value }])
     setBusy(true)
     try {
