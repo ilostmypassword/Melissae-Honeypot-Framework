@@ -1,3 +1,5 @@
+import os
+
 import pytest
 import yaml
 
@@ -47,3 +49,27 @@ def test_garbage_is_ignored(tmp_path, module):
         target.parent.mkdir(exist_ok=True)
         target.write_bytes(b"\n\xff\xfe\x00garbage | | |\n" + b"9" * 5000 + b"\n")
     assert parse(module, tmp_path) == []
+
+
+def test_a_clock_moved_back_does_not_read_the_log_twice(tmp_path):
+    log = tmp_path / "ssh" / "sshd.log"
+    log.parent.mkdir()
+    log.write_bytes((SAMPLES / "ssh" / "sshd.log").read_bytes())
+    state = {}
+    assert parse("ssh", tmp_path, state)
+    os.utime(log, (1, 1))
+    assert parse("ssh", tmp_path, state) == []
+
+
+@pytest.mark.parametrize("logged, path", [
+    (r"/caf\xC3\xA9", "/café"),
+    (r"/%C3%A9?q=\xE2\x82\xAC", "/%C3%A9?q=€"),
+    (r"/latin\xE9", r"/latin\xe9"),
+    (r"/a\x22b\x5Cc", r'/a"b\c'),
+])
+def test_http_paths_are_read_as_utf8(tmp_path, logged, path):
+    log = tmp_path / "web" / "access.log"
+    log.parent.mkdir()
+    log.write_text(f'203.0.113.5 - - [01/Jun/2026:10:00:00 +0000] "GET {logged} HTTP/1.1" 404 0 "-" "{logged}"\n')
+    event, = parse("http", tmp_path)
+    assert (event["path"], event["user-agent"]) == (path, path)

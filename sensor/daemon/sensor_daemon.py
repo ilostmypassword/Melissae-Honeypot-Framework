@@ -72,9 +72,29 @@ class LogBuffer:
         self.db_path = db_path
         self.max_size_mb = max_size_mb
         os.makedirs(os.path.dirname(db_path) or '.', exist_ok=True)
-        self.conn = sqlite3.connect(db_path, check_same_thread=False)
         self.lock = threading.Lock()
+        try:
+            self._open()
+        except sqlite3.DatabaseError as e:
+            if not self.replace_if_damaged(e):
+                raise
+
+    def _open(self):
+        self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
         self._init_db()
+
+    # A power cut can damage the file: keep it aside and start a new one,
+    # otherwise no event would ever be sent again
+    def replace_if_damaged(self, error: Exception) -> bool:
+        if type(error) is not sqlite3.DatabaseError:
+            return False
+        aside = f"{self.db_path}.damaged-{int(time.time())}"
+        log.error(f"Buffer damaged ({error}): moved to '{aside}', starting with an empty one")
+        with self.lock:
+            self.conn.close()
+            os.replace(self.db_path, aside)
+            self._open()
+        return True
 
     def _init_db(self):
         with self.conn:
@@ -154,7 +174,7 @@ class LogBuffer:
                             '(SELECT id FROM pending_logs ORDER BY id '
                             ' LIMIT (SELECT COUNT(*) / 10 + 1 FROM pending_logs))'
                         )
-        except (OSError, sqlite3.Error):
+        except (OSError, sqlite3.OperationalError):
             pass
 
 class PushClient:
@@ -653,6 +673,7 @@ def main():
     last_push_time = None
     last_push_status = None
     retry_delay = push_interval
+    next_push = 0.0
 
     sensor_state = {
         'sensor_id': sensor_id,
@@ -705,30 +726,41 @@ def main():
             backlog = has_backlog(parser_state)
         except Exception as e:
             log.error(f"Parse error: {e}")
+            buffer.replace_if_damaged(e)
+
+        # A failed push is retried later and later, but the logs are still read
+        # at every cycle: the storage guard deletes the oldest lines of a full log
+        if time.monotonic() >= next_push:
+            try:
+                # Drain the buffer instead of sending a single batch per cycle:
+                # one batch per interval caps throughput at batch_size/interval
+                # logs/s and lets the backlog grow without bound under load.
+                pushed_logs = 0
+                for sent in drain_buffer(buffer, push_client, batch_size):
+                    pushed_logs += sent
+                    last_push_time = utc_now_iso()
+                    last_push_status = 'success'
+                    retry_delay = push_interval
+                if pushed_logs:
+                    log.info(f"Pushed {pushed_logs} logs "
+                             f"(buffer backlog: {buffer.pending_count()})")
+            except requests.RequestException as e:
+                last_push_status = 'failed'
+                retry_delay = min(retry_delay * 2, retry_max)
+                next_push = time.monotonic() + retry_delay
+                log.warning(f"Push failed (retry in {retry_delay}s): {e}")
+            except Exception as e:
+                last_push_status = 'failed'
+                log.error(f"Push error: {e}")
+                buffer.replace_if_damaged(e)
 
         try:
-            # Drain the buffer instead of sending a single batch per cycle:
-            # one batch per interval caps throughput at batch_size/interval
-            # logs/s and lets the backlog grow without bound under load.
-            pushed_logs = 0
-            for sent in drain_buffer(buffer, push_client, batch_size):
-                pushed_logs += sent
-                last_push_time = utc_now_iso()
-                last_push_status = 'success'
-                retry_delay = push_interval
-            if pushed_logs:
-                log.info(f"Pushed {pushed_logs} logs "
-                         f"(buffer backlog: {buffer.pending_count()})")
-        except requests.RequestException as e:
-            last_push_status = 'failed'
-            retry_delay = min(retry_delay * 2, retry_max)
-            log.warning(f"Push failed (retry in {retry_delay}s): {e}")
-        except Exception as e:
-            last_push_status = 'failed'
-            log.error(f"Push error: {e}")
-
-        buffer.check_size()
-        pending = buffer.pending_count()
+            buffer.check_size()
+            pending, oldest_pending = buffer.pending_count(), buffer.oldest_pending()
+        except sqlite3.Error as e:
+            log.error(f"Buffer error: {e}")
+            buffer.replace_if_damaged(e)
+            pending, oldest_pending = 0, None
         sensor_state.update({
             'uptime_seconds': int((datetime.now(timezone.utc) - start_time).total_seconds()),
             'modules': get_container_statuses(),
@@ -737,7 +769,7 @@ def main():
             'storage_guard': storage_guard_status(),
             'buffer': {
                 'pending_logs': pending,
-                'oldest_pending': buffer.oldest_pending(),
+                'oldest_pending': oldest_pending,
             },
             'last_push': last_push_time,
             'last_push_status': last_push_status,
@@ -745,9 +777,7 @@ def main():
         })
 
         elapsed = time.time() - loop_start
-        sleep_time = max(0, (retry_delay if last_push_status == 'failed' else push_interval) - elapsed)
-        if backlog:
-            sleep_time = min(sleep_time, push_interval) if last_push_status == 'failed' else 0
+        sleep_time = 0 if backlog and last_push_status != 'failed' else max(0, push_interval - elapsed)
         if running and sleep_time > 0:
             time.sleep(min(sleep_time, 1.0))
             remaining = sleep_time - 1.0
