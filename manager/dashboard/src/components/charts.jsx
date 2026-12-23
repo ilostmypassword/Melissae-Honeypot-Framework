@@ -55,6 +55,7 @@ export function DailyChart({ logs, onDayClick }) {
 
   return (
     <Line
+      aria-label="Events per day"
       data={{
         labels,
         datasets: [{
@@ -104,6 +105,7 @@ export function ActivityChart({ logs, onHourClick }) {
 
   return (
     <Bar
+      aria-label="Events per hour of the day"
       data={{
         labels: hours,
         datasets: [{
@@ -198,6 +200,7 @@ export function ProtocolChart({ logs, onClick }) {
 
   return (
     <Doughnut
+      aria-label="Events per protocol"
       data={{
         labels: protocols.map(p => p.toUpperCase()),
         datasets: [{ data: counts, backgroundColor: protocols.map(p => PROTOCOL_COLORS[p]), borderColor: '#111820', borderWidth: 2 }],
@@ -229,6 +232,7 @@ export function SensorBarChart({ logs, sensorIds, onSensorClick }) {
 
   return (
     <Bar
+      aria-label="Events per sensor"
       data={{
         labels: sensorIds,
         datasets: [{
@@ -302,6 +306,7 @@ export function ProtocolTimelineChart({ logs }) {
 
   return (
     <Line
+      aria-label="Events per day and protocol"
       data={{ labels, datasets }}
       options={{
         responsive: true,

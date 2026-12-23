@@ -301,6 +301,7 @@ export default function Alerts() {
   const [undo, setUndo] = useState(null)
   const [failure, setFailure] = useState(null)
   const startRequest = useLatestRequest()
+  const shownFilters = useRef(null)
   const [showHelp, setShowHelp] = useState(false)
   const [ruleCatalog, setRuleCatalog] = useState([])
   const tableRef = useRef(null)
@@ -325,11 +326,12 @@ export default function Alerts() {
 
   const load = useCallback(async () => {
     const isCurrent = startRequest()
+    const filters = { ...scopeParams }
+    if (statusFilter) filters.status = statusFilter
+    if (severityFilter) filters.severity = severityFilter
+    if (ruleFilter) filters.rule_id = ruleFilter
+    const requested = JSON.stringify(filters)
     try {
-      const filters = { ...scopeParams }
-      if (statusFilter) filters.status = statusFilter
-      if (severityFilter) filters.severity = severityFilter
-      if (ruleFilter) filters.rule_id = ruleFilter
       const [data, counts, noteMap] = await Promise.all([
         fetchAlerts({ ...filters, limit: FETCH_LIMIT }),
         fetchAlertCounts(filters).catch(() => null),
@@ -339,10 +341,17 @@ export default function Alerts() {
       setAlerts(sortAlerts(data))
       setAlertCounts(counts)
       if (noteMap) setNotes(noteMap)
+      shownFilters.current = requested
       setLoaded(true)
       setError(null)
     } catch (err) {
-      if (isCurrent()) setError(err.message)
+      if (!isCurrent()) return
+      if (shownFilters.current !== requested) {
+        setAlerts([])
+        setAlertCounts(null)
+        setLoaded(false)
+      }
+      setError(err.message)
     } finally {
       if (isCurrent()) {
         setLoading(false)
@@ -736,7 +745,7 @@ export default function Alerts() {
                     {viewMode === 'grouped' ? 'Last seen (UTC)' : 'Time (UTC)'}
                   </th>
                   <th className="th">Severity</th>
-                  <th className="th">Rule</th>
+                  <th className="th min-w-[180px]">Rule</th>
                   <th className="th">Source IP</th>
                   {viewMode === 'grouped' ? (
                     <th className="th">Count</th>

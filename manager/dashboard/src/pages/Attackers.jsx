@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useCallback, useEffect, useMemo } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { fetchInsights, fetchLogStats, fetchNotes, fetchThreats } from '../api'
 import PageTabs from '../components/PageTabs'
@@ -11,6 +11,7 @@ import RankedList from '../components/RankedList'
 import WorldMap from '../components/WorldMap'
 import { ProtocolTag, TrustedTag, VerdictTag } from '../components/Tags'
 import { useScope } from '../context/ScopeContext'
+import { useRemote } from '../hooks'
 import { buildStixBundle, downloadJson } from '../stix'
 import {
   countryFlag, formatNumber, formatTimestampUTC, mqlTerm, networkLabel, rowLink, timeAgo, timestampToMs, PROTOCOL_COLORS,
@@ -25,6 +26,7 @@ const VERDICTS = ['malicious', 'suspicious', 'benign']
 const VERDICT_DOTS = { malicious: 'bg-verdict-malicious', suspicious: 'bg-verdict-suspicious', benign: 'bg-verdict-benign' }
 const PAGE = 50
 const MAX_THREATS = 2000
+const REFRESH_INTERVAL = 60_000
 const SORTS = {
   score: (a, b) => (b['protocol-score'] || 0) - (a['protocol-score'] || 0) || String(a.ip).localeCompare(String(b.ip)),
   last_seen: (a, b) => (timestampToMs(b.last_seen) || 0) - (timestampToMs(a.last_seen) || 0),
@@ -32,21 +34,17 @@ const SORTS = {
 }
 
 
+const NO_THREATS = { threats: [], notes: {} }
+
 function useThreats() {
   const { params } = useScope()
-  const [state, setState] = useState({ threats: [], notes: {}, loading: true, error: null })
-  const [attempt, setAttempt] = useState(0)
-  useEffect(() => {
-    let cancelled = false
-    setState(s => ({ ...s, loading: true }))
-    Promise.all([fetchThreats(params), fetchNotes().catch(() => ({}))])
-      .then(([threats, notes]) => {
-        if (!cancelled) setState({ threats: Array.isArray(threats) ? threats : [], notes: notes || {}, loading: false, error: null })
-      })
-      .catch(err => { if (!cancelled) setState(s => ({ ...s, loading: false, error: err.message })) })
-    return () => { cancelled = true }
-  }, [params, attempt])
-  return { ...state, retry: () => setAttempt(n => n + 1) }
+  const request = useCallback(
+    () => Promise.all([fetchThreats(params), fetchNotes().catch(() => null)])
+      .then(([threats, notes]) => ({ threats: Array.isArray(threats) ? threats : [], notes: notes || {} })),
+    [params],
+  )
+  const { data, loading, error, retry } = useRemote(request, REFRESH_INTERVAL)
+  return { ...(data || NO_THREATS), loaded: data != null, loading, error: error?.message, retry }
 }
 
 function CapNotice({ count }) {
@@ -70,7 +68,7 @@ export default function Attackers({ view = 'list' }) {
 
 
 function ListView() {
-  const { threats, notes, loading, error, retry } = useThreats()
+  const { threats, notes, loaded, loading, error, retry } = useThreats()
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
   const verdict = VERDICTS.includes(searchParams.get('verdict')) ? searchParams.get('verdict') : ''
@@ -131,8 +129,8 @@ function ListView() {
     downloadJson(await buildStixBundle(rows), `melissae-iocs_stix_${stamp}.json`)
   }
 
-  if (loading && threats.length === 0) return <Skeleton />
-  if (error && threats.length === 0) return <LoadError message={error} onRetry={retry} />
+  if (loading && !loaded) return <Skeleton />
+  if (error && !loaded) return <LoadError message={error} onRetry={retry} />
 
   return (
     <>
@@ -269,7 +267,7 @@ function ListView() {
 
 
 function MapView() {
-  const { threats, notes, loading, error, retry } = useThreats()
+  const { threats, notes, loaded, loading, error, retry } = useThreats()
   const navigate = useNavigate()
   const filterBy = text => navigate(`/attackers?filter=${encodeURIComponent(text)}`)
   const openLocation = m => {
@@ -294,8 +292,8 @@ function MapView() {
     return Object.values(map).sort((a, b) => b.count - a.count).slice(0, 15)
   }, [geo])
 
-  if (loading && threats.length === 0) return <Skeleton />
-  if (error && threats.length === 0) return <LoadError message={error} onRetry={retry} />
+  if (loading && !loaded) return <Skeleton />
+  if (error && !loaded) return <LoadError message={error} onRetry={retry} />
 
   return (
     <>
@@ -382,30 +380,19 @@ function MapView() {
 function InsightsView() {
   const { params } = useScope()
   const navigate = useNavigate()
-  const [data, setData] = useState(null)
-  const [stats, setStats] = useState(null)
-  const [error, setError] = useState(null)
-  const [loading, setLoading] = useState(true)
-  const [attempt, setAttempt] = useState(0)
-
-  useEffect(() => {
-    let cancelled = false
-    setLoading(true)
-    Promise.all([fetchInsights(params), fetchLogStats(params).catch(() => null)])
-      .then(([insights, logStats]) => {
-        if (cancelled) return
-        setData(insights)
-        setStats(logStats)
-        setError(null)
-      })
-      .catch(err => { if (!cancelled) setError(err.message) })
-      .finally(() => { if (!cancelled) setLoading(false) })
-    return () => { cancelled = true }
-  }, [params, attempt])
+  const request = useCallback(
+    () => Promise.all([fetchInsights(params), fetchLogStats(params).catch(() => null)])
+      .then(([insights, stats]) => ({ insights, stats })),
+    [params],
+  )
+  const remote = useRemote(request, REFRESH_INTERVAL)
+  const { loading, retry } = remote
+  const error = remote.error?.message
+  const data = remote.data?.insights
+  const stats = remote.data?.stats
 
   const goSearch = q => navigate(`/search?q=${encodeURIComponent(q)}`)
 
-  const retry = () => setAttempt(n => n + 1)
   if (error && !data) return <LoadError message={error} onRetry={retry} />
   if (!data) return <Skeleton />
 
@@ -423,7 +410,7 @@ function InsightsView() {
         {outcomes.map(o => (
           <StatCard
             key={o.label}
-            value={o.value || 0}
+            value={stats ? o.value || 0 : '—'}
             label={o.label}
             variant={o.value ? 'warning' : 'default'}
             onClick={o.value ? () => goSearch(o.q) : undefined}

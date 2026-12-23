@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   fetchLogs, fetchLogStats, fetchLogTimeline, fetchAlertGroups, fetchCampaigns, fetchTrends,
@@ -19,47 +19,58 @@ import UpdatedAgo from '../components/UpdatedAgo'
 import { every } from '../utils'
 
 const REFRESH_INTERVAL = 30_000
+const NO_ROWS = []
 const INTRUSION_QUERY = '(protocol:ssh OR protocol:ftp OR protocol:telnet) AND action:successful AND NOT kind:command'
 
 
 export default function Dashboard() {
   const { sensor, range, params, setScope } = useScope()
   const [stats, setStats] = useState(null)
-  const [timeline, setTimeline] = useState([])
+  const [timelineData, setTimeline] = useState(null)
   const [trends, setTrends] = useState(null)
-  const [recentLogs, setRecentLogs] = useState([])
+  const [recentLogs, setRecentLogs] = useState(null)
   const sensors = useFleet()
-  const [newAlertGroups, setNewAlertGroups] = useState({ total: 0, groups: [] })
+  const [newAlertGroups, setNewAlertGroups] = useState(null)
   const [campaigns, setCampaigns] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [missing, setMissing] = useState([])
   const [lastRefresh, setLastRefresh] = useState(null)
+  const shownScope = useRef(null)
   const startRequest = useLatestRequest()
   const navigate = useNavigate()
 
   const loadData = useCallback(async (showLoading = false) => {
     const isCurrent = startRequest()
     if (showLoading) setLoading(true)
+    const failed = []
+    const optional = (name, request) => request.catch(() => { failed.push(name); return null })
     try {
       const [statsData, timelineData, trendData, logsData, groupsData, campaignData] = await Promise.all([
         fetchLogStats(params),
-        fetchLogTimeline(params).catch(() => []),
-        fetchTrends(params).catch(() => null),
-        fetchLogs({ sensor_id: params.sensor_id, limit: 200 }).catch(() => []),
-        fetchAlertGroups({ ...params, status: 'new', limit: 50 }).catch(() => null),
-        fetchCampaigns(params).catch(() => null),
+        optional('activity charts', fetchLogTimeline(params)),
+        optional('trends', fetchTrends(params)),
+        optional('live sensor activity', fetchLogs({ sensor_id: params.sensor_id, limit: 200 })),
+        optional('new alerts', fetchAlertGroups({ ...params, status: 'new', limit: 50 })),
+        optional('campaigns', fetchCampaigns(params)),
       ])
       if (!isCurrent()) return
+      // After a partial failure a panel keeps its last data, unless it was for another scope
+      const keep = shownScope.current === params ? previous => previous : () => null
+      shownScope.current = params
       setStats(statsData)
-      setTimeline(timelineData)
-      setTrends(trendData)
-      setRecentLogs(Array.isArray(logsData) ? logsData : [])
-      if (groupsData && Array.isArray(groupsData.groups)) setNewAlertGroups(groupsData)
-      setCampaigns(campaignData)
+      setTimeline(timelineData || keep)
+      setTrends(trendData || keep)
+      setRecentLogs(Array.isArray(logsData) ? logsData : keep)
+      setNewAlertGroups(Array.isArray(groupsData?.groups) ? groupsData : keep)
+      setCampaigns(campaignData || keep)
+      setMissing(failed)
       setLastRefresh(Date.now())
       setError(null)
     } catch (err) {
-      if (isCurrent()) setError(err.message)
+      if (!isCurrent()) return
+      if (shownScope.current !== params) setStats(null)
+      setError(err.message)
     } finally {
       if (isCurrent()) setLoading(false)
     }
@@ -70,8 +81,9 @@ export default function Dashboard() {
     return every(() => loadData(false), REFRESH_INTERVAL)
   }, [loadData])
 
-  const recentAlertGroups = newAlertGroups.groups
-  const hiddenAlertGroups = Math.max(0, newAlertGroups.total - recentAlertGroups.length)
+  const timeline = timelineData || NO_ROWS
+  const recentAlertGroups = newAlertGroups?.groups || NO_ROWS
+  const hiddenAlertGroups = Math.max(0, (newAlertGroups?.total || 0) - recentAlertGroups.length)
 
   const sensorIds = useMemo(() => [...new Set(sensors.map(a => a.sensor_id).filter(Boolean))].sort(), [sensors])
 
@@ -83,7 +95,7 @@ export default function Dashboard() {
   const s = stats || { totalLogs: 0, uniqueIPs: 0, protocols: {}, cveLogs: 0 }
   const intrusions = (s.successSSH || 0) + (s.successFTP || 0) + (s.successTelnet || 0)
   const campaignList = Array.isArray(campaigns?.campaigns) ? campaigns.campaigns : []
-  const campaignCount = campaigns?.total ?? campaignList.length
+  const campaignCount = campaigns ? campaigns.total ?? campaignList.length : '—'
   const advancedCampaigns = campaignList.filter(c => c.stage === 'payload' || c.stage === 'execution').length
   const healthySensors = sensors.filter(a => a.status === 'healthy').length
   const monitoredSensors = sensors.filter(a => a.status !== 'pending' && a.status !== 'enrolled').length
@@ -94,7 +106,9 @@ export default function Dashboard() {
 
       <PageTabs title="Overview" meta={<UpdatedAgo at={lastRefresh} />} />
 
-      {error && <LoadError stale message={error} onRetry={() => loadData(true)} />}
+      {error ? <LoadError stale message={error} onRetry={() => loadData(true)} /> : missing.length > 0 && (
+        <LoadError text={`Could not refresh: ${missing.join(', ')}. These panels are empty or out of date.`} onRetry={() => loadData(true)} />
+      )}
 
 
       <div aria-busy={loading} className={`space-y-6 transition-opacity ${loading ? 'opacity-60' : ''}`}>
@@ -159,8 +173,8 @@ export default function Dashboard() {
               </>
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center text-center py-6">
-                <div className="text-2xl mb-2 opacity-40">✓</div>
-                <div className="text-xs text-text-muted">No new alerts</div>
+                {newAlertGroups && <div className="text-2xl mb-2 opacity-40">✓</div>}
+                <div className="text-xs text-text-muted">{newAlertGroups ? 'No new alerts' : 'Alerts could not be loaded'}</div>
               </div>
             )}
           </div>
@@ -168,7 +182,7 @@ export default function Dashboard() {
         <div className="lg:col-span-2 lg:h-full">
           <SensorTopology
             sensors={sensors}
-            logs={recentLogs}
+            logs={recentLogs || NO_ROWS}
             resetKey={sensor}
             onModuleClick={(protocol, sensorId) => navigate(
               `/search?q=${encodeURIComponent(`protocol:${protocol}`)}&sensor=${encodeURIComponent(sensorId)}`,

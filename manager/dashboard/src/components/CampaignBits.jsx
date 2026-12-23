@@ -54,7 +54,7 @@ export function VerdictBar({ verdicts = {}, total, className = 'w-24' }) {
   const sum = Math.max(total || 0, m + s + b, 1)
   const title = `${formatNumber(m)} malicious · ${formatNumber(s)} suspicious · ${formatNumber(b)} benign`
   return (
-    <div className={`flex h-1.5 rounded-full overflow-hidden bg-surface-tertiary ${className}`} title={title} aria-label={title}>
+    <div className={`flex h-1.5 rounded-full overflow-hidden bg-surface-tertiary ${className}`} role="img" title={title} aria-label={title}>
       <span className="bg-verdict-malicious" style={{ width: `${(m / sum) * 100}%` }} />
       <span className="bg-verdict-suspicious" style={{ width: `${(s / sum) * 100}%` }} />
       <span className="bg-verdict-benign" style={{ width: `${(b / sum) * 100}%` }} />
@@ -63,7 +63,7 @@ export function VerdictBar({ verdicts = {}, total, className = 'w-24' }) {
 }
 
 const STATUS = {
-  new: { label: 'New', tone: 'bg-accent/15 text-accent', hint: 'First linked in the last 24 hours' },
+  new: { label: 'New', tone: 'bg-accent/15 text-accent-hover', hint: 'First linked in the last 24 hours' },
   active: { label: 'Active', tone: 'bg-verdict-malicious/10 text-verdict-malicious', hint: 'Members active in the last 24 hours' },
   quiet: { label: 'Quiet', tone: 'bg-surface-tertiary text-text-secondary', hint: 'No member activity in the last 24 hours' },
   dormant: { label: 'Dormant', tone: 'bg-surface-tertiary text-text-muted', hint: 'No member activity for more than 7 days' },

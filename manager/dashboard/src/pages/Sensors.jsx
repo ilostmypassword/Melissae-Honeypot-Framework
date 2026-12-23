@@ -135,7 +135,7 @@ function SensorCard({ sensor }) {
   const stopped = modules.filter(m => m.status !== 'running')
 
   return (
-    <div className={`glass-card-hover p-5 flex flex-col gap-4 ${isUnreachable ? 'opacity-60' : ''}`}>
+    <div className={`glass-card-hover p-5 flex flex-col gap-4 ${isUnreachable ? 'opacity-80' : ''}`}>
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className={`w-2 h-2 rounded-full shrink-0 ${dotColor}`} />

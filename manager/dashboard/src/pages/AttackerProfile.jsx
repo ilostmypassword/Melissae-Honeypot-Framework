@@ -3,7 +3,8 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { fetchAttacker, fetchInspektorStatus, saveNote, updateAlertsBulk } from '../api'
 import { useInspektor } from '../context/InspektorContext'
 import { AlertStatusTag, ProtocolTag, SeverityTag, TrustedTag, VerdictTag } from '../components/Tags'
-import { useDocumentTitle, useLatestRequest } from '../hooks'
+import LoadError from '../components/LoadError'
+import { useDocumentTitle, useRemote } from '../hooks'
 import Password, { LoginPair, isSearchable, loginTerm } from '../components/Password'
 import RankedList from '../components/RankedList'
 import { CampaignTitle } from '../components/CampaignBits'
@@ -23,6 +24,7 @@ const TAG_STYLES = {
 }
 const PRIVATE_IP = /^(10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|::1$|f[cd][0-9a-f]{2}:|fe80:)/i
 const TIMELINE_BINS = 120
+const REFRESH_INTERVAL = 60_000
 const TABS = ['overview', 'sessions', 'events', 'indicators']
 
 
@@ -40,31 +42,13 @@ export default function AttackerProfile() {
   const { ip } = useParams()
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
-  const [data, setData] = useState(null)
-  const [error, setError] = useState(null)
+  const [triageError, setTriageError] = useState(null)
   const [busy, setBusy] = useState(false)
   const tab = TABS.includes(searchParams.get('tab')) ? searchParams.get('tab') : 'overview'
 
-  const startRequest = useLatestRequest()
+  const { data, error, fresh, retry } = useRemote(useCallback(() => fetchAttacker(ip), [ip]), REFRESH_INTERVAL)
   useDocumentTitle(ip)
-
-  const load = useCallback(async () => {
-    const isCurrent = startRequest()
-    try {
-      const profile = await fetchAttacker(ip)
-      if (!isCurrent()) return
-      setData(profile)
-      setError(null)
-    } catch (err) {
-      if (isCurrent()) setError(err)
-    }
-  }, [ip, startRequest])
-
-  useEffect(() => {
-    setData(null)
-    setError(null)
-    load()
-  }, [load])
+  useEffect(() => setTriageError(null), [ip])
 
   const setTab = next => {
     setSearchParams(prev => {
@@ -80,28 +64,29 @@ export default function AttackerProfile() {
     setBusy(true)
     try {
       await updateAlertsBulk(ids, status)
-      await load()
+      setTriageError(null)
+      retry()
     } catch (err) {
-      setError(err)
+      setTriageError(err)
     } finally {
       setBusy(false)
     }
   }
 
-  if (error && !data) {
+  if (!fresh) return <ProfileSkeleton />
+  if (!data) {
     return (
       <div className="space-y-4 animate-fade-in">
         <BackLink />
-        <div className="glass-card p-8 text-center">
-          <div className="font-mono text-text-primary">{ip}</div>
-          <div className="text-sm text-text-muted mt-2">
-            {error.status === 404 ? 'No event or threat record for this address.' : `Unable to load profile: ${error.message}`}
+        {error.status === 404 ? (
+          <div className="glass-card p-8 text-center">
+            <div className="font-mono text-text-primary">{ip}</div>
+            <div className="text-sm text-text-muted mt-2">No event or threat record for this address.</div>
           </div>
-        </div>
+        ) : <LoadError title={`Unable to load ${ip}`} message={error.message} onRetry={retry} />}
       </div>
     )
   }
-  if (!data) return <ProfileSkeleton />
 
   const threat = data.threat || {}
   const indicatorCount = data.iocs.urls.length + data.iocs.domains.length + data.iocs.ips.length + data.credentials.length
@@ -118,8 +103,11 @@ export default function AttackerProfile() {
       <BackLink />
       <Header data={data} threat={threat} onSearch={searchAll} />
 
-      {error && (
-        <div role="alert" className="glass-card p-3 text-sm text-verdict-malicious border-verdict-malicious/20">{error.message}</div>
+      {error && <LoadError stale message={error.message} onRetry={retry} />}
+      {triageError && (
+        <div role="alert" className="glass-card p-3 text-sm text-verdict-malicious border-verdict-malicious/20">
+          The alerts were not updated: {triageError.message}
+        </div>
       )}
 
       <nav className="flex gap-1 border-b border-border overflow-x-auto scrollbar-none" role="tablist">
@@ -149,7 +137,7 @@ export default function AttackerProfile() {
           </div>
           <div className="space-y-5 min-w-0">
             {!data.trusted && <AlertsPanel alerts={data.alerts} busy={busy} onTriage={triage} />}
-            <NoteEditor ip={data.ip} initial={data.note} onSaved={note => setData(d => ({ ...d, note }))} />
+            <NoteEditor ip={data.ip} initial={data.note} />
           </div>
         </div>
       )}
@@ -552,7 +540,7 @@ function SessionCard({ session, defaultOpen }) {
       )}
 
       {open && cmds.length > 0 && (
-        <div ref={termRef} className="bg-[#05080b] border-t border-border px-5 py-3 font-mono text-[12px] leading-relaxed max-h-[520px] overflow-y-auto">
+        <div ref={termRef} tabIndex={0} role="region" aria-label="Commands of the session" className="bg-[#05080b] border-t border-border px-5 py-3 font-mono text-[12px] leading-relaxed max-h-[520px] overflow-y-auto">
           {cmds.slice(0, shownCount).map((c, i) => {
             const newVisit = i === 0 || c.visit !== cmds[i - 1].visit
             return (
@@ -565,7 +553,7 @@ function SessionCard({ session, defaultOpen }) {
                   </div>
                 )}
                 <div className="flex gap-3">
-                  <span className="text-text-muted/60 shrink-0 select-none tabular-nums">{timeOfDay(c.timestamp)}</span>
+                  <span className="text-text-muted shrink-0 select-none tabular-nums">{timeOfDay(c.timestamp)}</span>
                   <div className="min-w-0 flex-1">
                     <span className="text-verdict-benign select-none">{c.user || session.users[0] || 'root'}@{c.sensor_id || host}</span>
                     <span className="text-text-muted select-none">:~$ </span>
@@ -603,7 +591,7 @@ function RecentEvents({ events, total, onSearch }) {
       subtitle={`${formatNumber(latest.length)} most recent of ${formatNumber(total)}`}
       actions={<button onClick={onSearch} className="text-[11px] font-semibold text-accent hover:text-accent-hover">Open in Search →</button>}
     >
-      <div className="overflow-x-auto panel-scroll max-h-[640px] -mx-5">
+      <div tabIndex={0} role="region" aria-label="Events" className="overflow-x-auto panel-scroll max-h-[640px] -mx-5">
         <table className="w-full text-xs">
           <thead className="sticky top-0 bg-surface-secondary">
             <tr className="text-[11px] text-text-muted border-b border-border">
@@ -638,16 +626,18 @@ function RecentEvents({ events, total, onSearch }) {
 }
 
 
-function NoteEditor({ ip, initial, onSaved }) {
+function NoteEditor({ ip, initial }) {
   const [text, setText] = useState(initial?.text || '')
   const [saved, setSaved] = useState(initial || { text: '', updated_at: null })
   const [state, setState] = useState('idle')
   const dirty = text.trim() !== (saved.text || '')
 
+  // A refresh brings the note of a teammate, never over a text being written
   useEffect(() => {
+    if (dirty || state === 'saving') return
     setText(initial?.text || '')
     setSaved(initial || { text: '', updated_at: null })
-  }, [ip]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [initial?.updated_at]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async () => {
     setState('saving')
@@ -655,7 +645,6 @@ function NoteEditor({ ip, initial, onSaved }) {
       const note = await saveNote(ip, text)
       setSaved(note)
       setText(note.text)
-      onSaved?.(note)
       setState('idle')
     } catch (err) {
       setState(err.message)
