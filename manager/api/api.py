@@ -63,10 +63,11 @@ def _require_token():
     return None
 
 
+# The answers hold captured passwords and tokens, and a browser that goes offline
+# would show a stored copy as if it were current
 @app.after_request
-def _never_store_v1(response):
-    if _is_v1():
-        response.headers["Cache-Control"] = "no-store"
+def _never_store(response):
+    response.headers["Cache-Control"] = "no-store"
     return response
 
 

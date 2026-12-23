@@ -209,6 +209,11 @@ def event(**fields):
             **fields}
 
 
+@pytest.mark.parametrize("path", ["/api/logs", "/api/threats", "/api/alerts", "/api/tokens", "/api/health", "/api/nope"])
+def test_answers_are_never_stored_by_a_browser(client, path):
+    assert client.get(path).headers["Cache-Control"] == "no-store"
+
+
 @pytest.fixture
 def sensor(client, db):
     db["sensors"].insert_one({"sensor_id": SENSOR})
