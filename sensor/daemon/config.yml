@@ -24,22 +24,22 @@ state_path: "/var/lib/melissae/parser_state.json"
 
 modules:
   ssh:
-    enabled: true
+    enabled: false
     log_path: "ssh/sshd.log"
   ftp:
-    enabled: true
+    enabled: false
     log_path: "ftp/vsftpd.log"
   http:
-    enabled: true
+    enabled: false
     log_path: "web/access.log"
   modbus:
-    enabled: true
+    enabled: false
     log_path: "modbus/modbus.log"
   mqtt:
-    enabled: true
+    enabled: false
     log_path: "mqtt/mosquitto.log"
   telnet:
-    enabled: true
+    enabled: false
     log_path: "telnet/auth.log"
   cve-2026-24061:
     enabled: false
@@ -47,4 +47,6 @@ modules:
   cve-2021-41773:
     enabled: false
     log_path: "httpd/access.log"
-
+  cve-2025-55182:
+    enabled: false
+    log_path: "nextjs/access.log"

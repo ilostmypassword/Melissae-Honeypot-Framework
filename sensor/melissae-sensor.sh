@@ -378,6 +378,7 @@ MODULE_REGISTRY=(
     "telnet|melissae_telnet|23|Telnet Honeypot"
     "cve-2026-24061|melissae_cve_2026_24061|23|CVE-2026-24061 Telnet Auth Bypass"
     "cve-2021-41773|melissae_cve_2021_41773|8080|CVE-2021-41773/42013 Apache Path Traversal + RCE"
+    "cve-2025-55182|melissae_cve_2025_55182|80|CVE-2025-55182 React2Shell (Next.js RCE)"
 )
 
 _mod_field() {
@@ -392,6 +393,21 @@ _mod_field() {
         fi
     done
     return 1
+}
+
+_mod_log_file() {
+    case "$1" in
+        ssh)              echo "ssh/sshd.log" ;;
+        ftp)              echo "ftp/vsftpd.log" ;;
+        http)             echo "web/access.log" ;;
+        modbus)           echo "modbus/modbus.log" ;;
+        mqtt)             echo "mqtt/mosquitto.log" ;;
+        telnet)           echo "telnet/auth.log" ;;
+        cve-2026-24061)   echo "telnetd/auth.log" ;;
+        cve-2021-41773)   echo "httpd/access.log" ;;
+        cve-2025-55182)   echo "nextjs/access.log" ;;
+        *)                return 1 ;;
+    esac
 }
 
 _mod_enabled() {
@@ -447,8 +463,8 @@ cmd_help() {
     echo
     echo -e "${BOLD}${WHITE}MODULES${RESET}"
     echo -e "  ${CYAN}list${RESET}                         List available modules with status"
-    echo -e "  ${CYAN}enable${RESET} <module>               Enable a module in configuration"
-    echo -e "  ${CYAN}disable${RESET} <module>              Disable a module in configuration"
+    echo -e "  ${CYAN}enable${RESET} <module>...           Enable modules in configuration"
+    echo -e "  ${CYAN}disable${RESET} <module>...          Disable modules in configuration"
     echo
     echo -e "${BOLD}${WHITE}MONITORING${RESET}"
     echo -e "  ${CYAN}buffer${RESET}                       Show SQLite buffer status"
@@ -603,6 +619,11 @@ cmd_install() {
     mkdir -p "$DATA_DIR" "$LOGS_DIR" "$CONFIG_DIR"
     local expected_cn_line=""
     [ -n "$manager_cn" ] && expected_cn_line="  expected_cn: \"$manager_cn\""
+    local entry name kept_modules=()
+    for entry in "${MODULE_REGISTRY[@]}"; do
+        name="${entry%%|*}"
+        _mod_enabled "$name" && kept_modules+=("$name")
+    done
     (umask 077; cat > "$CONFIG_FILE") << CFGEOF
 sensor_id: "$sensor_id"
 
@@ -630,22 +651,22 @@ state_path: "$DATA_DIR/parser_state.json"
 
 modules:
   ssh:
-    enabled: true
+    enabled: false
     log_path: "ssh/sshd.log"
   ftp:
-    enabled: true
+    enabled: false
     log_path: "ftp/vsftpd.log"
   http:
-    enabled: true
+    enabled: false
     log_path: "web/access.log"
   modbus:
-    enabled: true
+    enabled: false
     log_path: "modbus/modbus.log"
   mqtt:
-    enabled: true
+    enabled: false
     log_path: "mqtt/mosquitto.log"
   telnet:
-    enabled: true
+    enabled: false
     log_path: "telnet/auth.log"
   cve-2026-24061:
     enabled: false
@@ -653,8 +674,15 @@ modules:
   cve-2021-41773:
     enabled: false
     log_path: "httpd/access.log"
+  cve-2025-55182:
+    enabled: false
+    log_path: "nextjs/access.log"
 CFGEOF
     success "Config written: $CONFIG_FILE"
+    if [ ${#kept_modules[@]} -gt 0 ]; then
+        cmd_enable "${kept_modules[@]}" >/dev/null || warn "Some modules could not be enabled again: check 'list'"
+        info "Modules still enabled: ${kept_modules[*]}"
+    fi
 
     info "Testing mTLS connection to manager..."
     local test_result
@@ -693,8 +721,9 @@ CFGEOF
     echo
     echo -e "${CYAN}Next steps:${RESET}"
     echo -e "  1. ${WHITE}sudo usermod -aG docker $(id -un)${RESET} then re-login"
-    echo -e "  2. Review modules with ${WHITE}list${RESET}"
-    echo -e "  3. ${WHITE}start${RESET} to launch honeypots + sensor daemon"
+    echo -e "  2. See the modules with ${WHITE}list${RESET}"
+    echo -e "  3. ${WHITE}enable <module>...${RESET} with the decoys you want: a new sensor has none enabled"
+    echo -e "  4. ${WHITE}start${RESET} to launch honeypots + sensor daemon"
     echo
 }
 
@@ -891,47 +920,61 @@ cmd_list() {
     _detect_conflicts 2>/dev/null || true
 }
 
-cmd_enable() {
-    if [ $# -eq 0 ]; then
-        warn "Usage: enable <module>"
-        return 1
-    fi
-    local name="$1"
-    if ! _mod_field "$name" 0 >/dev/null 2>&1; then
-        error "Unknown module: $name"
-        echo -e "${DIM}  Use 'list' to see available modules${RESET}"
+_check_module_names() {
+    local name unknown=()
+    for name in "$@"; do
+        _mod_field "$name" 0 >/dev/null 2>&1 || unknown+=("$name")
+    done
+    if [ ${#unknown[@]} -gt 0 ]; then
+        error "Unknown module: ${unknown[*]}"
+        echo -e "${DIM}  Nothing was changed. Use 'list' to see available modules${RESET}"
         return 1
     fi
     if [ ! -f "$CONFIG_FILE" ]; then
         error "Config file not found. Run 'install' first."
         return 1
     fi
-    sed -i "/^  $name:/,/enabled:/{s/enabled: false/enabled: true/}" "$CONFIG_FILE"
-    success "Module '$name' enabled"
+}
+
+cmd_enable() {
+    if [ $# -eq 0 ]; then
+        warn "Usage: enable <module> [module...]"
+        return 1
+    fi
+    _check_module_names "$@" || return 1
+    local name rc=0
+    for name in "$@"; do
+        if grep -q "^  $name:" "$CONFIG_FILE"; then
+            sed -i "/^  $name:/,/enabled:/{s/enabled: false/enabled: true/}" "$CONFIG_FILE"
+        else
+            sed -i "/^modules:/a\\  $name:\\n    enabled: true\\n    log_path: \"$(_mod_log_file "$name")\"" "$CONFIG_FILE"
+        fi
+        if _mod_enabled "$name"; then
+            success "Module '$name' enabled"
+        else
+            error "Module '$name' could not be enabled: check the modules section of $CONFIG_FILE"
+            rc=1
+        fi
+    done
 
     _detect_conflicts 2>/dev/null || true
+    return "$rc"
 }
 
 cmd_disable() {
     if [ $# -eq 0 ]; then
-        warn "Usage: disable <module>"
+        warn "Usage: disable <module> [module...]"
         return 1
     fi
-    local name="$1"
-    if ! _mod_field "$name" 0 >/dev/null 2>&1; then
-        error "Unknown module: $name"
-        echo -e "${DIM}  Use 'list' to see available modules${RESET}"
-        return 1
-    fi
-    if [ ! -f "$CONFIG_FILE" ]; then
-        error "Config file not found. Run 'install' first."
-        return 1
-    fi
-    sed -i "/^  $name:/,/enabled:/{s/enabled: true/enabled: false/}" "$CONFIG_FILE"
-    success "Module '$name' disabled"
-    if _mod_running "$(_mod_field "$name" 1)" 2>/dev/null; then
-        warn "It is still running and its events are no longer collected: run 'stop $name'"
-    fi
+    _check_module_names "$@" || return 1
+    local name
+    for name in "$@"; do
+        sed -i "/^  $name:/,/enabled:/{s/enabled: true/enabled: false/}" "$CONFIG_FILE"
+        success "Module '$name' disabled"
+        if _mod_running "$(_mod_field "$name" 1)" 2>/dev/null; then
+            warn "It is still running and its events are no longer collected: run 'stop $name'"
+        fi
+    done
 }
 
 cmd_start() {
@@ -943,10 +986,6 @@ cmd_start() {
             error "Resolve port conflicts before starting. Use 'disable <module>' to fix."
             return 1
         fi
-
-        ensure_logs_location || return 1
-        ensure_images_current || return 1
-        mkdir -p "$LOGS_DIR"/{ssh,ftp,web,modbus,mqtt,telnet,telnetd,httpd}
 
         local services=()
         for entry in "${MODULE_REGISTRY[@]}"; do
@@ -961,9 +1000,13 @@ cmd_start() {
         done
 
         if [ ${#services[@]} -eq 0 ]; then
-            warn "No modules enabled. Use 'enable <module>' or 'list' to see available modules."
+            warn "No modules enabled. Use 'enable <module>...' or 'list' to see available modules."
             return 1
         fi
+
+        ensure_logs_location || return 1
+        ensure_images_current || return 1
+        mkdir -p "$LOGS_DIR"/{ssh,ftp,web,modbus,mqtt,telnet,telnetd,httpd,nextjs}
 
         _ensure_shell_isolation "${services[@]}" || return 1
         info "Starting ${#services[@]} enabled services..."
@@ -987,7 +1030,7 @@ cmd_start() {
         _ensure_shell_isolation "$service" || return 1
         ensure_logs_location || return 1
         ensure_images_current || return 1
-        mkdir -p "$LOGS_DIR"/{ssh,ftp,web,modbus,mqtt,telnet,telnetd,httpd}
+        mkdir -p "$LOGS_DIR"/{ssh,ftp,web,modbus,mqtt,telnet,telnetd,httpd,nextjs}
         info "Starting $target..."
         if [ "$target" = "http" ]; then
             "${compose_cmd[@]}" up --detach --quiet-pull melissae_apache1 melissae_apache2 melissae_proxy 2>&1 || up_rc=$?
@@ -1206,7 +1249,7 @@ _print_log() {
 cmd_logs() {
     if [ $# -eq 0 ]; then
         warn "Usage: logs <module> [count]"
-        echo -e "${DIM}  Modules: ssh, ftp, http, modbus, mqtt, telnet, cve-2026-24061, cve-2021-41773${RESET}"
+        echo -e "${DIM}  Modules: ssh, ftp, http, modbus, mqtt, telnet, cve-2026-24061, cve-2021-41773, cve-2025-55182${RESET}"
         return 1
     fi
     local module="$1"
@@ -1216,18 +1259,12 @@ cmd_logs() {
         return 1
     fi
 
-    local log_file=""
-    case "$module" in
-        ssh)              log_file="ssh/sshd.log" ;;
-        ftp)              log_file="ftp/vsftpd.log" ;;
-        http)             log_file="web/access.log" ;;
-        modbus)           log_file="modbus/modbus.log" ;;
-        mqtt)             log_file="mqtt/mosquitto.log" ;;
-        telnet)           log_file="telnet/auth.log" ;;
-        cve-2026-24061)   log_file="telnetd/auth.log" ;;
-        cve-2021-41773)   log_file="httpd/access.log" ;;
-        *)                error "Unknown module: $module"; echo -e "${DIM}  Use 'list' to see available modules${RESET}"; return 1 ;;
-    esac
+    local log_file
+    if ! log_file=$(_mod_log_file "$module"); then
+        error "Unknown module: $module"
+        echo -e "${DIM}  Use 'list' to see available modules${RESET}"
+        return 1
+    fi
 
     local full_path="$LOGS_DIR/$log_file"
     if [ ! -f "$full_path" ]; then

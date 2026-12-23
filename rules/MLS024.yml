@@ -1,0 +1,17 @@
+id: MLS024
+name: React2Shell exploitation attempt (CVE-2025-55182)
+description: >
+  Server Action request carrying forged React Flight references, the way
+  CVE-2025-55182 (React2Shell) reaches unsafe deserialization in React Server
+  Components and Next.js. Covers scanners that only check for the flaw as well
+  as full payloads.
+severity: high
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: 'cve:CVE-2025-55182 AND NOT kind:command'
+group_by: ip
+threshold: 1
+score: 50
+tags: [exploitation, cve, http, react2shell]
+mitre: [T1190]

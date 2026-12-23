@@ -887,6 +887,7 @@ cmd_modules() {
     printf "   %-18s ${CYAN}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "telnet"           ":23"   "network"    "Telnet Honeypot — login session trapping"
     printf "   %-18s ${RED}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "cve-2026-24061"   ":23"   "cve"        "CVE-2026-24061 — Telnet auth bypass (port 23 conflict)"
     printf "   %-18s ${RED}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "cve-2021-41773"   ":8080" "cve"        "CVE-2021-41773/42013 — Apache path traversal + CGI RCE"
+    printf "   %-18s ${RED}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "cve-2025-55182"   ":80"   "cve"        "CVE-2025-55182 — React2Shell, Next.js RCE (port 80 conflict)"
     echo
     echo -e "${DIM}   Sensors manage modules via 'list', 'enable', 'disable' commands.${RESET}"
     echo -e "${DIM}   Use 'sensor-exec <sensor> start/stop <module>' for remote control.${RESET}"
@@ -898,7 +899,7 @@ cmd_sensor_exec() {
     if [ $# -lt 2 ]; then
         warn "Usage: sensor-exec <sensor-name> <action> [module]"
         echo -e "${DIM}  Actions: start, stop, restart, status${RESET}"
-        echo -e "${DIM}  Module:  ssh, ftp, http, modbus, mqtt, telnet, cve-2026-24061, cve-2021-41773, all (default: all)${RESET}"
+        echo -e "${DIM}  Module:  ssh, ftp, http, modbus, mqtt, telnet, cve-2026-24061, cve-2021-41773, cve-2025-55182, all (default: all)${RESET}"
         return 1
     fi
     local sensor_name="$1"

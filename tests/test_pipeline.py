@@ -39,6 +39,8 @@ def test_from_log_files_to_verdicts(client, db, now):
         "203.0.113.70": {"MLS001", "MLS011", "MLS015"},
         "203.0.113.80": {"MLS016", "MLS017", "MLS018"},
         "203.0.113.81": {"MLS016"},
+        "203.0.113.90": {"MLS024"},
+        "203.0.113.91": {"MLS024", "MLS025"},
     }
 
     threatIntel.recompute_threats(db)
@@ -53,6 +55,9 @@ def test_from_log_files_to_verdicts(client, db, now):
         "203.0.113.70": "malicious",
         "203.0.113.80": "malicious",
         "203.0.113.81": "suspicious",
+        "203.0.113.90": "suspicious",
+        "203.0.113.91": "malicious",
+        "198.51.100.90": "benign",
         "198.51.100.30": "benign",
         "198.51.100.80": "benign",
     }

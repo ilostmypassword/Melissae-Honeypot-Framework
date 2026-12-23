@@ -1,0 +1,4 @@
+{"ts":"2026-06-01T10:08:00.100000+00:00","ip":"198.51.100.90","status":200,"method":"GET","path":"/","ua":"Mozilla/5.0","action_id":"","body":"","body_size":0,"exploit":false,"command":""}
+{"ts":"2026-06-01T10:08:01.200000+00:00","ip":"203.0.113.90","status":500,"method":"POST","path":"/","ua":"scanner/1.0","action_id":"x","body":"[\"$1:a:a\"]","body_size":10,"exploit":true,"command":""}
+{"ts":"2026-06-01T10:08:02.300000+00:00","ip":"203.0.113.91","status":500,"method":"POST","path":"/?q=1","ua":"python-requests/2.32","action_id":"x","body":"{\"marker\":\"$1:inert:ref\",\"note\":\"execSync('id')\"}","body_size":49,"exploit":true,"command":"id"}
+{"ts":"2026-06-01T10:08:03.400000+00:00","ip":"203.0.113.91","status":404,"method":"POST","path":"/","ua":"python-requests/2.32","action_id":"x","body":"[]","body_size":2,"exploit":false,"command":""}

@@ -23,7 +23,7 @@ const OPTIONAL_COLUMNS = [
   { key: 'password', label: 'Password', className: 'max-w-[220px] truncate' },
   { key: 'path', label: 'Path', className: 'max-w-[220px] truncate' },
   { key: 'user-agent', label: 'User-Agent', className: 'max-w-[220px] truncate' },
-  { key: 'cve', label: 'CVE', className: 'text-verdict-malicious font-semibold' },
+  { key: 'cve', label: 'CVE', className: 'text-verdict-malicious font-semibold whitespace-nowrap' },
 ]
 
 
@@ -226,7 +226,9 @@ export default function Search() {
                             : <Highlight text={r[c.key]} terms={terms} />}
                         </td>
                       ))}
-                      <td className="px-3 py-2 text-text-primary break-all"><Highlight text={r.action} terms={terms} /></td>
+                      <td className="px-3 py-2 text-text-primary min-w-[240px]">
+                        <div className="line-clamp-4 break-all"><Highlight text={r.action} terms={terms} /></div>
+                      </td>
                     </tr>
                     {expanded === i && (
                       <tr className="border-b border-border/30 bg-surface-tertiary/30">

@@ -104,8 +104,9 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 | `mqtt` | 1883 | MQTT broker | Subscriptions, publishes |
 | `cve-2026-24061` | 23 | Telnet `-f root` authentication bypass, root shell | Exploitation, root commands |
 | `cve-2021-41773` | 8080 | Apache 2.4.49 path traversal and CGI command execution | Traversal attempts, file disclosure, command execution |
+| `cve-2025-55182` | 80 | React2Shell: Next.js decoy, commands run in an isolated container | Exploitation attempts, command execution |
 
-`telnet` and `cve-2026-24061` both listen on port 23: enable one or the other. Modules that hand out a shell (`ssh`, `telnet`, both CVE decoys) run on an isolated network without outbound access.
+`telnet` and `cve-2026-24061` both listen on port 23, `http` and `cve-2025-55182` on port 80: enable one or the other. Modules that hand out a shell (`ssh`, `telnet`) and the CVE decoys run on an isolated network without outbound access.
 
 ---
 
@@ -138,9 +139,11 @@ cd Melissae/sensor/ && chmod +x melissae-sensor.sh
 ```
 ```text
 sensor:? [0 active] > install https://<manager-ip>:8443 <token> <pin>
-sensor:my-sensor [0 active] > enable <module>
+sensor:my-sensor [0 active] > enable <module>...
 sensor:my-sensor [0 active] > start
 ```
+
+> No module is enabled on a new sensor: see them with `list`, then enable the ones you want, for example `enable ssh ftp telnet`.
 
 > The SSH, Telnet and FTP decoys record the passwords tried by attackers. To stop recording them, add `RECORD_PASSWORDS=no` to `sensor/.env` and run `start` again. Usernames are still recorded. Passwords never appear in the read-only API, STIX exports or Inspektor.
 

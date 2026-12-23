@@ -135,6 +135,7 @@ MLS018:
     - {protocol: http, action: id, kind: command, status: 200, cve: CVE-2021-41773}
   ignore:
     - {protocol: http, action: POST, path: /cgi-bin/.%2e/.%2e/bin/sh, status: 200, cve: CVE-2021-41773}
+    - {protocol: http, action: id, kind: command, status: 500, cve: CVE-2025-55182}
     - {protocol: ssh, action: id, kind: command, user: user}
 
 MLS019:
@@ -174,3 +175,17 @@ MLS023:
   ignore:
     - {protocol: http, action: GET, path: "/?id=1", status: 200}
     - {protocol: http, action: echo outfile, kind: command, cve: CVE-2021-41773}
+
+MLS024:
+  match:
+    - {protocol: http, action: POST, path: /, status: 500, cve: CVE-2025-55182}
+  ignore:
+    - {protocol: http, action: POST, path: /, status: 404}
+    - {protocol: http, action: id, kind: command, status: 500, cve: CVE-2025-55182}
+
+MLS025:
+  match:
+    - {protocol: http, action: id, kind: command, status: 500, cve: CVE-2025-55182}
+  ignore:
+    - {protocol: http, action: POST, path: /, status: 500, cve: CVE-2025-55182}
+    - {protocol: http, action: id, kind: command, status: 200, cve: CVE-2021-41773}

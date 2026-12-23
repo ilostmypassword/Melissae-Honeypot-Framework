@@ -1,0 +1,17 @@
+id: MLS025
+name: Command execution through React2Shell
+description: >
+  A CVE-2025-55182 (React2Shell) payload carries a system command or
+  server-side JavaScript. The honeypot runs the system commands in its
+  sandbox: this is hands-on remote code execution, usually a botnet dropper
+  or a cryptominer.
+severity: critical
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: 'cve:CVE-2025-55182 AND kind:command'
+group_by: ip
+threshold: 1
+score: 85
+tags: [exploitation, cve, http, react2shell, execution, post-compromise]
+mitre: [T1190, T1059]

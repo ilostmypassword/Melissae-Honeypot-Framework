@@ -21,8 +21,10 @@ architecture:
 unsolicited and suspicious: **Web** (Nginx/Apache), **SSH**, **FTP**,
 **Telnet**, **Modbus/ICS**, **MQTT**, plus **CVE-specific modules** that
 reproduce real vulnerabilities to catch targeted exploitation:
-`CVE-2026-24061` (Telnet auth-bypass) and `CVE-2021-41773` / `CVE-2021-42013`
-(Apache 2.4.49 path traversal leading to CGI command execution, port 8080).
+`CVE-2026-24061` (Telnet auth-bypass), `CVE-2021-41773` / `CVE-2021-42013`
+(Apache 2.4.49 path traversal leading to CGI command execution, port 8080) and
+`CVE-2025-55182` (React2Shell, Next.js Server Actions leading to command
+execution, port 80).
 
 # Data model
 
@@ -122,6 +124,8 @@ detection rules (id · what it catches · score · severity · MITRE):
 | MLS021 | Offensive framework tooling dropped (AdaptixC2, vshell, Sliver, beacons, fscan, GodPotato, Chisel, Ligolo, frp, Stowaway) | 85 | critical | T1105, T1219, T1572, T1046 |
 | MLS022 | LLM API reached from a honeypot shell (DeepSeek, Zhipu, xAI, Anthropic, OpenAI, Gemini, OpenRouter, xcai.pro) | 50 | high | T1102, T1496 |
 | MLS023 | SQL injection towards command execution (general_log poisoning, OUTFILE, xp_cmdshell, sys_exec, WAITFOR DELAY) | 45 | high | T1190, T1505.003 |
+| MLS024 | React2Shell exploitation attempt (CVE-2025-55182): forged Server Action payload | 50 | high | T1190 |
+| MLS025 | Command execution through React2Shell (CVE-2025-55182) | 85 | critical | T1190, T1059 |
 
 **Campaign boost:** when another member of an IP's campaign scored malicious
 (≥ 70 from rules alone), the IP gets a fixed boost (20 by default) on top of its

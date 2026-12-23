@@ -126,6 +126,9 @@ PATTERNS = {
             r' "(?P<request>(?:[^"\\]|\\.)*)" "(?P<ua>(?:[^"\\]|\\.)*)" "(?P<body>(?:[^"\\]|\\.)*)"$'
         )
     },
+    'http_cve_2025_55182': {
+        'source': 'nextjs/access.log',
+    },
     'telnet_cve_2026_24061_commands': {
         'source': 'telnetd/commands.log',
         'pattern': re.compile(r'(?P<date>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \| (?P<ip>\d+\.\d+\.\d+\.\d+) \| (?P<user>\S+) \| (?P<command>.+)')
@@ -899,6 +902,28 @@ def parse_http_cve_2021_41773(logs_dir: str, file_states: Dict) -> List[Dict]:
     return logs
 
 
+def parse_http_cve_2025_55182(logs_dir: str, file_states: Dict) -> List[Dict]:
+    logs = []
+    source = os.path.join(logs_dir, PATTERNS['http_cve_2025_55182']['source'])
+    for line in read_new_lines(source, file_states):
+        try:
+            event = json.loads(line)
+            dt = datetime.fromisoformat(event['ts'])
+            ip, status = str(event['ip']), int(event['status'])
+            method, path = str(event['method']), str(event['path'])
+            user_agent = str(event.get('ua') or '')
+            command = '\n'.join(ln.strip() for ln in str(event.get('command') or '').splitlines() if ln.strip())
+        except (ValueError, TypeError, KeyError, RecursionError):
+            continue
+        cve = 'CVE-2025-55182' if event.get('exploit') is True else None
+        logs.append(create_entry('http', dt, ip, method, path=path, user_agent=user_agent or None,
+                                 cve=cve, status=status))
+        if cve and command:
+            logs.append(create_entry('http', dt, ip, command.replace('\n', ' ; '), user='nextjs', cve=cve,
+                                     kind='command', status=status))
+    return logs
+
+
 MODULE_PARSERS = {
     'ssh':             [parse_ssh_auth, parse_ssh_commands],
     'ftp':             [parse_ftp],
@@ -908,6 +933,7 @@ MODULE_PARSERS = {
     'telnet':          [parse_telnet, parse_telnet_commands],
     'cve-2026-24061':  [parse_telnet_cve, parse_telnet_cve_commands],
     'cve-2021-41773':  [parse_http_cve_2021_41773],
+    'cve-2025-55182':  [parse_http_cve_2025_55182],
 }
 
 _IDENTITY_FIELDS = ('protocol', 'timestamp', 'ip', 'port', 'action', 'path', 'user', 'user-agent')
