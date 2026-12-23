@@ -154,10 +154,10 @@ For large changes, open an issue first to align on the approach.
 
 ## Pull Request Process
 
-1. Fork the repository and branch off `v2.12`, named after the type and issue: `feat/54-pdf-report`, `fix/61-sensor-enroll`, `doc/57-contributing`.
+1. Fork the repository and branch off `v2.13`, named after the type and issue: `feat/54-pdf-report`, `fix/61-sensor-enroll`, `doc/57-contributing`.
 2. Keep commits small and focused, with a short imperative message that references the issue, e.g. `Improve PDF report formatting (#54)`.
 3. Run `./tests/run.sh`, then test end-to-end: install, enroll a sensor, enable the module, check the dashboard.
-4. Open a PR against `v2.12` that includes:
+4. Open a PR against `v2.13` that includes:
    - what changed and the linked issue (`Closes #<number>`)
    - for modules: the protocol/port used and a sample log entry
    - for UI changes: a screenshot
