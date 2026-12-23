@@ -302,6 +302,42 @@ services:
     networks:
       - melissae_shells
 
+  melissae_cve_2025_55182:
+    build:
+      context: ../modules/cve/CVE-2025-55182
+      dockerfile: Dockerfile
+    container_name: melissae_cve_2025_55182
+    depends_on:
+      - melissae_guard
+    restart: unless-stopped
+    logging: *bounded-logs
+    hostname: ${SHELL_HOSTNAME:?missing sensor persona, start the modules with melissae-sensor.sh}
+    environment:
+      - DECOY_BRAND=${WEB_BRAND:?missing sensor persona, start the modules with melissae-sensor.sh}
+    ports:
+      - "80:80"
+    volumes:
+      - ./logs/nextjs:/var/lib/private/nextjs
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - SETUID
+      - SETGID
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m,nr_inodes=4096
+      - /home/nextjs:rw,noexec,nosuid,size=8m,nr_inodes=1024,uid=1001,gid=1001,mode=755
+    shm_size: 8m
+    pids_limit: 256
+    mem_limit: 256m
+    cpus: 0.5
+    networks:
+      - melissae_shells
+
 networks:
   melissae_shells:
     driver: bridge

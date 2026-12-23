@@ -50,3 +50,10 @@ cve-2021-41773:
   - {timestamp: "2026-06-01T10:07:02.387567Z", protocol: http, ip: 203.0.113.80, action: POST, path: "/cgi-bin/.%2e/.%2e/.%2e/.%2e/bin/sh", user-agent: curl/8.5.0, status: 200, cve: CVE-2021-41773}
   - {timestamp: "2026-06-01T10:07:02.387567Z", protocol: http, ip: 203.0.113.80, action: id, user: daemon, kind: command, status: 200, cve: CVE-2021-41773}
   - {timestamp: "2026-06-01T10:07:03.387567Z", protocol: http, ip: 203.0.113.81, action: GET, path: "/cgi-bin/%%32%65%%32%65/%%32%65%%32%65/etc/passwd", status: 404, cve: CVE-2021-42013}
+
+cve-2025-55182:
+  - {timestamp: "2026-06-01T10:08:00.100000Z", protocol: http, ip: 198.51.100.90, action: GET, path: /, user-agent: Mozilla/5.0, status: 200}
+  - {timestamp: "2026-06-01T10:08:01.200000Z", protocol: http, ip: 203.0.113.90, action: POST, path: /, user-agent: scanner/1.0, status: 500, cve: CVE-2025-55182}
+  - {timestamp: "2026-06-01T10:08:02.300000Z", protocol: http, ip: 203.0.113.91, action: POST, path: "/?q=1", user-agent: python-requests/2.32, status: 500, cve: CVE-2025-55182}
+  - {timestamp: "2026-06-01T10:08:02.300000Z", protocol: http, ip: 203.0.113.91, action: id, user: nextjs, kind: command, status: 500, cve: CVE-2025-55182}
+  - {timestamp: "2026-06-01T10:08:03.400000Z", protocol: http, ip: 203.0.113.91, action: POST, path: /, user-agent: python-requests/2.32, status: 404}

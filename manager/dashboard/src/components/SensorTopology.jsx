@@ -31,7 +31,7 @@ const FIT_PADDING = 24
 
 function moduleProtocol(name) {
   const n = String(name || '').toLowerCase()
-  if (n.includes('2021_41773') || n.includes('2021-41773')) return 'http'
+  if (/2021[_-]41773|2025[_-]55182/.test(n)) return 'http'
   if (n.includes('cve'))    return 'telnet'
   if (n.includes('ssh'))    return 'ssh'
   if (n.includes('telnet')) return 'telnet'

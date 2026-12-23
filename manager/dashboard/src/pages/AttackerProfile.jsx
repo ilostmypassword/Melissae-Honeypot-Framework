@@ -611,10 +611,12 @@ function RecentEvents({ events, total, onSearch }) {
                 <td className="px-2 py-1.5 font-mono text-text-muted whitespace-nowrap">{e.sensor_id || ''}</td>
                 <td className="px-2 py-1.5 font-mono text-text-secondary max-w-[220px] truncate" title={e.user}>{e.user || ''}</td>
                 {withPasswords && <td className="px-2 py-1.5 font-mono text-text-secondary max-w-[220px] truncate" title={e.password}><Password value={e.password} /></td>}
-                <td className="px-2 py-1.5 pr-5 text-text-primary break-all">
-                  {e.action}
-                  {e.path && <span className="text-text-muted"> {e.path}</span>}
-                  {e.cve && <span className="ml-1.5 text-verdict-malicious font-semibold">{e.cve}</span>}
+                <td className="px-2 py-1.5 pr-5 text-text-primary min-w-[240px]">
+                  <span className="line-clamp-4 break-all" title={e.action?.length > 160 ? e.action : undefined}>
+                    {e.cve && <span className="float-right ml-1.5 text-verdict-malicious font-semibold">{e.cve}</span>}
+                    {e.action}
+                    {e.path && <span className="text-text-muted"> {e.path}</span>}
+                  </span>
                 </td>
               </tr>
             ))}
