@@ -1,24 +1,48 @@
-
 # shellcheck shell=bash
-if [[ $- == *i* ]] && [ -z "${__audit_from+x}" ]; then
+if [ -z "${__audit_from+x}" ]; then
     __audit_from=${SSH_CLIENT%% *}
     [ -n "$__audit_from" ] || __audit_from=$(LC_ALL=C who -m 2>/dev/null | sed -n 's/.*(\(.*\)).*/\1/p')
     __audit_user=$(id -un 2>/dev/null)
     __audit_last=
+    # An interactive sh, which is bash in the decoys, reads this file through ENV
+    export ENV=/etc/bash.bashrc
+    __audit_log() {
+        local cmd=${1//$'\r'/ }
+        cmd=${cmd//$'\n'/; }
+        [ -z "${cmd// /}" ] || /usr/bin/logger -S 8000 -p local6.info -t bash -- \
+            "${__audit_from:-unknown} | ${__audit_user:-unknown} | $cmd" 2>/dev/null
+    }
+    # Called before each command, so that a command still running when the session
+    # ends is recorded, and before each prompt for what the DEBUG trap does not see
     __audit_cmd() {
-        local entry num cmd
+        local entry
+        [[ ${FUNCNAME[1]-} != __audit_* && $1 != __audit_* ]] || return 0
+        # A line read from a startup file is not a command of the visitor
+        if [[ ! -o history ]]; then
+            [[ -z $1 || ${BASH_SOURCE[1]-} == /* ]] || __audit_log "$1"
+            return 0
+        fi
         HISTCONTROL=; HISTIGNORE=
         entry=$(HISTTIMEFORMAT='' builtin history 1)
-        if [[ $entry =~ ^\ *([0-9]+)\*?\ +(.*)$ ]]; then
-            num=${BASH_REMATCH[1]}; cmd=${BASH_REMATCH[2]}
-        else
-            num=0; cmd=
+        [ "$entry" != "$__audit_last" ] || return 0
+        __audit_last=$entry
+        if [[ ${BASH_SOURCE[1]-} != /* && $entry =~ ^\ *[0-9]+\*?\ +(.*)$ ]]; then
+            __audit_log "${BASH_REMATCH[1]}"
         fi
-        if [ -z "$__audit_last" ]; then __audit_last=$num; return; fi
-        [ "$num" != "$__audit_last" ] || return
-        __audit_last=$num
-        cmd=${cmd//$'\n'/ }; cmd=${cmd//$'\r'/ }
-        [ -n "$cmd" ] && logger -p local6.info -t bash -- "${__audit_from:-unknown} | ${__audit_user:-unknown} | $cmd"
     }
-    PROMPT_COMMAND="__audit_cmd${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
+    __audit_start() {
+        PROMPT_COMMAND=${PROMPT_COMMAND/__audit_start/__audit_cmd ''}
+        # The history file has just been loaded: its last line is not a new command
+        __audit_last=$(HISTTIMEFORMAT='' builtin history 1)
+        [ "${0##*/}" != sh ] || PS1='\$ '
+        trap '__audit_cmd "$BASH_COMMAND"' DEBUG
+    }
+    if [[ $- == *i* ]]; then
+        PROMPT_COMMAND="__audit_start${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
+    elif [ -n "${BASH_EXECUTION_STRING:-}" ]; then
+        __audit_log "$BASH_EXECUTION_STRING"
+    elif shopt -q login_shell; then
+        set -o history -o functrace
+        __audit_start
+    fi
 fi

@@ -33,8 +33,13 @@ RUN sed -i 's/PermitRootLogin prohibit-password/PermitRootLogin no/' /etc/ssh/ss
     echo "Port 22" >> /etc/ssh/sshd_config && \
     echo "UseDNS no" >> /etc/ssh/sshd_config
 
+# The default (10:30:100) drops connections at random as soon as ten are open,
+# which loses attempts of a brute force and lets one client keep the others out
+RUN printf 'MaxStartups 60:30:100\nPerSourceMaxStartups 40\nLoginGraceTime 60\n' >> /etc/ssh/sshd_config
+
 # High-precision ISO timestamps: the sensor parser dedupes on the timestamp, so
 # second-precision traditional syslog format collapses brute-force bursts into
+# a single event
 RUN sed -i '/imklog/s/^/#/' /etc/rsyslog.conf && \
     sed -i '/^\$ActionFileDefaultTemplate/s/^/#/' /etc/rsyslog.conf && \
     sed -i 's/^module(load="imuxsock").*/module(load="imuxsock" SysSock.Annotate="on" SysSock.ParseTrusted="on")/' /etc/rsyslog.conf && \
@@ -43,7 +48,9 @@ RUN sed -i '/imklog/s/^/#/' /etc/rsyslog.conf && \
 COPY modules/shell/rsyslog-audit.conf /etc/rsyslog.d/10-audit.conf
 COPY modules/shell/bash-audit.sh /tmp/bash-audit.sh
 RUN sed -i 's/__AUTH_LOG__/sshd.log/' /etc/rsyslog.d/10-audit.conf && \
-    cat /tmp/bash-audit.sh >> /etc/bash.bashrc && rm -f /tmp/bash-audit.sh && \
+    cat /tmp/bash-audit.sh /etc/bash.bashrc > /tmp/bashrc && cat /tmp/bashrc > /etc/bash.bashrc && \
+    rm -f /tmp/bash-audit.sh /tmp/bashrc && ln -sf bash /bin/sh && \
+    echo '[ -z "${BASH_VERSION-}" ] || [ -n "${PS1-}" ] || . /etc/bash.bashrc' >> /etc/profile && \
     rsyslogd -N1 -f /etc/rsyslog.conf
 
 COPY --from=sshd /sshd /usr/sbin/sshd

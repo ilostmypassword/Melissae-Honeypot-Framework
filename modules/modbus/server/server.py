@@ -3,8 +3,11 @@ import asyncio
 import os
 import logging
 import random
+import signal
 import string
 import struct
+import sys
+from collections import Counter
 from typing import Dict
 
 LOG_FILE = os.environ.get('MODBUS_LOG_FILE', '/host-logs/modbus/modbus.log')
@@ -100,7 +103,8 @@ MAX_READ_REGISTERS = 125
 MAX_WRITE_COILS = 1968
 MAX_WRITE_REGISTERS = 123
 IDLE_TIMEOUT = 120
-MAX_CONNECTIONS = 64
+MAX_CONNECTIONS = 512
+MAX_CONNECTIONS_PER_IP = 32
 
 ILLEGAL_FUNCTION = 0x01
 ILLEGAL_DATA_ADDRESS = 0x02
@@ -254,7 +258,7 @@ class ModbusTCPServer:
     def __init__(self, honeypot: ModbusHoneypot):
         self.honeypot = honeypot
         self.device = ModbusDevice(honeypot)
-        self.connections = 0
+        self.connections = Counter()
 
     def process_frame(self, client_ip: str, frame: bytes) -> bytes:
         tid, _pid, _length, unit = struct.unpack('>HHHB', frame[:MBAP_HEADER_LEN])
@@ -279,10 +283,11 @@ class ModbusTCPServer:
         addr = writer.get_extra_info('peername')
         client_ip = addr[0] if addr else "unknown"
 
-        if self.connections >= MAX_CONNECTIONS:
+        if self.connections.total() >= MAX_CONNECTIONS or self.connections[client_ip] >= MAX_CONNECTIONS_PER_IP:
+            connection_logger.log_connection(client_ip, "Connection refused - Too many connections")
             writer.close()
             return
-        self.connections += 1
+        self.connections[client_ip] += 1
         connection_logger.log_connection(client_ip, "Connection established")
 
         buffer = b''
@@ -309,7 +314,9 @@ class ModbusTCPServer:
         except (ConnectionError, OSError) as e:
             connection_logger.log_connection(client_ip, f"Connection error: {e.__class__.__name__}")
         finally:
-            self.connections -= 1
+            self.connections[client_ip] -= 1
+            if not self.connections[client_ip]:
+                del self.connections[client_ip]
             connection_logger.log_connection(client_ip, "Connection closed")
             writer.close()
             try:
@@ -335,8 +342,9 @@ async def run_server(honeypot: ModbusHoneypot):
         await server.serve_forever()
 
 if __name__ == "__main__":
-    import sys
-    
+    # As PID 1 of the container, Python ignores SIGTERM unless it is handled
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+
     device_profile = sys.argv[1] if len(sys.argv) > 1 else "siemens"
     if device_profile not in ["siemens", "schneider"]:
         device_profile = "siemens"

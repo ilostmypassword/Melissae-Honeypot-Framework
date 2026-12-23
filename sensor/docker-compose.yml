@@ -221,7 +221,7 @@ services:
       - /var/tmp:rw,exec,nosuid,nodev,mode=1777,size=16m,nr_inodes=4096
       - /run/lock:rw,noexec,nosuid,nodev,mode=1777,size=4m,nr_inodes=1024
     shm_size: 16m
-    pids_limit: 256
+    pids_limit: 512
     mem_limit: 256m
     cpus: 0.5
 
