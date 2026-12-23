@@ -221,7 +221,7 @@ def create_entry(protocol: str, dt: datetime, ip: str, action: str,
     else:
         dt = dt.replace(tzinfo=timezone.utc)
     timestamp = dt.isoformat(timespec='microseconds').replace('+00:00', 'Z')
-    action, path, user_agent, user = (v[:MAX_FIELD_LEN] if isinstance(v, str) else v
+    action, path, user_agent, user = (escape_unprintable(v)[:MAX_FIELD_LEN] if isinstance(v, str) else v
                                       for v in (action, path, user_agent, user))
     entry = {
         "protocol": protocol,
