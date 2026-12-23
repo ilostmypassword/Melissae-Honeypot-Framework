@@ -365,7 +365,8 @@ get_prompt() {
     local running_count sensor_id
     running_count=$(get_running_count 2>/dev/null || echo "?")
     sensor_id=$(get_sensor_id)
-    echo -e "${BOLD}${CYAN}sensor:${sensor_id}${RESET} ${DIM}[${running_count} active]${RESET} ${CYAN}>${RESET} "
+    # \x01 and \x02 keep the colors out of the line width: without them long commands are drawn over each other
+    echo -e "\x01${BOLD}${CYAN}\x02sensor:${sensor_id}\x01${RESET}\x02 \x01${DIM}\x02[${running_count} active]\x01${RESET}\x02 \x01${CYAN}\x02>\x01${RESET}\x02 "
 }
 
 MODULE_REGISTRY=(
@@ -440,7 +441,7 @@ cmd_help() {
     echo -e "  ${CYAN}status${RESET}                       Show all containers + daemon status"
     echo -e "  ${CYAN}start${RESET} [module|all]            Start honeypots + sensor daemon"
     echo -e "  ${CYAN}stop${RESET} [module|all]             Stop modules"
-    echo -e "  ${CYAN}restart${RESET}                      Restart all services"
+    echo -e "  ${CYAN}restart${RESET} [module|all]          Restart modules"
     echo -e "  ${CYAN}build${RESET}                        Rebuild containers"
     echo -e "  ${CYAN}update${RESET}                       Stop, git pull, rebuild, prompt to restart"
     echo
@@ -721,8 +722,11 @@ configure_admin_ssh_port() {
     fi
 }
 
+# After a reboot the PID may belong to another program
 _nohup_daemon_running() {
-    [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null
+    local pid
+    [ -f "$PID_FILE" ] && pid=$(cat "$PID_FILE") && [[ "$pid" =~ ^[0-9]+$ ]] \
+        && kill -0 "$pid" 2>/dev/null && grep -qa sensor_daemon.py "/proc/$pid/cmdline" 2>/dev/null
 }
 
 _unit_daemon_running() {
@@ -760,7 +764,7 @@ start_daemon() {
         install_systemd_units
     fi
     if _sensor_unit_installed; then
-        if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+        if _nohup_daemon_running; then
             kill "$(cat "$PID_FILE")" 2>/dev/null
             sleep 2
         fi
@@ -925,11 +929,14 @@ cmd_disable() {
     fi
     sed -i "/^  $name:/,/enabled:/{s/enabled: true/enabled: false/}" "$CONFIG_FILE"
     success "Module '$name' disabled"
+    if _mod_running "$(_mod_field "$name" 1)" 2>/dev/null; then
+        warn "It is still running and its events are no longer collected: run 'stop $name'"
+    fi
 }
 
 cmd_start() {
     if ! ensure_compose_cmd; then return 1; fi
-    local target="${1:-all}" up_rc=0
+    local target="${1:-all}" up_rc=0 daemon_rc=0
 
     if [ "$target" = "all" ]; then
         if ! _detect_conflicts; then
@@ -962,7 +969,7 @@ cmd_start() {
         info "Starting ${#services[@]} enabled services..."
         "${compose_cmd[@]}" up --detach --quiet-pull "${services[@]}" 2>&1 || up_rc=$?
         docker network rm sensor_cve_isolated >/dev/null 2>&1 || true
-        start_daemon
+        start_daemon || daemon_rc=1
     else
         local service
         service=$(_mod_field "$target" 1 2>/dev/null)
@@ -992,6 +999,10 @@ cmd_start() {
         error "Some services failed to start: check the error above and 'status'"
         return 1
     fi
+    if [ "$daemon_rc" != 0 ]; then
+        error "The honeypots run, but no event is sent to the manager until the daemon starts"
+        return 1
+    fi
     success "Services started"
 }
 
@@ -1011,12 +1022,12 @@ _ensure_shell_isolation() {
 
 cmd_stop() {
     if ! ensure_compose_cmd; then return 1; fi
-    local target="${1:-all}"
+    local target="${1:-all}" rc=0
 
     if [ "$target" = "all" ]; then
         stop_daemon
         info "Stopping honeypot containers..."
-        "${compose_cmd[@]}" stop 2>/dev/null
+        "${compose_cmd[@]}" stop || rc=$?
     else
         local service
         service=$(_mod_field "$target" 1 2>/dev/null)
@@ -1027,16 +1038,20 @@ cmd_stop() {
         fi
         info "Stopping $target..."
         if [ "$target" = "http" ]; then
-            "${compose_cmd[@]}" stop melissae_apache1 melissae_apache2 melissae_proxy 2>/dev/null
+            "${compose_cmd[@]}" stop melissae_apache1 melissae_apache2 melissae_proxy || rc=$?
         else
-            "${compose_cmd[@]}" stop "$service" 2>/dev/null
+            "${compose_cmd[@]}" stop "$service" || rc=$?
         fi
+    fi
+    if [ "$rc" != 0 ]; then
+        error "Some services could not be stopped: check the error above and 'status'"
+        return 1
     fi
     success "Services stopped"
 }
 
 cmd_restart() {
-    cmd_stop && cmd_start
+    cmd_stop "$@" && cmd_start "$@"
 }
 
 cmd_build() {
@@ -1182,6 +1197,12 @@ cmd_test_connection() {
     esac
 }
 
+# The lines hold text sent by attackers: control codes must not reach the terminal
+_print_log() {
+    tail -n "$1" "$2" | LC_ALL=C sed -e 's/\xc2[\x80-\x9f]//g' | tr -d '\000-\011\013-\037\177' \
+        | while IFS= read -r line; do printf '   %b%s%b\n' "$DIM" "$line" "$RESET"; done
+}
+
 cmd_logs() {
     if [ $# -eq 0 ]; then
         warn "Usage: logs <module> [count]"
@@ -1217,9 +1238,7 @@ cmd_logs() {
     echo
     echo -e "${BOLD}${WHITE}   LOGS: $module${RESET} ${DIM}(last $count lines)${RESET}"
     echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
-    tail -n "$count" "$full_path" | while IFS= read -r line; do
-        printf '   %b%s%b\n' "$DIM" "$(printf '%s' "$line" | tr -d '\000-\037\177')" "$RESET"
-    done
+    _print_log "$count" "$full_path"
     echo
 }
 
@@ -1236,9 +1255,7 @@ cmd_daemon_log() {
     echo
     echo -e "${BOLD}${WHITE}   DAEMON LOG${RESET} ${DIM}(last $count lines)${RESET}"
     echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
-    tail -n "$count" "$DAEMON_LOG" | while IFS= read -r line; do
-        printf '   %b%s%b\n' "$DIM" "$(printf '%s' "$line" | tr -d '\000-\037\177')" "$RESET"
-    done
+    _print_log "$count" "$DAEMON_LOG"
     echo
 }
 
@@ -1262,7 +1279,7 @@ cmd_firewall() {
 }
 
 main_loop() {
-    print_banner
+    [ $# -eq 0 ] && print_banner
 
     if [ -t 0 ]; then
         bind 'set show-all-if-ambiguous on' 2>/dev/null
@@ -1270,27 +1287,32 @@ main_loop() {
     fi
 
     while true; do
-        local prompt
-        prompt=$(get_prompt)
+        local args
+        if [ $# -gt 0 ]; then
+            args=("$@")
+        else
+            local prompt
+            prompt=$(get_prompt)
 
-        if ! read -r -e -p "$prompt" input; then
-            echo
-            break
+            if ! read -r -e -p "$prompt" input; then
+                echo
+                break
+            fi
+
+            [ -n "$input" ] && history -s "$input"
+
+            read -ra args <<< "$input"
         fi
-
-        [ -n "$input" ] && history -s "$input"
-
-        read -ra args <<< "$input"
         local cmd=${args[0]:-}
         local params=("${args[@]:1}")
 
         case "$cmd" in
-            ""|"#"*)         continue ;;
+            ""|"#"*)         [ $# -gt 0 ] && return 0; continue ;;
             help|h|\?)       cmd_help ;;
             status|st)       cmd_status ;;
             start)           cmd_start "${params[@]}" ;;
             stop)            cmd_stop "${params[@]}" ;;
-            restart)         cmd_restart ;;
+            restart)         cmd_restart "${params[@]}" ;;
             build)           cmd_build ;;
             update)          cmd_update ;;
             list|ls)         cmd_list ;;
@@ -1307,17 +1329,13 @@ main_loop() {
             banner)          print_banner ;;
             version|ver)     echo -e "${DIM}Melissae Sensor v${VERSION}${RESET}" ;;
             exit|quit|q)     echo -e "${DIM}Goodbye.${RESET}"; break ;;
-            *)               error "Unknown command: $cmd"; echo -e "${DIM}Type 'help' for available commands${RESET}" ;;
+            *)               error "Unknown command: $cmd"; echo -e "${DIM}Type 'help' for available commands${RESET}"; (exit 127) ;;
         esac
+        local status=$?
+        [ $# -gt 0 ] && return "$status"
     done
 }
 _migrate_config
 
-if [ "${1:-}" = "install" ]; then
-    shift
-    cmd_install "$@"
-    exit $?
-fi
-
-main_loop
+main_loop "$@"
 

@@ -335,15 +335,14 @@ def read_new_lines(source: str, file_states: Dict) -> List[str]:
     try:
         stats = os.stat(source)
         size = stats.st_size
-        mtime = stats.st_mtime
         inode = stats.st_ino
         state = file_states.get(source, {})
         offset = state.get('offset', 0)
-        prev_mtime = state.get('mtime', 0)
         prev_inode = state.get('inode', 0)
 
-        # Reset on rotation: inode changed, file shrunk, or mtime went backward
-        if inode != prev_inode or size < offset or mtime < prev_mtime:
+        # Reset on rotation: inode changed or file shrunk. The mtime says nothing:
+        # it also goes backward when the clock of the host is corrected
+        if inode != prev_inode or size < offset:
             offset = 0
             state = {}
 
@@ -382,7 +381,6 @@ def read_new_lines(source: str, file_states: Dict) -> List[str]:
 
         file_states[source] = {
             'offset': new_offset,
-            'mtime': mtime,
             'size': size,
             'inode': inode,
         }
@@ -835,8 +833,8 @@ def parse_telnet_cve_commands(logs_dir: str, file_states: Dict,
                                  kind='command', cve='CVE-2026-24061'))
     return logs
 
-_LOG_ESCAPES = {'"': '"', '\\': '\\', 'n': '\n', 'r': '\r', 't': '\t', 'b': '\b', 'v': '\v'}
-_LOG_ESCAPE_RE = re.compile(r'\\(x[0-9a-fA-F]{2}|.)')
+_LOG_ESCAPES = {b'"': b'"', b'\\': b'\\', b'n': b'\n', b'r': b'\r', b't': b'\t', b'b': b'\b', b'v': b'\v'}
+_LOG_ESCAPE_RE = re.compile(rb'\\(x[0-9a-fA-F]{2}|.)', re.DOTALL)
 _REQUEST_LINE_RE = re.compile(r'^(?P<method>[A-Z]{3,10}) (?P<target>\S+)(?: HTTP/\d(?:\.\d)?)?$')
 _TRAVERSAL_42013_RE = re.compile(r'%%32%65|%%32%45|%252e', re.I)
 _TRAVERSAL_41773_RE = re.compile(r'(?:\.|%2e)%2e|%2e\.', re.I)
@@ -846,10 +844,10 @@ _CGI_HEADER_RE = re.compile(r'^\s*(?:echo(?:\s+-[en]+)?(?:\s+["\']?Content-?Type
 def _unescape(value: str) -> str:
     def repl(m):
         tok = m.group(1)
-        if tok[0] == 'x' and len(tok) == 3:
-            return chr(int(tok[1:], 16))
-        return _LOG_ESCAPES.get(tok, '\\' + tok)
-    return _LOG_ESCAPE_RE.sub(repl, value)
+        if len(tok) == 3:
+            return bytes([int(tok[1:], 16)])
+        return _LOG_ESCAPES.get(tok, b'\\' + tok)
+    return _LOG_ESCAPE_RE.sub(repl, value.encode('utf-8', 'replace')).decode('utf-8', 'backslashreplace')
 
 
 def _http_request(request: str) -> Tuple[str, str]:
