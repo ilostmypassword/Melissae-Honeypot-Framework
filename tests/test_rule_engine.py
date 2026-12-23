@@ -93,6 +93,26 @@ def test_a_complete_query_is_a_rule(tmp_path, query):
     assert rule_engine.read_rules(str(tmp_path))[0]["error"] is None
 
 
+@pytest.mark.parametrize("content, error", [
+    (b"id: X\n\tmql: a\n", "found character '\\t' that cannot start any token, line 2"),
+    (b"id: X\nmql: *nope\n", "found undefined alias 'nope', line 2"),
+    (b"id: \xff\n", "it is not UTF-8 text"), (b"id: \x07\n", "it is not UTF-8 text"),
+    (b"id: 2026-13-45\n", "invalid content"), (b"[" * 5000, "invalid content"),
+])
+def test_an_unreadable_file_says_why(tmp_path, content, error):
+    (tmp_path / "bad.yml").write_bytes(content)
+    assert rule_engine.read_rules(str(tmp_path))[0]["error"] == f"unreadable file: {error}"
+
+
+def test_the_log_of_a_flood_names_the_rule_and_not_its_query(db, now, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(rule_engine, "MAX_LOGS_PER_RUN", 2)
+    rule(tmp_path, "FLOOD", mql="'password:Hunter2'")
+    db["logs"].insert_many([event(i, now - timedelta(minutes=1), password="Hunter2") for i in range(5)])
+    run(tmp_path, now)
+    output = capsys.readouterr().out
+    assert "for FLOOD: only the newest" in output and "Hunter2" not in output
+
+
 @pytest.mark.parametrize("bad", BAD_RULES)
 def test_a_broken_rule_does_not_stop_the_others(client, db, now, tmp_path, monkeypatch, bad):
     import api
@@ -111,3 +131,4 @@ def test_a_broken_rule_does_not_stop_the_others(client, db, now, tmp_path, monke
     for row in shown:
         assert all(isinstance(row[k], str) for k in ("id", "name", "description", "severity", "mql", "source_file"))
         assert row["tags"] in ([], ["5"], ["text"]) and row["mitre"] == []
+        assert str(tmp_path) not in json.dumps(row)
