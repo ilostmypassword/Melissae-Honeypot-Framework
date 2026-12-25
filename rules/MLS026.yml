@@ -1,0 +1,18 @@
+id: MLS026
+name: MCP server discovery
+description: >
+  Handshake or tool listing on the MCP honeypot: the client checks whether an
+  AI tool server is exposed and what it can do. Internet census services do it
+  all day long, so this alone says little about the intent.
+severity: low
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  protocol:mcp AND NOT kind:command
+  AND (action:initialize OR action:tools/list OR action:server/discover)
+group_by: ip
+threshold: 1
+score: 10
+tags: [recon, scan, mcp]
+mitre: [T1595, T1046]

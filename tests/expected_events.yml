@@ -57,3 +57,13 @@ cve-2025-55182:
   - {timestamp: "2026-06-01T10:08:02.300000Z", protocol: http, ip: 203.0.113.91, action: POST, path: "/?q=1", user-agent: python-requests/2.32, status: 500, cve: CVE-2025-55182}
   - {timestamp: "2026-06-01T10:08:02.300000Z", protocol: http, ip: 203.0.113.91, action: id, user: nextjs, kind: command, status: 500, cve: CVE-2025-55182}
   - {timestamp: "2026-06-01T10:08:03.400000Z", protocol: http, ip: 203.0.113.91, action: POST, path: /, user-agent: python-requests/2.32, status: 404}
+
+mcp:
+  - {timestamp: "2026-06-01T10:09:00.100000Z", protocol: mcp, ip: 198.51.100.95, action: initialize, path: /mcp, user-agent: census/1.0, status: 200, client: census 1.0}
+  - {timestamp: "2026-06-01T10:09:01.200000Z", protocol: mcp, ip: 203.0.113.95, action: initialize, path: /mcp, user-agent: python-httpx/0.28.1, status: 200, client: claude-code 2.1.0}
+  - {timestamp: "2026-06-01T10:09:01.300000Z", protocol: mcp, ip: 203.0.113.95, action: notifications/initialized, path: /mcp, user-agent: python-httpx/0.28.1, status: 202, client: claude-code 2.1.0}
+  - {timestamp: "2026-06-01T10:09:01.400000Z", protocol: mcp, ip: 203.0.113.95, action: tools/list, path: /mcp, user-agent: python-httpx/0.28.1, status: 200, client: claude-code 2.1.0}
+  - {timestamp: "2026-06-01T10:09:02.500000Z", protocol: mcp, ip: 203.0.113.95, action: list_servers, path: /mcp, user-agent: python-httpx/0.28.1, kind: command, status: 200, client: claude-code 2.1.0}
+  - {timestamp: "2026-06-01T10:09:03.600000Z", protocol: mcp, ip: 203.0.113.95, action: 'read_file {"path": "inventory.ini"}', path: /mcp, user-agent: python-httpx/0.28.1, kind: command, status: 200, client: claude-code 2.1.0, bait: svc-report}
+  - {timestamp: "2026-06-01T10:09:04.700000Z", protocol: mcp, ip: 198.51.100.95, action: Stream opened, path: /sse, status: 200}
+  - {timestamp: "2026-06-01T10:09:05.800000Z", protocol: http, ip: 198.51.100.96, action: GET, path: /, user-agent: Mozilla/5.0, status: 404}

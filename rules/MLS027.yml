@@ -1,0 +1,16 @@
+id: MLS027
+name: MCP tool called
+description: >
+  A tool of the MCP honeypot was called: reading files, querying the database
+  or listing servers. The client went past discovery and is using the access.
+  The answers are fictitious and nothing is run on the sensor.
+severity: high
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: 'protocol:mcp AND kind:command'
+group_by: ip
+threshold: 1
+score: 50
+tags: [mcp, collection, discovery]
+mitre: [T1190, T1213]

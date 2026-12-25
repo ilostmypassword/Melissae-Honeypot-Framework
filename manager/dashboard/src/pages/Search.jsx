@@ -9,7 +9,7 @@ import { useScope } from '../context/ScopeContext'
 import { formatLogTimestampUTC, formatNumber, mqlTerm, rowLink } from '../utils'
 
 const PAGE_SIZES = [50, 100, 250, 500]
-const FIELDS = ['protocol', 'ip', 'action', 'user', 'password', 'path', 'user-agent', 'status', 'kind', 'cve', 'port', 'date', 'hour', 'sensor']
+const FIELDS = ['protocol', 'ip', 'action', 'user', 'password', 'path', 'user-agent', 'status', 'kind', 'cve', 'client', 'bait', 'port', 'date', 'hour', 'sensor']
 const REFINABLE = new Set([...FIELDS, 'sensor_id'])
 const EXAMPLES = [
   'protocol:ssh AND action:successful AND NOT kind:command',
@@ -23,6 +23,7 @@ const OPTIONAL_COLUMNS = [
   { key: 'password', label: 'Password', className: 'max-w-[220px] truncate' },
   { key: 'path', label: 'Path', className: 'max-w-[220px] truncate' },
   { key: 'user-agent', label: 'User-Agent', className: 'max-w-[220px] truncate' },
+  { key: 'client', label: 'MCP client', className: 'max-w-[220px] truncate' },
   { key: 'cve', label: 'CVE', className: 'text-verdict-malicious font-semibold whitespace-nowrap' },
 ]
 
@@ -158,6 +159,10 @@ export default function Search() {
           </div>
           <p className="text-text-muted">The sensor and period selected in the scope bar also apply.</p>
         </div>
+      )}
+
+      {!loading && result?.notice && (
+        <p role="note" className="text-xs text-verdict-suspicious">{result.notice}</p>
       )}
 
       {logId && (

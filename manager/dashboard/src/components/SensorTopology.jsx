@@ -38,6 +38,7 @@ function moduleProtocol(name) {
   if (n.includes('ftp'))    return 'ftp'
   if (n.includes('modbus')) return 'modbus'
   if (n.includes('mqtt'))   return 'mqtt'
+  if (n.includes('mcp'))    return 'mcp'
   if (n.includes('web') || n.includes('http') || n.includes('apache') || n.includes('nginx')) return 'http'
   return n
 }

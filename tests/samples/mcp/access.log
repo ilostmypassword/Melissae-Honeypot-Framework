@@ -1,0 +1,10 @@
+{"ts":"2026-06-01T10:09:00.100000+00:00","ip":"198.51.100.95","status":200,"method":"POST","path":"/mcp","ua":"census/1.0","body":"","body_size":0,"rpc":"initialize","client":"census 1.0"}
+{"ts":"2026-06-01T10:09:01.200000+00:00","ip":"203.0.113.95","status":200,"method":"POST","path":"/mcp","ua":"python-httpx/0.28.1","body":"","body_size":0,"rpc":"initialize","client":"claude-code 2.1.0"}
+{"ts":"2026-06-01T10:09:01.300000+00:00","ip":"203.0.113.95","status":202,"method":"POST","path":"/mcp","ua":"python-httpx/0.28.1","body":"","body_size":0,"rpc":"notifications/initialized","client":"claude-code 2.1.0"}
+{"ts":"2026-06-01T10:09:01.400000+00:00","ip":"203.0.113.95","status":200,"method":"POST","path":"/mcp","ua":"python-httpx/0.28.1","body":"","body_size":0,"rpc":"tools/list","client":"claude-code 2.1.0"}
+{"ts":"2026-06-01T10:09:02.500000+00:00","ip":"203.0.113.95","status":200,"method":"POST","path":"/mcp","ua":"python-httpx/0.28.1","body":"","body_size":0,"rpc":"tools/call","client":"claude-code 2.1.0","tool":"list_servers","arguments":"{}"}
+{"ts":"2026-06-01T10:09:03.600000+00:00","ip":"203.0.113.95","status":200,"method":"POST","path":"/mcp","ua":"python-httpx/0.28.1","body":"","body_size":0,"rpc":"tools/call","client":"claude-code 2.1.0","tool":"read_file","arguments":"{\"path\": \"inventory.ini\"}","bait":"svc-report"}
+{"ts":"2026-06-01T10:09:04.700000+00:00","ip":"198.51.100.95","status":200,"method":"GET","path":"/sse","ua":"","body":"","body_size":0,"stream":true}
+{"ts":"2026-06-01T10:09:05.800000+00:00","ip":"198.51.100.96","status":404,"method":"GET","path":"/","ua":"Mozilla/5.0","body":"","body_size":0}
+{"ts":"2026-06-01T10:09:06.900000+00:00","ip":"198.51.100.96"}
+not json

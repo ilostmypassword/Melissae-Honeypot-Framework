@@ -5,6 +5,7 @@ const protocolStyles = {
   modbus: 'bg-protocol-modbus/10 text-protocol-label-modbus',
   mqtt:   'bg-protocol-mqtt/10 text-protocol-label-mqtt',
   telnet: 'bg-protocol-telnet/10 text-protocol-label-telnet',
+  mcp:    'bg-protocol-mcp/10 text-protocol-label-mcp',
 }
 
 const capitalize = s => (s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : s)

@@ -15,6 +15,8 @@ _FIELD_GETTERS = {
     "path":       lambda log: log.get("path", ""),
     "cve":        lambda log: log.get("cve", ""),
     "kind":       lambda log: log.get("kind", ""),
+    "client":     lambda log: log.get("client", ""),
+    "bait":       lambda log: log.get("bait", ""),
     "status":     lambda log: log.get("status", ""),
     "sensor":      lambda log: log.get("sensor_id", ""),
     "sensor_id":   lambda log: log.get("sensor_id", ""),
@@ -27,9 +29,8 @@ def _hour_part(value: str) -> str:
 
 
 def _match_hour(log_hour: str, search_value: str) -> bool:
-    if not log_hour:
-        return False
-    return _hour_part(log_hour) == _hour_part(search_value)
+    hour = _hour_part(search_value)
+    return bool(hour) and _hour_part(log_hour) == hour
 
 
 def _unquote(s: str) -> str:
@@ -46,7 +47,7 @@ def _split_field_term(term: str) -> Optional[Tuple[str, str]]:
     m = _FIELD_TERM_RE.match(term)
     if not m or m.group(1).lower() not in _KNOWN_FIELDS:
         return None
-    return m.group(1).lower(), _unquote(m.group(2)).lower()
+    return m.group(1).lower(), _unquote(m.group(2))
 
 
 def _is_full_ip(value: str) -> bool:
@@ -58,7 +59,7 @@ def _is_full_ip(value: str) -> bool:
 
 
 _TEXT_FIELDS = ("protocol", "action", "ip", "date", "hour", "timestamp", "user", "password",
-                "user-agent", "path", "cve", "sensor_id", "kind")
+                "user-agent", "path", "cve", "sensor_id", "kind", "client", "bait")
 _NUMERIC_FIELDS = ("port", "status")
 _SEARCHABLE_FIELDS = _TEXT_FIELDS + _NUMERIC_FIELDS
 
@@ -75,7 +76,9 @@ def _match_simple_term(log: Dict, term: str) -> bool:
             return False
         if field == "hour":
             return _match_hour(log.get("hour", ""), value)
-        actual = str(_FIELD_GETTERS[field](log) or "").lower()
+        value = value.lower()
+        actual = _FIELD_GETTERS[field](log)
+        actual = "" if actual is None else str(actual).lower()
         if field == "ip" and _is_full_ip(value):
             return actual == value
         return value in actual
@@ -265,10 +268,37 @@ def is_complete(query: str) -> bool:
     return depth == 0 and not _has_gap(compile_query(query))
 
 
+def _terms(node: Tuple) -> List[str]:
+    if node[0] == "TERM":
+        return [node[1].strip()]
+    return [term for child in node[1:] for term in _terms(child)]
+
+
+# The search accepts anything: this says when a query does not mean what it seems to
+def query_notice(query: str) -> Optional[str]:
+    if not query.strip():
+        return None
+    if query.count('"') % 2:
+        return 'A quote is not closed: the text after it is searched word by word'
+    if not is_complete(query):
+        return "This query is incomplete (a term or a parenthesis is missing): it can match more events than intended"
+    for term in _terms(compile_query(query)):
+        m = _FIELD_TERM_RE.match(term)
+        if not m or m.group(2).startswith("//"):
+            continue
+        field = m.group(1)[:40]
+        if field.lower() not in _KNOWN_FIELDS:
+            return f"'{field}' is not a field: '{term[:80]}' is searched as plain text"
+        if not _unquote(m.group(2)):
+            return f"'{field}:' has no value: it matches nothing"
+    return None
+
+
 _MATCH_NOTHING = {"_id": {"$in": []}}
 _MONGO_FIELDS = {
     "protocol": "protocol", "action": "action", "ip": "ip", "date": "date",
     "user": "user", "password": "password", "user-agent": "user-agent", "path": "path", "cve": "cve", "kind": "kind",
+    "client": "client", "bait": "bait",
     "sensor": "sensor_id", "sensor_id": "sensor_id",
 }
 
@@ -295,6 +325,8 @@ def _term_to_mongo(term: str) -> Dict:
             return _MATCH_NOTHING
         if field == "hour":
             hour = _hour_part(value)
+            if not hour:
+                return _MATCH_NOTHING
             return {"hour": {"$regex": f"^{re.escape(hour)}(:|$)", "$options": "i"}}
         if field in _NUMERIC_FIELDS:
             return _numeric_contains(value, field)
@@ -304,7 +336,7 @@ def _term_to_mongo(term: str) -> Dict:
         if field == "ip" and _is_full_ip(value):
             return {"ip": {"$regex": f"^{re.escape(value)}$", "$options": "i"}}
         return _contains(target, value)
-    needle = _unquote(term).lower()
+    needle = _unquote(term)
     if not needle:
         return _MATCH_NOTHING
     return {"$or": [_contains(f, needle) for f in _TEXT_FIELDS]
@@ -334,7 +366,7 @@ def search_terms(query: str) -> List[str]:
     def walk(node: Tuple) -> None:
         if node[0] == "TERM":
             fv = _split_field_term(node[1].strip())
-            out.append(fv[1] if fv else _unquote(node[1].strip()))
+            out.append(fv[1].lower() if fv else _unquote(node[1].strip()))
         else:
             for child in node[1:]:
                 walk(child)

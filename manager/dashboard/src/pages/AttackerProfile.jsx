@@ -93,7 +93,7 @@ export default function AttackerProfile() {
   const searchAll = () => navigate(`/search?q=${encodeURIComponent(mqlTerm('ip', data.ip))}&range=all`)
   const tabs = [
     { id: 'overview', label: 'Overview' },
-    { id: 'sessions', label: 'Shell sessions', count: data.sessions.length || null },
+    { id: 'sessions', label: 'Sessions', count: data.sessions.length || null },
     { id: 'events', label: 'Events', count: data.total_events },
     { id: 'indicators', label: 'Indicators', count: indicatorCount || null },
   ]
@@ -136,7 +136,9 @@ export default function AttackerProfile() {
             <ActivityTimeline events={data.events} truncated={data.events_truncated} total={data.total_events} />
           </div>
           <div className="space-y-5 min-w-0">
+            {data.bait?.length > 0 && <BaitPanel bait={data.bait} />}
             {!data.trusted && <AlertsPanel alerts={data.alerts} busy={busy} onTriage={triage} />}
+            {data.agent_clues?.length > 0 && <AgentClues clues={data.agent_clues} />}
             <NoteEditor ip={data.ip} initial={data.note} />
           </div>
         </div>
@@ -314,6 +316,47 @@ function TrustedPanel({ ip, trusted }) {
 }
 
 
+function BaitPanel({ bait }) {
+  return (
+    <Section title="Bait account" subtitle="An account that only the MCP honeypot gives away.">
+      <ul className="space-y-3">
+        {bait.map(b => (
+          <li key={b.user} className="text-xs space-y-1">
+            <Link to={`/search?q=${encodeURIComponent(mqlTerm('bait', b.user))}&range=all`} className="font-mono text-[13px] text-text-primary hover:text-accent-hover break-all" title="Show every address that read or used this account">
+              {b.user}
+            </Link>
+            {b.read_at && <div className="text-text-secondary">Read on the MCP honeypot {formatTimestampUTC(b.read_at)}</div>}
+            {b.used_at && (
+              <div className="text-verdict-malicious">
+                Used to log in ({b.protocols.map(p => p.toUpperCase()).join(', ')}) {formatTimestampUTC(b.used_at)}
+              </div>
+            )}
+            {b.used_at && !b.read_at && <div className="text-text-muted">No read by this address in the logs: another one probably passed it on.</div>}
+          </li>
+        ))}
+      </ul>
+    </Section>
+  )
+}
+
+function AgentClues({ clues }) {
+  return (
+    <Section title="AI agent clues" subtitle="Declared by the client or measured. They prove nothing on their own and do not change the score.">
+      <ul className="divide-y divide-border/40">
+        {clues.map(c => (
+          <li key={`${c.label}:${c.evidence}`} className="py-2.5 first:pt-0 last:pb-0">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="text-[13px] text-text-primary">{c.label}</span>
+              {c.first_seen && <span className="text-[11px] text-text-muted shrink-0" title={formatTimestampUTC(c.first_seen)}>{timeAgo(c.first_seen)}</span>}
+            </div>
+            <div className="text-[11px] text-text-secondary break-words">{c.evidence}</div>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  )
+}
+
 function ScoreBreakdown({ rows, threat, campaign }) {
   const boost = Number(threat.campaign?.boost) > 0 ? Number(threat.campaign.boost) : 0
   const total = rows.reduce((sum, r) => sum + r.contribution, 0) + boost
@@ -439,7 +482,7 @@ function ActivityTimeline({ events, truncated, total }) {
 
 function ShellSessions({ sessions }) {
   if (sessions.length === 0) {
-    return <div className="glass-card"><Empty>This attacker never reached a shell honeypot.</Empty></div>
+    return <div className="glass-card"><Empty>This attacker never ran a command nor called an MCP tool.</Empty></div>
   }
   const firstWithCommands = sessions.findIndex(s => s.commands.length > 0)
   return (
@@ -489,7 +532,7 @@ function SessionCard({ session, defaultOpen }) {
 
   const facts = [
     plural(session.visits, 'visit'),
-    plural(cmds.length, 'command'),
+    plural(cmds.length, session.protocol === 'mcp' ? 'tool call' : 'command'),
     session.failed_logins > 0 && `${formatNumber(session.failed_logins)} failed login${session.failed_logins > 1 ? 's' : ''}`,
   ].filter(Boolean)
 
@@ -555,8 +598,10 @@ function SessionCard({ session, defaultOpen }) {
                 <div className="flex gap-3">
                   <span className="text-text-muted shrink-0 select-none tabular-nums">{timeOfDay(c.timestamp)}</span>
                   <div className="min-w-0 flex-1">
-                    <span className="text-verdict-benign select-none">{c.user || session.users[0] || 'root'}@{c.sensor_id || host}</span>
-                    <span className="text-text-muted select-none">:~$ </span>
+                    <span className="text-verdict-benign select-none">
+                      {session.protocol === 'mcp' ? c.sensor_id || host : `${c.user || session.users[0] || 'root'}@${c.sensor_id || host}`}
+                    </span>
+                    <span className="text-text-muted select-none">{session.protocol === 'mcp' ? ' mcp> ' : ':~$ '}</span>
                     <span className="text-text-primary break-all whitespace-pre-wrap">{c.command}</span>
                     {c.tags.length > 0 && (
                       <span className="ml-2 inline-flex gap-1 align-middle">{c.tags.map(t => <CmdTag key={t} tag={t} />)}</span>

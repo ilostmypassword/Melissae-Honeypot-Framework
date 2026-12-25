@@ -1,8 +1,6 @@
 #!/bin/bash
 set -u
 auth_log="${1:?auth log name}"
-account="${ACCOUNT_NAME:-}"
-secret="${ACCOUNT_SECRET:-}"
 log_gid="${LOG_GID:-}"
 [[ "$log_gid" =~ ^[0-9]+$ ]] || log_gid=0
 
@@ -12,7 +10,9 @@ if [ "$log_gid" -gt 0 ] && [ -w /etc/group ]; then
     fi
 fi
 
-if [ -n "$account" ] && [ -n "$secret" ] && [ -w /etc/passwd ]; then
+add_account() {
+    local account="$1" secret="$2" uid home
+    [ -n "$account" ] && [ -n "$secret" ] && [ -w /etc/passwd ] || return 0
     uid=$(id -u "$account" 2>/dev/null || echo 0)
     if [ "$uid" -gt 0 ] && [ "$uid" -lt 1000 ]; then
         userdel "$account"
@@ -27,7 +27,10 @@ if [ -n "$account" ] && [ -n "$secret" ] && [ -w /etc/passwd ]; then
     if [ -n "$home" ] && [ ! -d "$home" ]; then
         cp -a /etc/skel "$home" && chown -R "$account:$account" "$home" && chmod 0750 "$home"
     fi
-fi
+}
+
+add_account "${ACCOUNT_NAME:-}" "${ACCOUNT_SECRET:-}"
+add_account "${BAIT_NAME:-}" "${BAIT_SECRET:-}"
 
 group=adm
 [ "$log_gid" -gt 0 ] && group="$log_gid"

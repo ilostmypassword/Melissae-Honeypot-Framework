@@ -1,6 +1,6 @@
 import pytest
 
-from mql import MAX_DEPTH, QueryError, _eval, compile_query, search_terms, to_mongo
+from mql import MAX_DEPTH, QueryError, _eval, compile_query, query_notice, search_terms, to_mongo
 
 LOGS = {
     "ssh-failed": {"protocol": "ssh", "action": "Login failed", "user": "root", "ip": "203.0.113.1", "port": 40022,
@@ -94,6 +94,20 @@ def test_rules_and_search_agree(db, query, expected):
     assert {doc["_id"] for doc in db["logs"].find(to_mongo(query), {"_id": 1})} == expected
 
 
+@pytest.mark.parametrize("log, query, expected", [
+    ({"port": 0}, "port:0", True),
+    ({"port": None}, "port:0", False),
+    ({"user": "İstanbul"}, "user:İstanbul", True),
+    ({"user": "İstanbul"}, "İSTANBUL", True),
+    ({"hour": ""}, "hour::", False),
+    ({"hour": "09:00:00"}, "hour::1", False),
+])
+def test_rules_and_search_agree_on_edge_values(db, log, query, expected):
+    assert _eval(compile_query(query), log) is expected
+    db["logs"].insert_one(dict(log))
+    assert (db["logs"].count_documents(to_mongo(query)) == 1) is expected
+
+
 def test_nesting_limit():
     allowed = MAX_DEPTH - 1
     assert compile_query("(" * allowed + "user:root" + ")" * allowed) == ("TERM", "user:root")
@@ -105,3 +119,21 @@ def test_nesting_limit():
 def test_search_terms():
     assert search_terms('protocol:ssh AND (action:"Login failed" OR NOT root)') == ["ssh", "login failed", "root"]
     assert search_terms("") == []
+
+
+@pytest.mark.parametrize("query, part", [
+    ("", None),
+    ("protocol:ssh AND (user:root OR NOT ip:1.2.3.4)", None),
+    ('action:"Login failed" kinsing', None),
+    ("http://198.51.100.7/x.sh", None),
+    ("Protocol:ssh", None),
+    ("a OR", "incomplete"),
+    ("((bad", "incomplete"),
+    ("protocol:ssh AND AND ip:1", "incomplete"),
+    ('user:"root', "quote"),
+    ("protocol:ssh AND protcol:http", "'protcol' is not a field"),
+    ("NOT user:", "'user:' has no value"),
+])
+def test_query_notice(query, part):
+    notice = query_notice(query)
+    assert notice is None if part is None else part in notice

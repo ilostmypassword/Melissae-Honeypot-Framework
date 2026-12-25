@@ -16,6 +16,7 @@ services:
       dockerfile: api/Dockerfile
     container_name: melissae_api
     restart: unless-stopped
+    user: "${API_UID:-1000}:${API_UID:-1000}"
     environment:
       - MONGO_URI=${MONGO_URI_INTERNAL:-mongodb://melissae_mongo:27017}
       - MONGO_DB=melissae

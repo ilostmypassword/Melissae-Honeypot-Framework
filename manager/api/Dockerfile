@@ -16,9 +16,10 @@ COPY scripts/rule_engine.py /app/rule_engine.py
 COPY scripts/trusted_ips.py /app/trusted_ips.py
 COPY scripts/api_tokens.py /app/api_tokens.py
 COPY scripts/changes.py /app/changes.py
+COPY scripts/agent_clues.py /app/agent_clues.py
 COPY inspektor/skill_catalog.py /app/skill_catalog.py
 
-RUN chown -R apiuser:apiuser /app
+RUN chown -R apiuser:apiuser /app && chmod -R a+rX /app
 USER apiuser
 
 EXPOSE 5000

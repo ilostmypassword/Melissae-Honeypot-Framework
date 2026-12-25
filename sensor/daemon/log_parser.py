@@ -129,6 +129,9 @@ PATTERNS = {
     'http_cve_2025_55182': {
         'source': 'nextjs/access.log',
     },
+    'mcp': {
+        'source': 'mcp/access.log',
+    },
     'telnet_cve_2026_24061_commands': {
         'source': 'telnetd/commands.log',
         'pattern': re.compile(r'(?P<date>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \| (?P<ip>\d+\.\d+\.\d+\.\d+) \| (?P<user>\S+) \| (?P<command>.+)')
@@ -215,14 +218,15 @@ def create_entry(protocol: str, dt: datetime, ip: str, action: str,
                  user: Optional[str] = None, cve: Optional[str] = None,
                  port: Optional[int] = None, kind: Optional[str] = None,
                  status: Optional[int] = None,
-                 password: Optional[str] = None) -> Dict:
+                 password: Optional[str] = None, client: Optional[str] = None,
+                 bait: Optional[str] = None) -> Dict:
     if dt.tzinfo is not None:
         dt = dt.astimezone(timezone.utc)
     else:
         dt = dt.replace(tzinfo=timezone.utc)
     timestamp = dt.isoformat(timespec='microseconds').replace('+00:00', 'Z')
-    action, path, user_agent, user = (escape_unprintable(v)[:MAX_FIELD_LEN] if isinstance(v, str) else v
-                                      for v in (action, path, user_agent, user))
+    action, path, user_agent, user, client = (escape_unprintable(v)[:MAX_FIELD_LEN] if isinstance(v, str) else v
+                                              for v in (action, path, user_agent, user, client))
     entry = {
         "protocol": protocol,
         "date": dt.strftime('%Y-%m-%d'),
@@ -247,6 +251,10 @@ def create_entry(protocol: str, dt: datetime, ip: str, action: str,
         entry["kind"] = kind
     if status is not None:
         entry["status"] = status
+    if client:
+        entry["client"] = client
+    if bait:
+        entry["bait"] = bait
     entry["hash"] = compute_uid(entry)
     return entry
 
@@ -474,7 +482,7 @@ def _parse_syslog_ts(raw: str) -> Optional[datetime]:
         if dt - now > timedelta(days=1):
             dt = dt.replace(year=now.year - 1)
         return dt
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
 def _shell_command(line: str, legacy: "re.Pattern") -> Optional[tuple]:
@@ -483,7 +491,7 @@ def _shell_command(line: str, legacy: "re.Pattern") -> Optional[tuple]:
     if match:
         try:
             dt = parse_iso8601_ts(match.group('ts'))
-        except ValueError:
+        except (ValueError, OverflowError):
             return None
         user = match.group('user')
         return dt, match.group('ip'), None if user == 'unknown' else user, match.group('command').strip()
@@ -749,12 +757,15 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
 
     for line in lines:
         line = line.rstrip('\n')
+        dt = _parse_syslog_ts(line.split(' ', 1)[0])
+        if dt is None:
+            continue
         pid_match = TELNET_PID_RE.match(line)
         pid = pid_match.group('pid') if pid_match else None
 
         attempt = TELNET_ATTEMPT_RE.fullmatch(line)
         if attempt:
-            _hold_attempt(pending, logs, pid, 'telnet', parse_iso8601_ts(attempt.group('ts')), attempt)
+            _hold_attempt(pending, logs, pid, 'telnet', dt, attempt)
             continue
 
         rhost_match = TELNET_RHOST_RE.match(line)
@@ -766,7 +777,6 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
         if 'root_login' in p:
             m = p['root_login'].match(line)
             if m:
-                dt = parse_iso8601_ts(m.group('datetime'))
                 ip = m.group('ip') if 'ip' in m.groupdict() else pid_to_ip.get(pid, last_ip)
                 note_shell_login(logins, module, ip, dt)
                 logs.append(create_entry('telnet', dt, ip, 'Root login successful', cve=cve,
@@ -777,7 +787,6 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
             m = p['session_opened'].match(line)
             if m:
                 if m.group('user') != 'root':
-                    dt = parse_iso8601_ts(m.group('datetime'))
                     note_shell_login(logins, module, m.group('ip'), dt)
                     logs.append(create_entry('telnet', dt, m.group('ip'), 'Login successful', cve=cve,
                                              **_take_attempt(pending, pid, m.group('user'))))
@@ -786,7 +795,6 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
         if 'logged_in' in p:
             m = p['logged_in'].match(line)
             if m:
-                dt = parse_iso8601_ts(m.group('datetime'))
                 note_shell_login(logins, module, m.group('ip'), dt)
                 logs.append(create_entry('telnet', dt, m.group('ip'), 'Login successful', cve=cve,
                                          **_take_attempt(pending, pid, m.group('user'))))
@@ -794,7 +802,6 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
 
         m = p['failed_login'].match(line)
         if m:
-            dt = parse_iso8601_ts(m.group('datetime'))
             user = m.group('user') if m.group('user') != 'UNKNOWN' else None
             logs.append(create_entry('telnet', dt, m.group('ip'), 'Login failed',
                                      **_take_attempt(pending, pid, user)))
@@ -924,6 +931,45 @@ def parse_http_cve_2025_55182(logs_dir: str, file_states: Dict) -> List[Dict]:
     return logs
 
 
+def parse_mcp(logs_dir: str, file_states: Dict) -> List[Dict]:
+    logs = []
+    source = os.path.join(logs_dir, PATTERNS['mcp']['source'])
+    for line in read_new_lines(source, file_states):
+        try:
+            event = json.loads(line)
+            dt = datetime.fromisoformat(event['ts'])
+            ip, status = str(event['ip']), int(event['status'])
+            method, path = str(event['method']), str(event['path'])
+            user_agent = str(event.get('ua') or '') or None
+            rpc, tool = str(event.get('rpc') or ''), str(event.get('tool') or '')
+            arguments = str(event.get('arguments') or '{}')
+            client, bait = str(event.get('client') or '') or None, str(event.get('bait') or '') or None
+        except (ValueError, TypeError, KeyError, RecursionError):
+            continue
+        if tool:
+            logs.append(create_entry('mcp', dt, ip, tool if arguments == '{}' else f'{tool} {arguments}', path=path,
+                                     user_agent=user_agent, kind='command', status=status, client=client, bait=bait))
+        elif rpc or event.get('stream') is True:
+            logs.append(create_entry('mcp', dt, ip, rpc or 'Stream opened', path=path, user_agent=user_agent,
+                                     status=status, client=client))
+        else:
+            logs.append(create_entry('http', dt, ip, method, path=path, user_agent=user_agent, status=status))
+    return logs
+
+
+_LOGIN_PROTOCOLS = ('ssh', 'telnet', 'ftp')
+
+
+def tag_bait_logins(logs: List[Dict], bait_user: Optional[str]) -> List[Dict]:
+    for entry in logs:
+        if (bait_user and entry.get('user') == bait_user and entry['protocol'] in _LOGIN_PROTOCOLS
+                and entry['action'].startswith('Login ')):
+            entry['kind'] = 'bait'
+            entry['bait'] = bait_user
+            entry['hash'] = compute_uid(entry)
+    return logs
+
+
 MODULE_PARSERS = {
     'ssh':             [parse_ssh_auth, parse_ssh_commands],
     'ftp':             [parse_ftp],
@@ -934,6 +980,7 @@ MODULE_PARSERS = {
     'cve-2026-24061':  [parse_telnet_cve, parse_telnet_cve_commands],
     'cve-2021-41773':  [parse_http_cve_2021_41773],
     'cve-2025-55182':  [parse_http_cve_2025_55182],
+    'mcp':             [parse_mcp],
 }
 
 _IDENTITY_FIELDS = ('protocol', 'timestamp', 'ip', 'port', 'action', 'path', 'user', 'user-agent')
@@ -951,7 +998,7 @@ def number_identical_events(logs: List[Dict], seen: Dict[str, int]) -> List[Dict
 
 
 def parse_all_modules(logs_dir: str, enabled_modules: Dict[str, str],
-                      state: Dict) -> List[Dict]:
+                      state: Dict, bait_user: Optional[str] = None) -> List[Dict]:
     file_states = state.setdefault('files', {})
     for entry in file_states.values():
         if isinstance(entry, dict):
@@ -979,4 +1026,5 @@ def parse_all_modules(logs_dir: str, enabled_modules: Dict[str, str],
                 all_logs.extend(parser_fn(logs_dir, file_states, *extra_args.get(parser_fn, ())))
             except Exception as e:
                 print(f"[log_parser] {parser_fn.__name__} failed: {e!r}")
+    tag_bait_logins(all_logs, bait_user)
     return number_identical_events(all_logs, state.setdefault('identical_events', {}))

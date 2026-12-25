@@ -456,6 +456,8 @@ def _evaluate_rule(rule: Dict, db, now: datetime, cutoff: datetime,
                     "cve":        log.get("cve"),
                     "status":     log.get("status"),
                     "kind":       log.get("kind"),
+                    "client":     log.get("client"),
+                    "bait":       log.get("bait"),
                     "date":       log.get("date"),
                     "hour":       log.get("hour"),
                     "timestamp":  log.get("timestamp"),
@@ -536,6 +538,7 @@ def _ensure_indexes(db) -> None:
         db["logs"].create_index([("sensor_id", 1), ("timestamp", -1)])
         db["logs"].create_index("protocol")
         db["logs"].create_index("ip")
+        db["logs"].create_index("bait", sparse=True)
         db["alerts"].create_index("ip")
         db["alerts"].create_index("rule_id")
         db["alerts"].create_index("status")

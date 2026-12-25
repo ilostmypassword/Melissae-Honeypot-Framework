@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import re
 import signal
 import socket
 import sqlite3
@@ -14,6 +15,7 @@ import time
 from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
+from typing import Optional
 
 import requests
 import yaml
@@ -30,6 +32,7 @@ log = logging.getLogger('melissae-sensor')
 # Max batches drained per push cycle: 20 × 500 logs / 10s interval ≈ 1000 logs/s
 # sustained, while still yielding regularly to parsing and health reporting.
 MAX_BATCHES_PER_CYCLE = 20
+SENSOR_ENV = Path(__file__).resolve().parent.parent / '.env'
 MAX_BATCH_BYTES = 3 * 1024 * 1024
 
 def utc_now_iso() -> str:
@@ -43,6 +46,13 @@ def enabled_modules_from(config: dict) -> dict:
     return {name: (cfg or {}).get('log_path')
             for name, cfg in (config.get('modules') or {}).items()
             if (cfg or {}).get('enabled', False)}
+
+def read_bait_user(env_path: Path) -> Optional[str]:
+    try:
+        found = re.findall(r"^BAIT_USER=[\"']?([\w-]{1,32})[\"']?\s*$", env_path.read_text(encoding='utf-8'), re.M)
+    except (OSError, UnicodeDecodeError):
+        return None
+    return found[-1] if found else None
 
 def config_mtime(path: Path) -> float:
     try:
@@ -298,6 +308,7 @@ class HealthHandler(BaseHTTPRequestHandler):
     timeout = HEALTH_SOCKET_TIMEOUT
     manager_cn_guessed = False
     config = None
+    enabled_modules = {}
     last_cn_discovery = 0.0
     discovery_lock = threading.Lock()
 
@@ -385,6 +396,11 @@ class HealthHandler(BaseHTTPRequestHandler):
             self._json_response(400, {'error': 'Invalid JSON'})
             return
 
+        own_id = self.__class__.sensor_state.get('sensor_id')
+        if data.get('sensor_id', own_id) != own_id:
+            self._json_response(409, {'error': f"This sensor is '{own_id}'"})
+            return
+
         action = data.get('action', '')
         module = data.get('module', 'all')
 
@@ -450,7 +466,10 @@ class HealthHandler(BaseHTTPRequestHandler):
         known = present - NOT_DECOYS
 
         if module == 'all':
-            targets = list(known)
+            wanted = set()
+            for name in self.__class__.enabled_modules:
+                wanted |= self._module_containers(name)
+            targets = sorted(known if action == 'stop' else known & wanted)
         else:
             wanted = self._module_containers(module)
             targets = sorted(n for n in known if n in wanted)
@@ -461,6 +480,10 @@ class HealthHandler(BaseHTTPRequestHandler):
         if not targets:
             return {'action': action, 'module': module, 'success': True,
                     'output': 'No matching containers'}
+
+        warning = None
+        if action != 'stop' and module != 'all' and module not in self.__class__.enabled_modules:
+            warning = f"Module '{module}' is disabled on this sensor: its events are not collected"
 
         if action in ('start', 'restart') and GUARD_CONTAINER in present:
             subprocess.run(['docker', 'start', GUARD_CONTAINER], capture_output=True, text=True, timeout=30)
@@ -480,6 +503,7 @@ class HealthHandler(BaseHTTPRequestHandler):
             'module': module,
             'success': proc.returncode == 0,
             'output': (proc.stdout + proc.stderr).strip()[-500:],
+            **({'warning': warning} if warning else {}),
         }
 
     def _json_response(self, code: int, data: dict):
@@ -679,13 +703,14 @@ def main():
         'sensor_id': sensor_id,
         'status': 'healthy',
         'uptime_seconds': 0,
-        'version': '2.14',
+        'version': '2.15',
         'modules': [],
         'buffer': {'pending_logs': 0, 'oldest_pending': None},
         'last_push': None,
         'last_push_status': None,
     }
 
+    HealthHandler.enabled_modules = enabled_modules
     health_server = start_health_server(config, sensor_state)
 
     running = True
@@ -708,13 +733,13 @@ def main():
                 reloaded = enabled_modules_from(load_config(str(config_path)) or {})
                 if reloaded != enabled_modules:
                     log.info(f"Config changed — enabled modules: {', '.join(sorted(reloaded)) or 'none'}")
-                    enabled_modules = reloaded
+                    enabled_modules = HealthHandler.enabled_modules = reloaded
             except (OSError, yaml.YAMLError, AttributeError) as e:
                 log.warning(f"Config reload failed, keeping current modules: {e}")
 
         backlog = False
         try:
-            new_logs = parse_all_modules(logs_dir, enabled_modules, parser_state)
+            new_logs = parse_all_modules(logs_dir, enabled_modules, parser_state, read_bait_user(SENSOR_ENV))
             if new_logs:
                 try:
                     buffer.insert(new_logs)
