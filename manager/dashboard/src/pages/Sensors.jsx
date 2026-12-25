@@ -276,7 +276,7 @@ function InfoCell({ label, value, highlight, danger, good }) {
   return (
     <div className="flex flex-col gap-0.5 min-w-0">
       <span className="text-[11px] text-text-muted font-medium">{label}</span>
-      <span className={`font-mono text-[11px] truncate ${tone}`} title={String(value)}>{value}</span>
+      <span className={`font-mono text-[11px] [overflow-wrap:anywhere] ${tone}`}>{value}</span>
     </div>
   )
 }

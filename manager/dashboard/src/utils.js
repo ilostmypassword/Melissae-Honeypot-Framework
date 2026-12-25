@@ -163,7 +163,7 @@ export function every(fn, ms) {
   }
 }
 
-export const PROTOCOL_COLORS = { ssh: '#3987e5', ftp: '#d95926', http: '#199e70', modbus: '#c98500', mqtt: '#9085e9', telnet: '#d55181' }
+export const PROTOCOL_COLORS = { ssh: '#3987e5', ftp: '#d95926', http: '#199e70', modbus: '#c98500', mqtt: '#9085e9', telnet: '#d55181', mcp: '#22b8cf' }
 
 const GIB = 1024 ** 3
 

@@ -1,0 +1,19 @@
+id: MLS029
+name: Search for AI tool configuration files
+description: >
+  Web request for the configuration of an AI assistant or of its MCP servers
+  (mcp.json, .cursor, .claude, .codex, ...). These files often hold API keys
+  and the address of internal tools.
+severity: medium
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  protocol:http AND NOT kind:command AND
+  (path:mcp.json OR path:mcp_config.json OR path:/.cursor/ OR path:/.claude/ OR path:/.claude.json
+   OR path:/.codex/ OR path:/.gemini/ OR path:/.windsurf/ OR path:claude_desktop_config.json)
+group_by: ip
+threshold: 1
+score: 20
+tags: [recon, credential-access, web-scanner]
+mitre: [T1595, T1552]

@@ -119,6 +119,8 @@ services:
     environment:
       - ACCOUNT_NAME=${SHELL_USER:?missing sensor persona, start the modules with melissae-sensor.sh}
       - ACCOUNT_SECRET=${SHELL_PASSWORD:?missing sensor persona, start the modules with melissae-sensor.sh}
+      - BAIT_NAME=${BAIT_USER:-}
+      - BAIT_SECRET=${BAIT_PASSWORD:-}
       - LOG_GID=${LOG_GID:-0}
       - LOGIN_TRACE=${RECORD_PASSWORDS-yes}
     ports:
@@ -200,6 +202,8 @@ services:
     environment:
       - ACCOUNT_NAME=${SHELL_USER:?missing sensor persona, start the modules with melissae-sensor.sh}
       - ACCOUNT_SECRET=${SHELL_PASSWORD:?missing sensor persona, start the modules with melissae-sensor.sh}
+      - BAIT_NAME=${BAIT_USER:-}
+      - BAIT_SECRET=${BAIT_PASSWORD:-}
       - LOG_GID=${LOG_GID:-0}
       - LOGIN_TRACE=${RECORD_PASSWORDS-yes}
     ports:
@@ -304,8 +308,8 @@ services:
 
   melissae_cve_2025_55182:
     build:
-      context: ../modules/cve/CVE-2025-55182
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: modules/cve/CVE-2025-55182/Dockerfile
     container_name: melissae_cve_2025_55182
     depends_on:
       - melissae_guard
@@ -333,6 +337,39 @@ services:
       - /home/nextjs:rw,noexec,nosuid,size=8m,nr_inodes=1024,uid=1001,gid=1001,mode=755
     shm_size: 8m
     pids_limit: 256
+    mem_limit: 256m
+    cpus: 0.5
+    networks:
+      - melissae_shells
+
+  melissae_mcp:
+    build:
+      context: ..
+      dockerfile: modules/mcp/Dockerfile
+    container_name: melissae_mcp
+    depends_on:
+      - melissae_guard
+    restart: unless-stopped
+    logging: *bounded-logs
+    hostname: ${SHELL_HOSTNAME:?missing sensor persona, start the modules with melissae-sensor.sh}
+    environment:
+      - DECOY_BRAND=${WEB_BRAND:?missing sensor persona, start the modules with melissae-sensor.sh}
+      - BAIT_NAME=${BAIT_USER:-}
+      - BAIT_SECRET=${BAIT_PASSWORD:-}
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./logs/mcp:/var/lib/private/mcp
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    pids_limit: 192
     mem_limit: 256m
     cpus: 0.5
     networks:

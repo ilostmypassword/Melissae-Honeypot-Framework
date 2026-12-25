@@ -24,7 +24,9 @@ reproduce real vulnerabilities to catch targeted exploitation:
 `CVE-2026-24061` (Telnet auth-bypass), `CVE-2021-41773` / `CVE-2021-42013`
 (Apache 2.4.49 path traversal leading to CGI command execution, port 8080) and
 `CVE-2025-55182` (React2Shell, Next.js Server Actions leading to command
-execution, port 80).
+execution, port 80). The **MCP** module (port 8000) imitates a tool server for AI
+assistants: fake tables, files and servers, nothing is run. Its answers give away
+a **bait account** that SSH and Telnet accept.
 
 # Data model
 
@@ -62,15 +64,19 @@ The collections:
   and request, scored or not. Key fields: `timestamp` (or `date`+`hour`), `ip`,
   `protocol`, `action`, `path`, `user`, `user-agent`, `sensor_id`, `status` (HTTP
   response code), `kind` (`command` for a command typed in a shell or posted to
-  `/bin/sh` through the Apache CVE module, whose `action` is then the command),
-  and `cve` when a CVE module is hit.
+  `/bin/sh` through the Apache CVE module, whose `action` is then the command;
+  with `protocol` `mcp` it is a tool call: tool name and arguments, not a shell
+  command; `bait` for a login with the bait account), `cve` when a CVE module is
+  hit, `client` (name and version declared by an MCP client) and `bait` (name of
+  the bait account, when the event gave it away or used it).
 - **alerts** — rule firings: `rule_id`, `rule_name`, `severity`, `score`, `ip`,
   `sensor_id`, `mitre`, `created_at`.
 - **sensors** — registered sensors: `sensor_id`, `status`, `last_seen`, `host`,
   `modules`.
 - **campaigns** — groups of attacker IPs linked automatically, every few minutes,
   over the last 30 days of logs. IPs are linked when they share a **strong**
-  trait (same payload host or URL, identical shell command sequence) or several
+  trait (same payload host or URL, identical shell command sequence, bait account
+  read by one IP and used by the other) or several
   rare **supporting** traits (same normalized command, user-agent, credential
   dictionary, HTTP path set, FTP upload, MQTT topic, same /24 network). A
   single IP that is the only bridge between two groups is left out, so two
@@ -126,6 +132,17 @@ detection rules (id · what it catches · score · severity · MITRE):
 | MLS023 | SQL injection towards command execution (general_log poisoning, OUTFILE, xp_cmdshell, sys_exec, WAITFOR DELAY) | 45 | high | T1190, T1505.003 |
 | MLS024 | React2Shell exploitation attempt (CVE-2025-55182): forged Server Action payload | 50 | high | T1190 |
 | MLS025 | Command execution through React2Shell (CVE-2025-55182) | 85 | critical | T1190, T1059 |
+| MLS026 | MCP server discovery (handshake, tool listing) | 10 | low | T1595, T1046 |
+| MLS027 | MCP tool called | 50 | high | T1190, T1213 |
+| MLS028 | Login attempt with the bait account given by the MCP honeypot | 90 | critical | T1078, T1552 |
+| MLS029 | Search for AI tool configuration files (mcp.json, .cursor, .claude...) | 20 | medium | T1595, T1552 |
+
+**Bait account:** to find who read it and who used it, call `search_logs` on the
+`bait` field. An IP that used it without reading it got it from another one.
+
+**AI agent clues:** `get_threat` lists them when there are any. A client name or a
+User-Agent is declared by the attacker and can be false; the command rhythm does
+not tell a script from an agent. Report them as clues, never as proof.
 
 **Campaign boost:** when another member of an IP's campaign scored malicious
 (≥ 70 from rules alone), the IP gets a fixed boost (20 by default) on top of its

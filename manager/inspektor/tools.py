@@ -10,6 +10,7 @@ from langchain_core.tools import tool
 from pymongo.database import Database
 from pymongo.errors import PyMongoError
 
+import agent_clues
 import skill_catalog
 import trusted_ips
 
@@ -19,8 +20,12 @@ KILLCHAIN_LIMIT: int = 200
 _VALID_VERDICTS = {"malicious", "suspicious", "benign"}
 _ALLOWED_LOG_FIELDS = {
     "ip", "protocol", "action", "path", "user", "user-agent", "sensor_id", "cve", "status", "kind",
+    "client", "bait",
 }
 _MAX_LIST = 100
+CLUE_EVENTS = 2000
+_CLUE_FIELDS = {"_id": 0, "timestamp": 1, "protocol": 1, "action": 1, "path": 1, "user-agent": 1, "kind": 1,
+                "client": 1, "sensor_id": 1}
 
 
 def _as_json(value) -> str:
@@ -145,8 +150,8 @@ def get_threat(ip: str) -> str:
     """Return the full threat record for a single attacker IP: score, verdict,
     geolocation, matched detection rules (id, name, severity, score, count),
     MITRE techniques, tags, sensors that saw it, first/last seen, the campaign
-    it belongs to with any score boost, and the analyst's note on this IP when
-    the operator wrote one. Use this for a deep
+    it belongs to with any score boost, clues that the client is an AI agent,
+    and the analyst's note on this IP when the operator wrote one. Use this for a deep
     dive on a specific IP."""
     if DB is None:
         return "Database unavailable."
@@ -154,9 +159,13 @@ def get_threat(ip: str) -> str:
         threat = DB["threats"].find_one({"ip": str(ip)}, {"_id": 0})
         note = DB["ip_notes"].find_one({"_id": str(ip)})
         trust = _trust_notice(str(ip))
+        clues = agent_clues.agent_clues(list(
+            DB["logs"].find({"ip": str(ip)}, _CLUE_FIELDS).sort("timestamp", -1).limit(CLUE_EVENTS))[::-1])
     except PyMongoError as e:
         return f"Database error: {e}"
     body = trust + _untrusted(_as_json(threat) if threat and not trust else f"No threat record found for {ip}.")
+    if clues:
+        body += "\n\nAI agent clues (declared or measured, no effect on the score):\n" + _untrusted(_as_json(clues))
     if note and note.get("text"):
         body += ("\n\nAnalyst note (written by the operator, trusted, "
                  f"updated {note.get('updated_at', 'unknown')}):\n{note['text']}")
@@ -178,7 +187,7 @@ def get_killchain(ip: str) -> str:
                 {"ip": str(ip)},
                 {"_id": 0, "timestamp": 1, "date": 1, "hour": 1, "protocol": 1,
                  "action": 1, "path": 1, "user": 1, "user-agent": 1,
-                 "kind": 1, "cve": 1, "sensor_id": 1},
+                 "kind": 1, "cve": 1, "client": 1, "bait": 1, "sensor_id": 1},
             )
             .sort("timestamp", -1)
             .limit(KILLCHAIN_LIMIT)
@@ -199,6 +208,10 @@ def get_killchain(ip: str) -> str:
             parts.append(f"kind={entry['kind']}")
         if entry.get("cve"):
             parts.append(f"cve={entry['cve']}")
+        if entry.get("client"):
+            parts.append(f"client={entry['client']}")
+        if entry.get("bait"):
+            parts.append(f"bait={entry['bait']}")
         if entry.get("sensor_id"):
             parts.append(f"sensor={entry['sensor_id']}")
         if entry.get("path"):
@@ -264,7 +277,8 @@ def search_logs(field: str, value: str, limit: int = 25) -> str:
             .find(
                 criteria,
                 {"_id": 0, "timestamp": 1, "ip": 1, "protocol": 1, "action": 1,
-                 "path": 1, "user": 1, "user-agent": 1, "sensor_id": 1, "cve": 1, "status": 1, "kind": 1},
+                 "path": 1, "user": 1, "user-agent": 1, "sensor_id": 1, "cve": 1, "status": 1, "kind": 1,
+                 "client": 1, "bait": 1},
             )
             .sort("timestamp", -1)
             .limit(lim)

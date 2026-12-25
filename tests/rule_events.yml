@@ -35,8 +35,14 @@ MLS004:
 MLS005:
   match:
     - {protocol: http, action: GET, path: /products, status: 404}
+    - {protocol: http, action: GET, path: /appsettings.json, status: 404}
+    - {protocol: http, action: GET, path: /login.jsp, status: 404}
+    - {protocol: http, action: GET, path: /index.jsf, status: 404}
   ignore:
     - {protocol: http, action: GET, path: /assets/style.css, status: 200}
+    - {protocol: http, action: GET, path: /assets/app.js, status: 200}
+    - {protocol: http, action: GET, path: "/assets/app.js?v=3", status: 200}
+    - {protocol: http, action: GET, path: /assets/app.js.map, status: 200}
     - {protocol: http, action: GET, path: /favicon.ico, status: 200}
     - {protocol: http, action: id, kind: command, cve: CVE-2021-41773}
 
@@ -189,3 +195,38 @@ MLS025:
   ignore:
     - {protocol: http, action: POST, path: /, status: 500, cve: CVE-2025-55182}
     - {protocol: http, action: id, kind: command, status: 200, cve: CVE-2021-41773}
+
+MLS026:
+  match:
+    - {protocol: mcp, action: initialize, path: /mcp, status: 200}
+    - {protocol: mcp, action: tools/list, path: /mcp, status: 200}
+    - {protocol: mcp, action: server/discover, path: /mcp, status: 200}
+  ignore:
+    - {protocol: mcp, action: 'read_file {"path": "initialize"}', kind: command, status: 200}
+    - {protocol: http, action: GET, path: /initialize, status: 404}
+    - {protocol: mcp, action: Stream opened, path: /sse, status: 200}
+
+MLS027:
+  match:
+    - {protocol: mcp, action: list_servers, kind: command, status: 200}
+  ignore:
+    - {protocol: mcp, action: tools/list, path: /mcp, status: 200}
+    - {protocol: ssh, action: list_servers, kind: command, user: user}
+
+MLS028:
+  match:
+    - {protocol: ssh, action: Login successful with user, user: svc-report, kind: bait, bait: svc-report}
+    - {protocol: ftp, action: Login failed, user: svc-report, kind: bait, bait: svc-report}
+  ignore:
+    - {protocol: mcp, action: read_file, kind: command, status: 200, bait: svc-report}
+    - {protocol: ssh, action: Login failed with user, user: bait}
+
+MLS029:
+  match:
+    - {protocol: http, action: GET, path: /.cursor/mcp.json, status: 404}
+    - {protocol: http, action: GET, path: /mcp.json, status: 404}
+    - {protocol: http, action: GET, path: /.claude/settings.json, status: 404}
+  ignore:
+    - {protocol: http, action: GET, path: /mcp, status: 404}
+    - {protocol: http, action: GET, path: /img/cursor.png, status: 200}
+    - {protocol: http, action: cat /root/.claude/x, kind: command, cve: CVE-2021-41773}

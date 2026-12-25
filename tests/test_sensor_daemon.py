@@ -1,4 +1,5 @@
 import contextlib
+import io
 import json
 import sqlite3
 import subprocess
@@ -84,3 +85,54 @@ def test_a_buffer_damaged_while_running_is_replaced(tmp_path):
     buffer.insert([{"n": 1}])
     assert buffer.pending_count() == 1
     assert not buffer.replace_if_damaged(sqlite3.OperationalError("database is locked"))
+
+
+@pytest.mark.parametrize("action, module, targets, warned", [
+    ("start", "all", ["melissae_apache1", "melissae_apache2", "melissae_proxy", "melissae_ssh"], False),
+    ("restart", "all", ["melissae_apache1", "melissae_apache2", "melissae_proxy", "melissae_ssh"], False),
+    ("stop", "all", ["melissae_apache1", "melissae_apache2", "melissae_cve_2025_55182", "melissae_proxy",
+                     "melissae_ssh"], False),
+    ("start", "ssh", ["melissae_ssh"], False),
+    ("start", "cve-2025-55182", ["melissae_cve_2025_55182"], True),
+    ("stop", "cve-2025-55182", ["melissae_cve_2025_55182"], False),
+])
+def test_remote_commands_leave_disabled_modules_stopped(monkeypatch, action, module, targets, warned):
+    present = ["melissae_ssh", "melissae_apache1", "melissae_apache2", "melissae_proxy", "melissae_cve_2025_55182",
+               "melissae_guard", "melissae_mongo"]
+    ran = []
+
+    def run(cmd, **_):
+        ran.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "\n".join(present) if cmd[1] == "ps" else "", "")
+
+    monkeypatch.setattr(sensor_daemon.subprocess, "run", run)
+    monkeypatch.setattr(sensor_daemon.HealthHandler, "enabled_modules", {"ssh": "", "http": "", "ftp": ""})
+    handler = sensor_daemon.HealthHandler.__new__(sensor_daemon.HealthHandler)
+    result = handler._exec_compose(["docker"], action, module)
+    assert result["success"] and ("warning" in result) == warned
+    assert ran[-1][1] == action and [arg for arg in ran[-1] if arg.startswith("melissae_")] == targets
+
+
+@pytest.mark.parametrize("target, status", [({}, 200), ({"sensor_id": "s1"}, 200), ({"sensor_id": "s2"}, 409)])
+def test_remote_commands_for_another_sensor_are_refused(monkeypatch, target, status):
+    answers = []
+    body = json.dumps({"action": "stop", "module": "all", **target}).encode()
+
+    class Handler(sensor_daemon.HealthHandler):
+        path, headers, rfile = "/command", {"Content-Length": str(len(body))}, io.BytesIO(body)
+        sensor_state, compose_cmd = {"sensor_id": "s1"}, ["docker"]
+
+        def __init__(self):
+            pass
+
+        def _is_manager(self):
+            return True
+
+        def _exec_compose(self, *args):
+            return {"success": True}
+
+        def _json_response(self, code, data):
+            answers.append(code)
+
+    Handler().do_POST()
+    assert answers == [status]

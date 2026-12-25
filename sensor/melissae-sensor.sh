@@ -6,7 +6,7 @@ WORKING_DIRECTORY=$(cd "$(dirname "$0")" && pwd)
 cd "$WORKING_DIRECTORY" || exit 1
 compose_cmd=()
 COMPOSE_FILE="docker-compose.yml"
-VERSION="2.14"
+VERSION="2.15"
 CONFIG_DIR="$WORKING_DIRECTORY/config"
 CONFIG_FILE="$CONFIG_DIR/config.yml"
 LEGACY_CONFIG_FILE="$WORKING_DIRECTORY/daemon/config.yml"
@@ -331,7 +331,7 @@ cmd_persona() {
             echo
             ;;
         rotate)
-            warn "This draws new accounts, hostname, web page and FTP ports for every decoy."
+            warn "This draws new accounts, hostname, web page and FTP ports for every decoy. The bait account is kept."
             local confirm
             read -r -p "Rotate the persona? (yes/no): " confirm
             [ "$confirm" = "yes" ] || { info "Cancelled"; return 0; }
@@ -379,6 +379,7 @@ MODULE_REGISTRY=(
     "cve-2026-24061|melissae_cve_2026_24061|23|CVE-2026-24061 Telnet Auth Bypass"
     "cve-2021-41773|melissae_cve_2021_41773|8080|CVE-2021-41773/42013 Apache Path Traversal + RCE"
     "cve-2025-55182|melissae_cve_2025_55182|80|CVE-2025-55182 React2Shell (Next.js RCE)"
+    "mcp|melissae_mcp|8000|MCP Server Honeypot (AI agent tools)"
 )
 
 _mod_field() {
@@ -406,6 +407,7 @@ _mod_log_file() {
         cve-2026-24061)   echo "telnetd/auth.log" ;;
         cve-2021-41773)   echo "httpd/access.log" ;;
         cve-2025-55182)   echo "nextjs/access.log" ;;
+        mcp)              echo "mcp/access.log" ;;
         *)                return 1 ;;
     esac
 }
@@ -423,6 +425,21 @@ _mod_running() {
     local service="$1"
     ensure_compose_cmd 2>/dev/null || return 1
     grep -qx "$service" < <("${compose_cmd[@]}" ps --format '{{.Service}}' 2>/dev/null)
+}
+
+_detect_leftovers() {
+    local -A wanted
+    local name service port desc found=0
+    while IFS='|' read -r name service port desc; do
+        _mod_enabled "$name" && wanted[$port]="$name"
+    done < <(printf '%s\n' "${MODULE_REGISTRY[@]}")
+    while IFS='|' read -r name service port desc; do
+        if [ -n "${wanted[$port]:-}" ] && ! _mod_enabled "$name" && _mod_running "$service"; then
+            error "'$name' is disabled but still holds port $port, which '${wanted[$port]}' needs: run 'stop $name'"
+            found=1
+        fi
+    done < <(printf '%s\n' "${MODULE_REGISTRY[@]}")
+    return "$found"
 }
 
 _detect_conflicts() {
@@ -677,6 +694,9 @@ modules:
   cve-2025-55182:
     enabled: false
     log_path: "nextjs/access.log"
+  mcp:
+    enabled: false
+    log_path: "mcp/access.log"
 CFGEOF
     success "Config written: $CONFIG_FILE"
     if [ ${#kept_modules[@]} -gt 0 ]; then
@@ -715,6 +735,12 @@ CFGEOF
 
     echo
     configure_admin_ssh_port
+
+    if daemon_running; then
+        echo
+        info "Restarting the sensor daemon with its new certificate..."
+        stop_daemon && start_daemon
+    fi
 
     echo
     success "Sensor installation complete!"
@@ -865,8 +891,13 @@ cmd_status() {
     echo -e "${BOLD}${WHITE}   HONEYPOT SERVICES${RESET}"
     echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
 
-    local entries
-    entries=$("${compose_cmd[@]}" ps --format '{{.Service}}|{{.State}}|{{.Health}}' 2>/dev/null)
+    local entries disabled=" " entry name service
+    for entry in "${MODULE_REGISTRY[@]}"; do
+        IFS='|' read -r name service _ <<< "$entry"
+        _mod_enabled "$name" || disabled+="$service "
+    done
+    _mod_enabled http || disabled+="melissae_apache1 melissae_apache2 "
+    entries=$("${compose_cmd[@]}" ps --all --format '{{.Service}}|{{.State}}|{{.Health}}' 2>/dev/null)
     if [ -z "$entries" ]; then
         warn "   No services running."
         echo
@@ -879,9 +910,10 @@ cmd_status() {
         if grep -Eqi "up|running" <<< "$state"; then
             icon="●"; color="${GREEN}"
         else
+            [[ "$disabled" != *" $svc "* ]] || continue
             icon="○"; color="${RED}"
         fi
-        printf "   ${color}%s${RESET}  %-24s  ${DIM}%s${RESET}\n" "$icon" "$svc" "$health"
+        printf "   ${color}%s${RESET}  %-24s  ${DIM}%s${RESET}\n" "$icon" "$svc" "${health:-$state}"
     done <<< "$entries"
     echo
 }
@@ -958,6 +990,10 @@ cmd_enable() {
     done
 
     _detect_conflicts 2>/dev/null || true
+    if _mod_enabled mcp && ! _mod_enabled ssh && ! _mod_enabled telnet; then
+        warn "The mcp decoy gives away an account that only the ssh and telnet decoys accept"
+        echo -e "${DIM}  Enable one of them to see what attackers do with it${RESET}"
+    fi
     return "$rc"
 }
 
@@ -986,6 +1022,7 @@ cmd_start() {
             error "Resolve port conflicts before starting. Use 'disable <module>' to fix."
             return 1
         fi
+        _detect_leftovers || return 1
 
         local services=()
         for entry in "${MODULE_REGISTRY[@]}"; do
@@ -1006,7 +1043,7 @@ cmd_start() {
 
         ensure_logs_location || return 1
         ensure_images_current || return 1
-        mkdir -p "$LOGS_DIR"/{ssh,ftp,web,modbus,mqtt,telnet,telnetd,httpd,nextjs}
+        mkdir -p "$LOGS_DIR"/{ssh,ftp,web,modbus,mqtt,telnet,telnetd,httpd,nextjs,mcp}
 
         _ensure_shell_isolation "${services[@]}" || return 1
         info "Starting ${#services[@]} enabled services..."
@@ -1030,12 +1067,18 @@ cmd_start() {
         _ensure_shell_isolation "$service" || return 1
         ensure_logs_location || return 1
         ensure_images_current || return 1
-        mkdir -p "$LOGS_DIR"/{ssh,ftp,web,modbus,mqtt,telnet,telnetd,httpd,nextjs}
+        mkdir -p "$LOGS_DIR"/{ssh,ftp,web,modbus,mqtt,telnet,telnetd,httpd,nextjs,mcp}
         info "Starting $target..."
         if [ "$target" = "http" ]; then
             "${compose_cmd[@]}" up --detach --quiet-pull melissae_apache1 melissae_apache2 melissae_proxy 2>&1 || up_rc=$?
         else
-            "${compose_cmd[@]}" up --detach --quiet-pull "$service" 2>&1 || up_rc=$?
+            local services=("$service") name
+            if [ "$target" = "mcp" ]; then
+                for name in ssh telnet; do
+                    _mod_running "$(_mod_field "$name" 1)" && services+=("$(_mod_field "$name" 1)")
+                done
+            fi
+            "${compose_cmd[@]}" up --detach --quiet-pull "${services[@]}" 2>&1 || up_rc=$?
         fi
     fi
     if [ "$up_rc" != 0 ]; then
@@ -1053,7 +1096,7 @@ _ensure_shell_isolation() {
     local svc needs=0
     for svc in "$@"; do
         case "$svc" in
-            melissae_ssh|melissae_telnet|melissae_cve_*) needs=1 ;;
+            melissae_ssh|melissae_telnet|melissae_mcp|melissae_cve_*) needs=1 ;;
         esac
     done
     [ "$needs" = 1 ] || return 0
@@ -1130,6 +1173,8 @@ cmd_update() {
         return 1
     fi
     success "Repository updated"
+    compose_cmd=()
+    ensure_compose_cmd || return 1
 
     echo
     info "Step 3/3: Rebuilding honeypot containers..."
@@ -1249,7 +1294,7 @@ _print_log() {
 cmd_logs() {
     if [ $# -eq 0 ]; then
         warn "Usage: logs <module> [count]"
-        echo -e "${DIM}  Modules: ssh, ftp, http, modbus, mqtt, telnet, cve-2026-24061, cve-2021-41773, cve-2025-55182${RESET}"
+        echo -e "${DIM}  Modules: ssh, ftp, http, modbus, mqtt, telnet, cve-2026-24061, cve-2021-41773, cve-2025-55182, mcp${RESET}"
         return 1
     fi
     local module="$1"

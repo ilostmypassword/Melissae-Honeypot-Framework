@@ -93,3 +93,15 @@ def test_commands_grouped_by_rsyslog_are_all_counted(tmp_path, module, source, l
     assert [e["action"] for e in commands] == ["uptime"] * 4 + ["w"] * log_parser.MAX_REPEATED
     # The manager tells identical events apart by their rank
     assert len({(e["timestamp"], e.get("occurrence")) for e in commands}) == len(commands)
+
+
+@pytest.mark.parametrize("module, source", [("telnet", "telnet/auth.log"), ("cve-2026-24061", "telnetd/auth.log")])
+@pytest.mark.parametrize("stamp", ["2026-13-45T99:99:99.000000+00:00", "0001-01-01T00:00:00.000000+14:00"])
+def test_a_line_with_a_wrong_date_does_not_lose_the_others(tmp_path, module, source, stamp):
+    failed = "{} host login[{}]: FAILED LOGIN (1) on '/dev/pts/0' from '203.0.113.7' FOR 'root', Authentication failure\n"
+    log = tmp_path / source
+    log.parent.mkdir()
+    log.write_text(failed.format("2026-06-01T10:00:00.000000+00:00", 1) + failed.format(stamp, 2)
+                   + f"{stamp} host login[3]: pam_audit(login:auth): attempt from=203.0.113.7 user=61 secret=62\n"
+                   + failed.format("2026-06-01T10:00:02.000000+00:00", 4))
+    assert [e["timestamp"][17:19] for e in parse(module, tmp_path)] == ["00", "02"]

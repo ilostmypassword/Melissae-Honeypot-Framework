@@ -6,7 +6,7 @@ WORKING_DIRECTORY=$(cd "$(dirname "$0")" && pwd)
 cd "$WORKING_DIRECTORY" || exit 1
 compose_cmd=()
 COMPOSE_FILE="docker-compose.yml"
-VERSION="2.14"
+VERSION="2.15"
 PKI_DIR="$WORKING_DIRECTORY/pki/ca"
 CERTS_DIR="$PKI_DIR/certs"
 CRL_FILE="$CERTS_DIR/manager/crl.pem"
@@ -338,6 +338,50 @@ _manager_pin() {
     printf 'sha256//%s\n' "$b64"
 }
 
+_valid_host() {
+    local host="$1" octet
+    [ "${#host}" -le 253 ] && [[ "$host" =~ ^[A-Za-z0-9._-]+$ ]] || return 1
+    [[ "$host" =~ ^[0-9.]+$ ]] || return 0
+    [[ "$host" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+    for octet in "${BASH_REMATCH[@]:1}"; do
+        [ "$((10#$octet))" -le 255 ] || return 1
+    done
+}
+
+_api_uid() {
+    local uid
+    uid=$(_env_get API_UID)
+    if [[ "$uid" =~ ^[1-9][0-9]*$ ]]; then echo "$uid"; else echo 1000; fi
+}
+
+# The API reads the sensor keys (mode 600) to hand them out once: it runs as the
+# user who owns them. Root's are given to the default user of the container instead
+_ensure_api_access() {
+    local owner
+    owner=$(stat -c %u "$CERTS_DIR" 2>/dev/null) || return 0
+    [ "$owner" != 0 ] || owner=1000
+    [ "$(_api_uid)" = "$owner" ] || _env_set API_UID "$owner" || return 1
+    chmod a+rx "$CERTS_DIR" 2>/dev/null || true
+    chmod -R a+rX "$WORKING_DIRECTORY/../rules" "$WORKING_DIRECTORY/inspektor" 2>/dev/null || true
+}
+
+_share_key_with_api() {
+    local dir="$CERTS_DIR/$1" uid
+    uid=$(_api_uid)
+    # Run with sudo, the folder must stay with the user whose cron job deletes the key
+    [ "$(id -u)" != 0 ] || chown -R --reference="$CERTS_DIR" "$dir" || return 1
+    chmod a+rx "$CERTS_DIR" "$dir" 2>/dev/null
+    chmod a+r "$dir/$1.crt" "$dir/ca.crt" || return 1
+    [ "$(stat -c %u "$dir/$1.key")" != "$uid" ] || return 0
+    chown "$uid" "$dir/$1.key" 2>/dev/null && return 0
+    if [ "$(stat -c %u "$CERTS_DIR")" = "$(id -u)" ]; then
+        error "The API runs as user $uid and cannot read the key of '$1': run 'restart', then 'enroll' again"
+    else
+        error "The API (user $uid) cannot read the key of '$1': run 'enroll' as the user who installed the manager, or as root"
+    fi
+    return 1
+}
+
 _is_reserved_sensor_name() {
     local name
     name=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
@@ -528,7 +572,7 @@ cmd_status() {
     echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
 
     local entries
-    entries=$("${compose_cmd[@]}" ps --format '{{.Service}}|{{.State}}|{{.Health}}' 2>/dev/null)
+    entries=$("${compose_cmd[@]}" ps --all --format '{{.Service}}|{{.State}}|{{.Health}}' 2>/dev/null)
     if [ -z "$entries" ]; then
         warn "   No services running."
         return 0
@@ -542,7 +586,7 @@ cmd_status() {
         else
             icon="○"; color="${RED}"
         fi
-        printf "   ${color}%s${RESET}  %-24s  ${DIM}%s${RESET}\n" "$icon" "$svc" "$health"
+        printf "   ${color}%s${RESET}  %-24s  ${DIM}%s${RESET}\n" "$icon" "$svc" "${health:-$state}"
     done <<< "$entries"
     echo
 }
@@ -560,6 +604,7 @@ cmd_start() {
         return 1
     fi
     _migrate_inspektor_env
+    _ensure_api_access || { error "Could not write $ENV_FILE"; return 1; }
     info "Starting manager services..."
     if "${compose_cmd[@]}" up --detach --quiet-pull 2>&1; then
         [ "$crl_refreshed" = 1 ] && _reload_nginx
@@ -681,8 +726,8 @@ cmd_enroll() {
     sensor_host="${sensor_host%%/*}"
     sensor_host="${sensor_host%%:*}"
 
-    if [[ ! "$sensor_host" =~ ^[A-Za-z0-9._-]+$ ]]; then
-        error "Invalid sensor host. Allowed characters: letters, digits, '.', '-', '_'."
+    if ! _valid_host "$sensor_host"; then
+        error "Invalid sensor host '$sensor_host': use an IPv4 address or a hostname (letters, digits, '.', '-', '_')."
         return 1
     fi
 
@@ -714,7 +759,11 @@ cmd_enroll() {
 
     info "Enrolling sensor '$sensor_name' ($sensor_host)..."
 
-    _gen_cert "$sensor_name" "dual" "$sensor_host" "localhost" "127.0.0.1" || return 1
+    if ! _gen_cert "$sensor_name" "dual" "$sensor_host" "localhost" "127.0.0.1" \
+        || ! _share_key_with_api "$sensor_name"; then
+        rm -rf "${CERTS_DIR:?}/$sensor_name"
+        return 1
+    fi
 
     local token
     token=$(openssl rand -hex 32)
@@ -888,6 +937,7 @@ cmd_modules() {
     printf "   %-18s ${RED}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "cve-2026-24061"   ":23"   "cve"        "CVE-2026-24061 — Telnet auth bypass (port 23 conflict)"
     printf "   %-18s ${RED}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "cve-2021-41773"   ":8080" "cve"        "CVE-2021-41773/42013 — Apache path traversal + CGI RCE"
     printf "   %-18s ${RED}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "cve-2025-55182"   ":80"   "cve"        "CVE-2025-55182 — React2Shell, Next.js RCE (port 80 conflict)"
+    printf "   %-18s ${CYAN}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "mcp"              ":8000" "ai"         "MCP Server — fake tools for AI agents, bait account"
     echo
     echo -e "${DIM}   Sensors manage modules via 'list', 'enable', 'disable' commands.${RESET}"
     echo -e "${DIM}   Use 'sensor-exec <sensor> start/stop <module>' for remote control.${RESET}"
@@ -899,7 +949,7 @@ cmd_sensor_exec() {
     if [ $# -lt 2 ]; then
         warn "Usage: sensor-exec <sensor-name> <action> [module]"
         echo -e "${DIM}  Actions: start, stop, restart, status${RESET}"
-        echo -e "${DIM}  Module:  ssh, ftp, http, modbus, mqtt, telnet, cve-2026-24061, cve-2021-41773, cve-2025-55182, all (default: all)${RESET}"
+        echo -e "${DIM}  Module:  ssh, ftp, http, modbus, mqtt, telnet, cve-2026-24061, cve-2021-41773, cve-2025-55182, mcp, all (default: all)${RESET}"
         return 1
     fi
     local sensor_name="$1"
@@ -958,7 +1008,7 @@ else:
         --cacert "$ca_file" \
         -X POST "https://${sensor_host}:${sensor_port}/command" \
         -H "Content-Type: application/json" \
-        -d "{\"action\":\"$action\",\"module\":\"$module\"}" \
+        -d "{\"action\":\"$action\",\"module\":\"$module\",\"sensor_id\":\"$sensor_name\"}" \
         -w "\n%{http_code}" 2>/dev/null)
 
     http_code=$(tail -1 <<< "$response")
@@ -996,6 +1046,9 @@ for svc in data.get('services', []):
         ok=$(echo "$body" | python3 -c "import json,sys; print(json.load(sys.stdin).get('success','?'))" 2>/dev/null)
         if [ "$ok" = "True" ]; then
             success "Action '$action' completed on '$sensor_name' (module: $module)"
+            local notice
+            notice=$(echo "$body" | python3 -c "import json,sys; print(json.load(sys.stdin).get('warning') or '')" 2>/dev/null)
+            [ -z "$notice" ] || warn "$notice"
         else
             warn "Action '$action' on '$sensor_name' may have failed"
             printf '%b%s%b\n' "$DIM" "$body" "$RESET"
@@ -1799,8 +1852,12 @@ cmd_install() {
     echo -e "  Detected hostname: ${WHITE}$manager_hostname${RESET}"
     echo
     local manager_fqdn
-    read -r -p "Public FQDN or IP (e.g. manager.example.com) [${manager_ip}]: " manager_fqdn
-    manager_fqdn=${manager_fqdn:-$manager_ip}
+    while true; do
+        read -r -p "Public FQDN or IP (e.g. manager.example.com) [${manager_ip}]: " manager_fqdn || return 1
+        manager_fqdn=${manager_fqdn:-$manager_ip}
+        _valid_host "$manager_fqdn" && break
+        warn "'$manager_fqdn' is not an IPv4 address or a hostname (no https://, no port)"
+    done
 
     local san_args=("$manager_fqdn")
     # Only add manager_ip if the operator did not already enter it as FQDN
@@ -1869,7 +1926,7 @@ $cmd"
     echo -e "     then run ${WHITE}newgrp docker${RESET} (or re-login) for group changes to take effect"
     echo -e "  2. ${WHITE}start${RESET} to launch manager services"
     echo -e "  3. ${WHITE}enroll <sensor-name> <sensor-ip>${RESET} to add sensors"
-    echo -e "  4. Access dashboard at: ${WHITE}https://$manager_ip/${RESET}"
+    echo -e "  4. Access dashboard at: ${WHITE}https://$manager_fqdn/${RESET}"
     echo
 }
 

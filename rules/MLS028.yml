@@ -1,0 +1,17 @@
+id: MLS028
+name: Bait account used
+description: >
+  Login attempt with the account that only the MCP honeypot gives away. Nobody
+  can guess it: the attacker read it there, or got it from someone who did. An
+  address that never called the MCP tools is the second step of the same
+  operation.
+severity: critical
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: 'kind:bait'
+group_by: ip
+threshold: 1
+score: 90
+tags: [bait, credential-access, lateral-movement]
+mitre: [T1078, T1552]

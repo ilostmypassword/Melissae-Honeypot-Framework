@@ -19,7 +19,8 @@ import urllib.error
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
-from mql import QueryError, search_terms, to_mongo
+from mql import QueryError, query_notice, search_terms, to_mongo
+import agent_clues
 import api_tokens
 import changes
 import rule_engine
@@ -155,7 +156,7 @@ MAX_LOG_KEYS = 32
 _LOG_KEY_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _SERVER_LOG_KEYS = {"_id", "hash", "sensor_id", "ingested_at"}
 _CREDENTIAL_KEYS = {"user": MAX_FIELD_LEN, "password": MAX_PASSWORD_LEN}
-_TEXT_LOG_KEYS = {"protocol", "action", "ip", "path", "user", "password", "user-agent", "cve", "kind",
+_TEXT_LOG_KEYS = {"protocol", "action", "ip", "path", "user", "password", "user-agent", "cve", "kind", "client", "bait",
                   "date", "hour", "timestamp", "time", "datetime"}
 
 
@@ -400,6 +401,7 @@ def api_logs_stats():
                 "modbus": {"$sum": {"$cond": [{"$eq": ["$protocol", "modbus"]}, 1, 0]}},
                 "mqtt": {"$sum": {"$cond": [{"$eq": ["$protocol", "mqtt"]}, 1, 0]}},
                 "telnet": {"$sum": {"$cond": [{"$eq": ["$protocol", "telnet"]}, 1, 0]}},
+                "mcp": {"$sum": {"$cond": [{"$eq": ["$protocol", "mcp"]}, 1, 0]}},
                 "cveLogs": {"$sum": {"$cond": [{"$ifNull": ["$cve", False]}, 1, 0]}},
                 "successSSH": {"$sum": {"$cond": [{"$and": [
                     {"$eq": ["$protocol", "ssh"]},
@@ -433,7 +435,7 @@ def api_logs_stats():
             return jsonify({
                 "totalLogs": 0,
                 "uniqueIPs": 0,
-                "protocols": {"ssh": 0, "ftp": 0, "http": 0, "modbus": 0, "mqtt": 0, "telnet": 0},
+                "protocols": {"ssh": 0, "ftp": 0, "http": 0, "modbus": 0, "mqtt": 0, "telnet": 0, "mcp": 0},
                 "cveLogs": 0,
                 "successSSH": 0,
                 "successFTP": 0,
@@ -452,6 +454,7 @@ def api_logs_stats():
                 "modbus": int(row.get("modbus", 0)),
                 "mqtt": int(row.get("mqtt", 0)),
                 "telnet": int(row.get("telnet", 0)),
+                "mcp": int(row.get("mcp", 0)),
             },
             "cveLogs": int(row.get("cveLogs", 0)),
             "successSSH": int(row.get("successSSH", 0)),
@@ -530,7 +533,8 @@ def api_logs_search():
             .sort("timestamp", order).skip(skip).limit(limit)
         )
         _flag_trusted(results, trusted_ips.load(db))
-        return jsonify({"total": total, "results": results, "terms": search_terms(q)})
+        return jsonify({"total": total, "results": results, "terms": search_terms(q),
+                        "notice": query_notice(q)})
     except PyMongoError:
         return jsonify({"error": "Database error or query too slow"}), 500
 
@@ -798,6 +802,30 @@ def _shell_events(db, ip):
     return list(reversed(newest))
 
 
+def _merge_events(events, shell_events):
+    if not events or len(events) < PROFILE_EVENT_LIMIT:
+        return events
+    start = events[0].get("timestamp") or ""
+    return [ev for ev in shell_events if (ev.get("timestamp") or "") < start] + events
+
+
+_BAIT_FIELDS = {"_id": 0, "timestamp": 1, "protocol": 1, "kind": 1, "bait": 1}
+
+
+def _bait_use(events):
+    used = {}
+    for ev in events:
+        if not isinstance(ev.get("bait"), str) or not ev["bait"]:
+            continue
+        row = used.setdefault(ev["bait"], {"user": ev["bait"], "read_at": None, "used_at": None, "protocols": set()})
+        if ev.get("kind") == "bait":
+            row["used_at"] = row["used_at"] or ev.get("timestamp")
+            row["protocols"].add(ev.get("protocol"))
+        else:
+            row["read_at"] = row["read_at"] or ev.get("timestamp")
+    return [{**row, "protocols": sorted(row["protocols"])} for row in used.values()]
+
+
 def _score_breakdown(threat):
     rows = []
     for r in threat.get("rules") or []:
@@ -896,7 +924,8 @@ def _attacker_profile(db, ip, trusted):
                   .sort("timestamp", -1).limit(PROFILE_EVENT_LIMIT))
     events = list(reversed(newest))
     activity = _profile_activity(events)
-    sessions = _build_sessions(_shell_events(db, ip))
+    shell_events = _shell_events(db, ip)
+    sessions = _build_sessions(shell_events)
     commands = [c["command"] for sess in sessions for c in sess["commands"]]
 
     geo = threat.get("geo") or {}
@@ -928,6 +957,9 @@ def _attacker_profile(db, ip, trusted):
         "alerts": [] if trust else _profile_alerts(db, ip),
         "sessions": sessions,
         "iocs": _extract_iocs(commands, ip, trusted),
+        "agent_clues": agent_clues.agent_clues(_merge_events(events, shell_events)),
+        "bait": _bait_use(db["logs"].find({"ip": ip, "bait": {"$type": "string"}}, _BAIT_FIELDS)
+                          .sort("timestamp", 1).limit(PROFILE_EVENT_LIMIT)),
         "note": {"text": note.get("text", ""), "updated_at": note.get("updated_at")},
         **activity,
     }
@@ -1747,6 +1779,8 @@ def api_enroll():
 
     except PyMongoError:
         return jsonify({"error": "Enrollment failed"}), 500
+    except OSError:
+        return jsonify({"error": "The API cannot read the certificates: run 'restart' then 'enroll' on the manager"}), 500
 
 @app.route("/api/sensors", methods=["GET"])
 def api_sensors():
@@ -1982,7 +2016,8 @@ def api_rules():
 V1_RANGES = ("today", *_RANGE_DELTAS)
 V1_VERDICTS = ("malicious", "suspicious", "benign")
 _V1_THREAT_LISTS = ("reasons", "rules", "tags", "mitre", "protocols", "sensors")
-_V1_ACTIVITY_FIELDS = ("total_events", "credentials", "http", "ftp_files", "modbus_writes", "mqtt", "iocs")
+_V1_ACTIVITY_FIELDS = ("total_events", "credentials", "http", "ftp_files", "modbus_writes", "mqtt", "iocs",
+                       "agent_clues", "bait")
 _V1_ALERT_FIELDS = ("rule_id", "rule_name", "severity", "score", "count", "first_seen", "last_seen")
 _V1_SESSION_FIELDS = ("protocol", "start", "end", "visits", "users", "sensors", "cves", "failed_logins",
                       "successful_logins")

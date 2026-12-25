@@ -13,7 +13,8 @@ COPY inspektor/pyproject.toml inspektor/uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
 
 COPY inspektor/inspektor.py inspektor/bedrock_model.py inspektor/retired-models.txt inspektor/tools.py \
-     inspektor/skill_catalog.py inspektor/config.yml scripts/trusted_ips.py scripts/changes.py ./
+     inspektor/skill_catalog.py inspektor/config.yml scripts/trusted_ips.py scripts/changes.py \
+     scripts/agent_clues.py ./
 COPY inspektor/prompts/ ./prompts/
 COPY inspektor/skills/ ./skills/
 

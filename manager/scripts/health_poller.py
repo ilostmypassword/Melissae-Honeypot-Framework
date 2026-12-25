@@ -155,6 +155,9 @@ def poll_sensor(sensor: dict, ssl_ctx: ssl.SSLContext) -> dict:
 
     try:
         data = clean_health(json.loads(_fetch_health(host, int(port), ssl_ctx)))
+        # A machine enrolled again under another name still answers for the old one
+        if data["sensor_id"] and data["sensor_id"] != _text(sensor_id):
+            raise ValueError(f"this address belongs to another sensor: {data['sensor_id']}")
         return {
             "status": data["status"],
             "last_health": data,

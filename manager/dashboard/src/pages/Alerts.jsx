@@ -624,14 +624,18 @@ export default function Alerts() {
 
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-h-[32px]">
         <div className="flex items-center gap-x-4 gap-y-2 flex-wrap text-xs text-text-muted">
-          <span>
-            <span className="text-text-primary font-medium tabular-nums">{formatNumber(stats.total)}</span> alerts in{' '}
-            <span className="text-text-primary font-medium tabular-nums">{formatNumber(stats.groups)}</span> groups
-          </span>
-          <span className="tabular-nums">{formatNumber(stats.new)} new</span>
-          <span className="tabular-nums">{formatNumber(stats.acknowledged)} acknowledged</span>
+          {loaded && (
+            <>
+              <span>
+                <span className="text-text-primary font-medium tabular-nums">{formatNumber(stats.total)}</span> alerts in{' '}
+                <span className="text-text-primary font-medium tabular-nums">{formatNumber(stats.groups)}</span> groups
+              </span>
+              <span className="tabular-nums">{formatNumber(stats.new)} new</span>
+              <span className="tabular-nums">{formatNumber(stats.acknowledged)} acknowledged</span>
+            </>
+          )}
           {stats.critical > 0 && <span className="tabular-nums text-verdict-malicious">{formatNumber(stats.critical)} critical</span>}
-          {lastVisit != null && (
+          {loaded && lastVisit != null && (
             <button
               onClick={() => setOnlySinceVisit(v => !v)}
               aria-pressed={onlySinceVisit}

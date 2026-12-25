@@ -87,6 +87,11 @@ def test_search(client, logs, query, expected, total):
     assert not {"_id", "hash"} & set(response.get_json()["results"][0])
 
 
+def test_search_explains_an_unfinished_query(client, logs):
+    assert client.get("/api/logs/search?q=protocol:ssh").get_json()["notice"] is None
+    assert "incomplete" in client.get("/api/logs/search?q=protocol:ssh OR").get_json()["notice"]
+
+
 def test_export(client, logs):
     response = client.get("/api/logs/export?q=protocol:http")
     assert "attachment" in response.headers["Content-Disposition"]
@@ -323,6 +328,16 @@ def test_enroll_token_survives_a_missing_bundle(client, db, token, tmp_path):
     assert client.post("/api/enroll", json=body).status_code == 500
     assert db["sensors"].count_documents({}) == 0
     key.write_text("key")
+    assert client.post("/api/enroll", json=body).status_code == 200
+
+
+def test_enroll_explains_an_unreadable_key(client, db, token, tmp_path):
+    body = token()
+    key = tmp_path / SENSOR / f"{SENSOR}.key"
+    key.chmod(0)
+    response = client.post("/api/enroll", json=body)
+    assert response.status_code == 500 and "cannot read the certificates" in response.get_json()["error"]
+    key.chmod(0o600)
     assert client.post("/api/enroll", json=body).status_code == 200
 
 

@@ -15,12 +15,12 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
 PERSONA_KEYS = (
-    "SHELL_HOSTNAME", "SHELL_USER", "SHELL_PASSWORD",
+    "SHELL_HOSTNAME", "SHELL_USER", "SHELL_PASSWORD", "BAIT_USER", "BAIT_PASSWORD",
     "FTP_USER", "FTP_PASSWORD", "FTP_PASV_MIN", "FTP_PASV_MAX", "FTP_PASV_ADDRESS",
     "WEB_SITE", "WEB_BRAND", "LOGS_ROOT",
 )
 
-STABLE_KEYS = {"LOGS_ROOT"}
+STABLE_KEYS = {"LOGS_ROOT", "BAIT_USER", "BAIT_PASSWORD"}
 
 SHELL_ACCOUNTS: Tuple[Tuple[str, str], ...] = (
     ("admin", "admin123"), ("admin", "password"), ("admin", "Admin@123"), ("user", "user123"),
@@ -51,6 +51,8 @@ _BRAND_B = ("wind", "peak", "field", "bridge", "gate", "line", "point", "brook",
             "stone", "crest", "mark", "haven", "port", "light")
 _BRAND_C = ("Logistics", "Consulting", "Systems", "Partners", "Solutions", "Group", "Engineering",
             "Services", "Labs", "Industries", "Networks", "Holdings")
+BAIT_ROLES = ("ansible", "automation", "deploy", "maint", "ops", "provision", "runner", "sync")
+BAIT_ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 WEB_SITES = ("nginx-welcome", "maintenance", "coming-soon", "portal")
 
 LOGS_ROOTS = ("/srv/docker/log", "/srv/data/logs", "/srv/app/log", "/opt/stack/log",
@@ -82,6 +84,11 @@ def random_hostname() -> str:
 
 def random_brand() -> str:
     return f"{_pick(_BRAND_A)}{_pick(_BRAND_B)} {_pick(_BRAND_C)}"
+
+
+def random_bait() -> Tuple[str, str]:
+    user = f"svc-{_pick(BAIT_ROLES)}{secrets.randbelow(900) + 100}"
+    return user, "".join(_pick(BAIT_ALPHABET) for _ in range(16))
 
 
 def listening_ports() -> Set[int]:
@@ -131,6 +138,8 @@ def draw(keys) -> Dict[str, str]:
     out: Dict[str, str] = {}
     if keys & {"SHELL_USER", "SHELL_PASSWORD"}:
         out["SHELL_USER"], out["SHELL_PASSWORD"] = _pick(SHELL_ACCOUNTS)
+    if keys & {"BAIT_USER", "BAIT_PASSWORD"}:
+        out["BAIT_USER"], out["BAIT_PASSWORD"] = random_bait()
     if keys & {"FTP_USER", "FTP_PASSWORD"}:
         out["FTP_USER"], out["FTP_PASSWORD"] = _pick(FTP_ACCOUNTS)
     if "SHELL_HOSTNAME" in keys:
@@ -170,7 +179,7 @@ def changed_by_compose(lines: List[str]) -> List[str]:
     for line in lines:
         key, _, raw = line.partition("=")
         key, raw = key.strip(), raw.strip()
-        if key not in ("SHELL_PASSWORD", "FTP_PASSWORD") or re.fullmatch(r"'[^']*'", raw):
+        if key not in ("SHELL_PASSWORD", "BAIT_PASSWORD", "FTP_PASSWORD") or re.fullmatch(r"'[^']*'", raw):
             continue
         quoted = re.fullmatch(r'"[^"]*"', raw)
         if re.search(r"\$[A-Za-z_{$]", raw) or ("\\" in raw if quoted else re.search(r"\s#", raw)):
@@ -218,13 +227,15 @@ def write_env(path: Path, lines: List[str], updates: Dict[str, str]) -> None:
 
 def validate(values: Dict[str, str]) -> List[str]:
     errors = []
-    for key in ("SHELL_USER", "FTP_USER"):
+    for key in ("SHELL_USER", "BAIT_USER", "FTP_USER"):
         user = values.get(key, "")
         if not (1 <= len(user) <= 32 and user[0].isalpha() and all(c.isalnum() or c in "-_" for c in user)):
             errors.append(f"{key} must be a valid login name")
         elif user in RESERVED_USERS:
             errors.append(f"{key} cannot be a system account ({user})")
-    for key in ("SHELL_PASSWORD", "FTP_PASSWORD"):
+    if values.get("BAIT_USER") and values.get("BAIT_USER") in (values.get("SHELL_USER"), values.get("FTP_USER")):
+        errors.append("BAIT_USER must differ from SHELL_USER and FTP_USER: its logins raise an alert of their own")
+    for key in ("SHELL_PASSWORD", "BAIT_PASSWORD", "FTP_PASSWORD"):
         if not values.get(key):
             errors.append(f"{key} is empty")
     for user_key, pass_key in (("SHELL_USER", "SHELL_PASSWORD"), ("FTP_USER", "FTP_PASSWORD")):

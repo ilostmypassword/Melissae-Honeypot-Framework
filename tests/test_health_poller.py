@@ -67,6 +67,12 @@ def test_a_healthy_sensor_is_reported(poll):
     assert (result["status"], result["error"]) == ("healthy", None)
 
 
+def test_the_answer_of_another_sensor_is_refused(poll):
+    result = poll(lambda handler: send(handler, 200, json.dumps({**HEALTH, "sensor_id": "s2"}).encode()))
+    assert result["status"] == "unreachable"
+    assert "another sensor: s2" in result["error"]
+
+
 @pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
 def test_redirects_are_refused(poll, status):
     def answer(handler):

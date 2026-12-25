@@ -50,3 +50,6 @@ modules:
   cve-2025-55182:
     enabled: false
     log_path: "nextjs/access.log"
+  mcp:
+    enabled: false
+    log_path: "mcp/access.log"

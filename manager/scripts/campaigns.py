@@ -54,7 +54,13 @@ SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 FRAMEWORK_TAGS = {"artex": "ARTEX"}
 TRADECRAFT_TAG = "agentic-framework"
 
+DEFAULT_MCP_CLIENTS = {"mcp 0.1.0"}
+MAX_BAIT_READERS = 5
+
 KIND_LABELS = {
+    "bait": "Bait account read, then used",
+    "bait_shared": "Bait account used, one of its readers",
+    "client": "MCP client",
     "dl_host": "Payload host",
     "dl_url": "Payload URL",
     "exfil_host": "Exfiltration endpoint",
@@ -77,7 +83,7 @@ KIND_LABELS = {
 }
 KIND_STRENGTH = {
     "dl_host": STRONG, "dl_url": STRONG, "cmdseq": STRONG, "ftp_payload": STRONG,
-    "exfil_url": STRONG,
+    "exfil_url": STRONG, "bait": STRONG, "bait_shared": MEDIUM, "client": MEDIUM,
     "cmd": MEDIUM, "ua": MEDIUM, "userset": MEDIUM, "pathset": MEDIUM, "login": MEDIUM,
     "ftp_file": MEDIUM, "mqtt_topic": MEDIUM, "ref_ip": MEDIUM, "exfil_host": MEDIUM,
     "llm_host": MEDIUM,
@@ -290,7 +296,7 @@ class Profile:
     __slots__ = ("ip", "tokens", "first_seen", "last_seen", "protocols", "sensors", "events",
                  "commands", "raw_commands", "users", "uas", "paths", "urls", "hosts", "ips",
                  "logins", "downloads", "details", "gaps", "exfil", "exfil_urls", "llm",
-                 "shared_logins")
+                 "shared_logins", "clients", "tool_calls")
 
     def __init__(self, ip: str):
         self.ip = ip
@@ -316,6 +322,8 @@ class Profile:
         self.llm: Set[str] = set()
         self.exfil_urls: Set[str] = set()
         self.shared_logins = 0
+        self.clients: Set[str] = set()
+        self.tool_calls = 0
 
     def add(self, kind: str, value: str) -> None:
         if value:
@@ -416,9 +424,11 @@ def collect_profiles(db, since_iso: str, ignored_hosts: Optional[Set[str]] = Non
             if not is_cmd:
                 last_ts.pop(proto, None)
                 continue
-            p.raw_commands += 1
-            norm = normalize_command(action)
-            dt = _parse_iso(ts)
+            is_tool = proto == "mcp"
+            p.tool_calls += is_tool
+            p.raw_commands += not is_tool
+            norm = "" if is_tool else normalize_command(action)
+            dt = None if is_tool else _parse_iso(ts)
             if dt is not None:
                 prev = last_ts.get(proto)
                 if prev is None or dt - prev > SESSION_GAP:
@@ -449,7 +459,7 @@ def collect_profiles(db, since_iso: str, ignored_hosts: Optional[Set[str]] = Non
                 p.exfil_urls.update(urls)
                 continue
             p.urls.update(urls)
-            if any(not _common_host(h) for h in hosts):
+            if not is_tool and any(not _common_host(h) for h in hosts):
                 p.downloads += 1
             p.hosts.update(hosts)
         for norm in p.commands:
@@ -523,6 +533,33 @@ def collect_profiles(db, since_iso: str, ignored_hosts: Optional[Set[str]] = Non
         if isinstance(ua, str) and ua.strip() not in ("", "-") and len(p.uas) < 20:
             p.uas.add(_clip(ua.strip(), 300))
 
+    for row in db["logs"].aggregate([
+        {"$match": {**window, "protocol": "mcp", "client": {"$type": "string", "$ne": ""}}},
+        {"$group": {"_id": {"ip": "$ip", "client": "$client"}}},
+    ], allowDiskUse=True):
+        p, name = profile(row["_id"].get("ip")), _clip(row["_id"]["client"].strip(), 300)
+        if p is not None and name and name.lower() not in DEFAULT_MCP_CLIENTS and len(p.clients) < 20:
+            p.clients.add(name)
+
+    readers: Dict[Tuple[str, str], List[str]] = defaultdict(list)
+    for doc in db["logs"].find({**window, "bait": {"$type": "string", "$ne": ""}},
+                               {"_id": 0, "ip": 1, "kind": 1, "bait": 1, "sensor_id": 1}).sort("timestamp", 1):
+        p = profile(doc.get("ip"))
+        if p is None:
+            continue
+        seen_by = readers[(str(doc.get("sensor_id") or ""), doc["bait"])]
+        if doc.get("kind") != "bait":
+            if p.ip in seen_by:
+                seen_by.remove(p.ip)
+            seen_by.append(p.ip)
+        elif seen_by and p.ip not in seen_by:
+            kind = "bait" if len(seen_by) == 1 else "bait_shared"
+            for reader in seen_by[-MAX_BAIT_READERS:]:
+                token = f"{doc['bait']}|{reader}"
+                for member in (p, profiles[reader]):
+                    member.add(kind, token)
+                    member.details[(kind, token)] = f"{doc['bait']}, read by {reader}"
+
     drops = {**window, "$or": [
         {"protocol": "mqtt", "action": {"$regex": '^(subscribe|publish) to "', "$options": "i"}},
         {"protocol": "ftp", "action": {"$regex": "^put ", "$options": "i"}},
@@ -560,6 +597,9 @@ def collect_profiles(db, since_iso: str, ignored_hosts: Optional[Set[str]] = Non
             p.add("userset", digest)
             more = f" (+{len(users) - 10} more)" if len(users) > 10 else ""
             p.details[("userset", digest)] = ", ".join(users[:10]) + more
+        for name in p.clients:
+            p.add("client", name.lower())
+            p.details.setdefault(("client", name.lower()), name)
         for ua in p.uas:
             p.add("ua", ua.lower())
             p.details.setdefault(("ua", ua.lower()), ua)
@@ -976,6 +1016,9 @@ def campaign_title(evidence: List[Dict], profiles: List[Profile], users: List[Di
                      if (row["kind"], row["value"]) in p.details), "")
 
     shell = any(p.raw_commands for p in profiles)
+    row = first("bait")
+    if row:
+        return {"kind": "Bait account", "focus": _short(row["value"].split("|", 1)[0])}
     row = first("dl_host")
     if row:
         return {"kind": "Shell dropper" if shell else "Downloader", "focus": _short_host(row["value"])}
@@ -1008,6 +1051,9 @@ def campaign_title(evidence: List[Dict], profiles: List[Profile], users: List[Di
     row = first("ua")
     if row:
         return {"kind": "HTTP tool", "focus": ua_label(row["value"])}
+    row = first("client")
+    if row:
+        return {"kind": "MCP client", "focus": _short(detail(row) or row["value"])}
     if first("userset"):
         return {"kind": "Credential spraying", "focus": _listing([u["value"] for u in users], 3)}
     if first("login"):
@@ -1032,7 +1078,7 @@ def _stage(profiles: List[Profile]) -> str:
         return "payload"
     if any(p.raw_commands for p in profiles):
         return "execution"
-    if any(p.logins for p in profiles):
+    if any(p.logins or p.tool_calls for p in profiles):
         return "access"
     return "recon"
 
@@ -1132,7 +1178,7 @@ def describe(members: List[str], profiles: Dict[str, Profile], evidence: List[Di
         "stage": _stage(group),
         "stages": {
             "recon": len(group),
-            "access": sum(1 for p in group if p.logins or p.raw_commands),
+            "access": sum(1 for p in group if p.logins or p.raw_commands or p.tool_calls),
             "execution": sum(1 for p in group if p.raw_commands),
             "payload": sum(1 for p in group if p.downloads),
         },
