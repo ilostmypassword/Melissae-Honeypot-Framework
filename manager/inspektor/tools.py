@@ -20,7 +20,7 @@ KILLCHAIN_LIMIT: int = 200
 _VALID_VERDICTS = {"malicious", "suspicious", "benign"}
 _ALLOWED_LOG_FIELDS = {
     "ip", "protocol", "action", "path", "user", "user-agent", "sensor_id", "cve", "status", "kind",
-    "client", "bait",
+    "client", "bait", "sha256", "file_type",
 }
 _MAX_LIST = 100
 CLUE_EVENTS = 2000
@@ -187,7 +187,8 @@ def get_killchain(ip: str) -> str:
                 {"ip": str(ip)},
                 {"_id": 0, "timestamp": 1, "date": 1, "hour": 1, "protocol": 1,
                  "action": 1, "path": 1, "user": 1, "user-agent": 1,
-                 "kind": 1, "cve": 1, "client": 1, "bait": 1, "sensor_id": 1},
+                 "kind": 1, "cve": 1, "client": 1, "bait": 1, "sensor_id": 1,
+                 "sha256": 1, "size": 1, "file_type": 1},
             )
             .sort("timestamp", -1)
             .limit(KILLCHAIN_LIMIT)
@@ -212,6 +213,8 @@ def get_killchain(ip: str) -> str:
             parts.append(f"client={entry['client']}")
         if entry.get("bait"):
             parts.append(f"bait={entry['bait']}")
+        if entry.get("sha256"):
+            parts.append(f"file={entry.get('file_type')}, {entry.get('size')} bytes, sha256={entry['sha256']}")
         if entry.get("sensor_id"):
             parts.append(f"sensor={entry['sensor_id']}")
         if entry.get("path"):
@@ -255,7 +258,9 @@ def get_recent_alerts(limit: int = 30) -> str:
 def search_logs(field: str, value: str, limit: int = 25) -> str:
     """Search raw honeypot logs by an exact field match and return matching
     events. Allowed fields: ip, protocol, action, path, user, user-agent,
-    sensor_id, cve, status (HTTP code), kind ("command" for shell commands). Use this to investigate a specific indicator (e.g. a username, a
+    sensor_id, cve, status (HTTP code), kind ("command" for shell commands, "file" for a
+    dropped file, "lure" for a lure file read on the web decoy, "bait" for a
+    login with the bait account), sha256, file_type. Use this to investigate a specific indicator (e.g. a username, a
     URL path or a protocol)."""
     if DB is None:
         return "Database unavailable."
@@ -278,7 +283,7 @@ def search_logs(field: str, value: str, limit: int = 25) -> str:
                 criteria,
                 {"_id": 0, "timestamp": 1, "ip": 1, "protocol": 1, "action": 1,
                  "path": 1, "user": 1, "user-agent": 1, "sensor_id": 1, "cve": 1, "status": 1, "kind": 1,
-                 "client": 1, "bait": 1},
+                 "client": 1, "bait": 1, "sha256": 1, "size": 1, "file_type": 1},
             )
             .sort("timestamp", -1)
             .limit(lim)
@@ -587,7 +592,9 @@ def get_campaign(campaign: str) -> str:
         "typical_commands": [{"command": c.get("command"), "members": c.get("members")}
                              for c in (doc.get("commands") or [])[:10]],
         "iocs": {k: [i.get("value") for i in ((doc.get("iocs") or {}).get(k) or [])[:20]]
-                 for k in ("urls", "domains", "ips")},
+                 for k in ("urls", "domains", "ips")}
+        | {"files": [{"sha256": f.get("value"), "name": f.get("name"), "type": f.get("type"),
+                      "members": f.get("members")} for f in ((doc.get("iocs") or {}).get("files") or [])[:20]]},
         "usernames": [u.get("value") for u in (doc.get("users") or [])[:15]],
         "user_agents": [u.get("value") for u in (doc.get("user_agents") or [])[:5]],
         "http_paths": [p.get("value") for p in (doc.get("paths") or [])[:10]],

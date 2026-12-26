@@ -17,6 +17,9 @@ _FIELD_GETTERS = {
     "kind":       lambda log: log.get("kind", ""),
     "client":     lambda log: log.get("client", ""),
     "bait":       lambda log: log.get("bait", ""),
+    "body":       lambda log: log.get("body", ""),
+    "sha256":     lambda log: log.get("sha256", ""),
+    "file_type":  lambda log: log.get("file_type", ""),
     "status":     lambda log: log.get("status", ""),
     "sensor":      lambda log: log.get("sensor_id", ""),
     "sensor_id":   lambda log: log.get("sensor_id", ""),
@@ -59,7 +62,8 @@ def _is_full_ip(value: str) -> bool:
 
 
 _TEXT_FIELDS = ("protocol", "action", "ip", "date", "hour", "timestamp", "user", "password",
-                "user-agent", "path", "cve", "sensor_id", "kind", "client", "bait")
+                "user-agent", "path", "cve", "sensor_id", "kind", "client", "bait",
+                "body", "sha256", "file_type")
 _NUMERIC_FIELDS = ("port", "status")
 _SEARCHABLE_FIELDS = _TEXT_FIELDS + _NUMERIC_FIELDS
 
@@ -298,7 +302,7 @@ _MATCH_NOTHING = {"_id": {"$in": []}}
 _MONGO_FIELDS = {
     "protocol": "protocol", "action": "action", "ip": "ip", "date": "date",
     "user": "user", "password": "password", "user-agent": "user-agent", "path": "path", "cve": "cve", "kind": "kind",
-    "client": "client", "bait": "bait",
+    "client": "client", "bait": "bait", "body": "body", "sha256": "sha256", "file_type": "file_type",
     "sensor": "sensor_id", "sensor_id": "sensor_id",
 }
 

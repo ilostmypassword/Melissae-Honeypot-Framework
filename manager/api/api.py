@@ -154,9 +154,11 @@ def _page_args(args, default_limit, max_limit):
 
 MAX_LOG_KEYS = 32
 _LOG_KEY_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_SHA256_RE = re.compile(r"[0-9a-f]{64}")
 _SERVER_LOG_KEYS = {"_id", "hash", "sensor_id", "ingested_at"}
 _CREDENTIAL_KEYS = {"user": MAX_FIELD_LEN, "password": MAX_PASSWORD_LEN}
 _TEXT_LOG_KEYS = {"protocol", "action", "ip", "path", "user", "password", "user-agent", "cve", "kind", "client", "bait",
+                  "body", "file_type",
                   "date", "hour", "timestamp", "time", "datetime"}
 
 
@@ -168,6 +170,10 @@ def _sanitize_log_entry(entry):
         if not isinstance(k, str) or not _LOG_KEY_RE.fullmatch(k) or k in _SERVER_LOG_KEYS:
             continue
         if k in _TEXT_LOG_KEYS and not isinstance(v, str):
+            continue
+        if k == "sha256" and not (isinstance(v, str) and _SHA256_RE.fullmatch(v)):
+            continue
+        if k == "size" and (type(v) is not int or v < 0):
             continue
         if k in _CREDENTIAL_KEYS:
             sanitized[k] = "".join(c for c in v if c.isprintable())[:_CREDENTIAL_KEYS[k]]
@@ -631,7 +637,8 @@ def _threat_scope(args):
     return scope
 
 
-_WITH_PASSWORD = {"protocol": {"$in": ["ssh", "ftp", "telnet"]}, "kind": {"$ne": "command"},
+_AUTH_PROTOCOLS = ("ssh", "ftp", "telnet", "http")
+_WITH_PASSWORD = {"protocol": {"$in": list(_AUTH_PROTOCOLS)}, "kind": {"$ne": "command"},
                   "password": {"$type": "string"}}
 
 
@@ -642,7 +649,7 @@ def api_insights():
         {"$match": _build_log_stats_query(request.args)},
         {"$facet": {
             "ips": _top("ip", 10),
-            "users": _top("user", 20, {"protocol": {"$in": ["ssh", "ftp", "telnet"]},
+            "users": _top("user", 20, {"protocol": {"$in": list(_AUTH_PROTOCOLS)},
                                        "kind": {"$ne": "command"},
                                        "action": {"$regex": _LOGIN_ACTION_PATTERN, "$options": "i"},
                                        "user": {"$type": "string", "$ne": ""}}),
@@ -656,7 +663,8 @@ def api_insights():
             ],
             "paths": _top("path", 10, {**http, "path": {"$type": "string", "$ne": ""}}),
             "user_agents": _top("user-agent", 10, {**http, "user-agent": {"$type": "string", "$ne": ""}}),
-            "methods": _top("action", 8, {**http, "kind": {"$ne": "command"}}),
+            "methods": _top("action", 8, {**http, "kind": {"$ne": "command"},
+                                          "action": {"$not": re.compile(_LOGIN_ACTION_PATTERN, re.I)}}),
         }},
     ]
     try:
@@ -723,8 +731,8 @@ _HOST_RE = re.compile(r"^(?:[a-z0-9-]{1,63}\.)+[a-z]{2,24}$", re.I)
 
 
 def _is_command(event):
-    if event.get("kind") == "command":
-        return True
+    if event.get("kind") in ("command", "file"):
+        return event["kind"] == "command"
     return (event.get("protocol") in _SHELL_PROTOCOLS
             and not _AUTH_ACTION_RE.match(str(event.get("action") or "")))
 
@@ -761,7 +769,7 @@ def _build_sessions(events):
     sessions = {}
     for ev in events:
         proto = ev.get("protocol")
-        if proto not in _SHELL_PROTOCOLS and ev.get("kind") != "command":
+        if ev.get("kind") == "file" or (proto not in _SHELL_PROTOCOLS and ev.get("kind") != "command"):
             continue
         dt = _parse_log_datetime(ev)
         if dt is None:
@@ -817,13 +825,40 @@ def _bait_use(events):
     for ev in events:
         if not isinstance(ev.get("bait"), str) or not ev["bait"]:
             continue
-        row = used.setdefault(ev["bait"], {"user": ev["bait"], "read_at": None, "used_at": None, "protocols": set()})
+        row = used.setdefault(ev["bait"], {"user": ev["bait"], "read_at": None, "read_on": None, "used_at": None,
+                                           "protocols": set()})
         if ev.get("kind") == "bait":
             row["used_at"] = row["used_at"] or ev.get("timestamp")
             row["protocols"].add(ev.get("protocol"))
         else:
+            row["read_on"] = row["read_on"] or ev.get("protocol")
             row["read_at"] = row["read_at"] or ev.get("timestamp")
     return [{**row, "protocols": sorted(row["protocols"])} for row in used.values()]
+
+
+MAX_PROFILE_FILES = 100
+
+
+def _dropped_files(db, ip):
+    rows = list(db["logs"].aggregate([
+        {"$match": {"ip": ip, "sha256": {"$type": "string"}}},
+        {"$sort": {"timestamp": 1}},
+        {"$group": {"_id": "$sha256", "size": {"$first": "$size"}, "type": {"$first": "$file_type"},
+                    "paths": {"$addToSet": "$path"}, "protocols": {"$addToSet": "$protocol"},
+                    "drops": {"$sum": 1}, "first_seen": {"$first": "$timestamp"},
+                    "last_seen": {"$last": "$timestamp"}}},
+        {"$sort": {"last_seen": -1, "_id": 1}},
+        {"$limit": MAX_PROFILE_FILES},
+    ]))
+    others = {row["_id"]: row["ips"] for row in db["logs"].aggregate([
+        {"$match": {"sha256": {"$in": [row["_id"] for row in rows]}, "ip": {"$ne": ip}}},
+        {"$group": {"_id": {"sha256": "$sha256", "ip": "$ip"}}},
+        {"$group": {"_id": "$_id.sha256", "ips": {"$sum": 1}}},
+    ])} if rows else {}
+    return [{"sha256": row["_id"], "size": row["size"], "type": row["type"],
+             "paths": sorted(str(path) for path in row["paths"] if path)[:20], "protocols": sorted(row["protocols"]),
+             "drops": row["drops"], "first_seen": row["first_seen"], "last_seen": row["last_seen"],
+             "other_ips": others.get(row["_id"], 0)} for row in rows]
 
 
 def _score_breakdown(threat):
@@ -872,7 +907,7 @@ def _profile_activity(events):
     for ev in events:
         proto = ev.get("protocol")
         action = str(ev.get("action") or "")
-        is_login = proto in ("ssh", "ftp", "telnet") and ev.get("kind") != "command" \
+        is_login = proto in _AUTH_PROTOCOLS and ev.get("kind") != "command" \
             and _AUTH_ACTION_RE.match(action)
         if is_login and isinstance(ev.get("password"), str):
             user, password = str(ev.get("user") or ""), ev["password"]
@@ -960,6 +995,7 @@ def _attacker_profile(db, ip, trusted):
         "agent_clues": agent_clues.agent_clues(_merge_events(events, shell_events)),
         "bait": _bait_use(db["logs"].find({"ip": ip, "bait": {"$type": "string"}}, _BAIT_FIELDS)
                           .sort("timestamp", 1).limit(PROFILE_EVENT_LIMIT)),
+        "files": _dropped_files(db, ip),
         "note": {"text": note.get("text", ""), "updated_at": note.get("updated_at")},
         **activity,
     }
@@ -2017,7 +2053,7 @@ V1_RANGES = ("today", *_RANGE_DELTAS)
 V1_VERDICTS = ("malicious", "suspicious", "benign")
 _V1_THREAT_LISTS = ("reasons", "rules", "tags", "mitre", "protocols", "sensors")
 _V1_ACTIVITY_FIELDS = ("total_events", "credentials", "http", "ftp_files", "modbus_writes", "mqtt", "iocs",
-                       "agent_clues", "bait")
+                       "agent_clues", "bait", "files")
 _V1_ALERT_FIELDS = ("rule_id", "rule_name", "severity", "score", "count", "first_seen", "last_seen")
 _V1_SESSION_FIELDS = ("protocol", "start", "end", "visits", "users", "sensors", "cves", "failed_logins",
                       "successful_logins")

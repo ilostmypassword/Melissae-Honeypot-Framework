@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import hashlib
 import json
 import logging
 import os
@@ -10,12 +11,13 @@ import sqlite3
 import ssl
 import subprocess
 import sys
+import tarfile
 import threading
 import time
 from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
-from typing import Optional
+from typing import Collection, Dict, Optional, Set
 
 import requests
 import yaml
@@ -33,6 +35,7 @@ log = logging.getLogger('melissae-sensor')
 # sustained, while still yielding regularly to parsing and health reporting.
 MAX_BATCHES_PER_CYCLE = 20
 SENSOR_ENV = Path(__file__).resolve().parent.parent / '.env'
+SENSOR_LURE = SENSOR_ENV.parent / 'persona' / 'lure.json'
 MAX_BATCH_BYTES = 3 * 1024 * 1024
 
 def utc_now_iso() -> str:
@@ -53,6 +56,62 @@ def read_bait_user(env_path: Path) -> Optional[str]:
     except (OSError, UnicodeDecodeError):
         return None
     return found[-1] if found else None
+
+# Paths of the web decoy that give the bait account away
+def read_lure_paths(manifest: Path) -> Collection[str]:
+    try:
+        paths = json.loads(manifest.read_text(encoding='utf-8'))['paths']
+        return frozenset(p for p in paths if isinstance(p, str))
+    except (OSError, ValueError, KeyError, TypeError):
+        return frozenset()
+
+
+# Hashes of the programs shipped with a shell decoy, read once per image. A
+# visitor who copies one of them has brought nothing
+class ShippedFiles:
+    FOLDERS = ('/usr/bin', '/usr/sbin', '/etc/skel')
+    RETRY_SECONDS = 300
+
+    def __init__(self):
+        self.by_image: Dict[str, Set[str]] = {}
+        self.images: Dict[str, tuple] = {}
+
+    def __call__(self, module: str) -> Collection[str]:
+        if module not in ('ssh', 'telnet'):
+            return ()
+        image, checked = self.images.get(module, ('', -self.RETRY_SECONDS))
+        if time.monotonic() - checked >= self.RETRY_SECONDS:
+            image = self._image(f'melissae_{module}')
+            self.images[module] = (image, time.monotonic())
+        if image and image not in self.by_image:
+            self.by_image[image] = self._hashes(f'melissae_{module}')
+        return self.by_image.get(image, ())
+
+    @staticmethod
+    def _image(container: str) -> str:
+        try:
+            return subprocess.run(['docker', 'inspect', '-f', '{{.Image}}', container], capture_output=True,
+                                  text=True, timeout=10, check=True).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return ''
+
+    def _hashes(self, container: str) -> Set[str]:
+        found = set()
+        for folder in self.FOLDERS:
+            try:
+                with subprocess.Popen(['docker', 'cp', f'{container}:{folder}', '-'], stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL) as proc:
+                    with tarfile.open(fileobj=proc.stdout, mode='r|') as archive:
+                        for member in archive:
+                            if member.isreg() and member.size:
+                                digest, part = hashlib.sha256(), archive.extractfile(member)
+                                for chunk in iter(lambda: part.read(1 << 20), b''):
+                                    digest.update(chunk)
+                                found.add(digest.hexdigest())
+            except (OSError, tarfile.TarError) as e:
+                log.warning(f"Files of {container}:{folder} not listed: {e}")
+        return found
+
 
 def config_mtime(path: Path) -> float:
     try:
@@ -430,7 +489,7 @@ class HealthHandler(BaseHTTPRequestHandler):
             self._json_response(500, {'error': 'Command execution failed'})
 
     MODULE_CONTAINERS = {
-        'http': ('melissae_apache1', 'melissae_apache2', 'melissae_proxy'),
+        'http': ('melissae_web', 'melissae_proxy'),
     }
 
     @classmethod
@@ -703,13 +762,14 @@ def main():
         'sensor_id': sensor_id,
         'status': 'healthy',
         'uptime_seconds': 0,
-        'version': '2.15',
+        'version': '2.16',
         'modules': [],
         'buffer': {'pending_logs': 0, 'oldest_pending': None},
         'last_push': None,
         'last_push_status': None,
     }
 
+    shipped_files = ShippedFiles()
     HealthHandler.enabled_modules = enabled_modules
     health_server = start_health_server(config, sensor_state)
 
@@ -739,7 +799,8 @@ def main():
 
         backlog = False
         try:
-            new_logs = parse_all_modules(logs_dir, enabled_modules, parser_state, read_bait_user(SENSOR_ENV))
+            new_logs = parse_all_modules(logs_dir, enabled_modules, parser_state, read_bait_user(SENSOR_ENV),
+                                         read_lure_paths(SENSOR_LURE), shipped_files)
             if new_logs:
                 try:
                     buffer.insert(new_logs)

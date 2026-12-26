@@ -8,7 +8,7 @@ import { useDocumentTitle, useRemote } from '../hooks'
 import Password, { LoginPair, isSearchable, loginTerm } from '../components/Password'
 import RankedList from '../components/RankedList'
 import { CampaignTitle } from '../components/CampaignBits'
-import { Empty, IocPanel, Section } from '../components/Panels'
+import { Empty, FilesPanel, IocPanel, Section } from '../components/Panels'
 import { buildStixBundle, downloadJson } from '../stix'
 import {
   copyText, countryFlag, formatDuration, formatNumber, formatTimestampUTC, mitreUrl, mqlTerm, networkLabel, timeAgo, timestampToMs,
@@ -90,6 +90,7 @@ export default function AttackerProfile() {
 
   const threat = data.threat || {}
   const indicatorCount = data.iocs.urls.length + data.iocs.domains.length + data.iocs.ips.length + data.credentials.length
+    + data.files.length
   const searchAll = () => navigate(`/search?q=${encodeURIComponent(mqlTerm('ip', data.ip))}&range=all`)
   const tabs = [
     { id: 'overview', label: 'Overview' },
@@ -195,7 +196,7 @@ function Header({ data, threat, onSearch }) {
 
   const exportStix = async () => {
     const seen = { first_seen: data.first_seen, last_seen: data.last_seen }
-    downloadJson(await buildStixBundle([{ ...seen, ...threat, ip: data.ip }]), `melissae-ioc_${data.ip.replace(/[^\w.-]/g, '_')}.json`)
+    downloadJson(await buildStixBundle([{ ...seen, ...threat, ip: data.ip, files: data.files }]), `melissae-ioc_${data.ip.replace(/[^\w.-]/g, '_')}.json`)
   }
 
   return (
@@ -318,17 +319,17 @@ function TrustedPanel({ ip, trusted }) {
 
 function BaitPanel({ bait }) {
   return (
-    <Section title="Bait account" subtitle="An account that only the MCP honeypot gives away.">
+    <Section title="Bait account" subtitle="An account that only the MCP and web honeypots give away.">
       <ul className="space-y-3">
         {bait.map(b => (
           <li key={b.user} className="text-xs space-y-1">
             <Link to={`/search?q=${encodeURIComponent(mqlTerm('bait', b.user))}&range=all`} className="font-mono text-[13px] text-text-primary hover:text-accent-hover break-all" title="Show every address that read or used this account">
               {b.user}
             </Link>
-            {b.read_at && <div className="text-text-secondary">Read on the MCP honeypot {formatTimestampUTC(b.read_at)}</div>}
+            {b.read_at && <div className="text-text-secondary">Read on the {b.read_on === 'http' ? 'web' : 'MCP'} honeypot {formatTimestampUTC(b.read_at)}</div>}
             {b.used_at && (
               <div className="text-verdict-malicious">
-                Used to log in ({b.protocols.map(p => p.toUpperCase()).join(', ')}) {formatTimestampUTC(b.used_at)}
+                Tried to log in with it ({b.protocols.map(p => p.toUpperCase()).join(', ')}) {formatTimestampUTC(b.used_at)}
               </div>
             )}
             {b.used_at && !b.read_at && <div className="text-text-muted">No read by this address in the logs: another one probably passed it on.</div>}
@@ -778,11 +779,17 @@ function TriageButton({ children, ...props }) {
 function Indicators({ data }) {
   const hasIocs = data.iocs.urls.length + data.iocs.domains.length + data.iocs.ips.length > 0
   const other = otherActivityBlocks(data)
-  if (!hasIocs && data.credentials.length === 0 && data.logins.length === 0 && other.length === 0) {
+  if (!hasIocs && data.files.length === 0 && data.credentials.length === 0 && data.logins.length === 0 && other.length === 0) {
     return <div className="glass-card"><Empty>No indicator extracted for this attacker.</Empty></div>
   }
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+      {data.files.length > 0 && (
+        <FilesPanel
+          files={data.files.map(f => ({ ...f, names: f.paths }))}
+          note={f => (f.other_ips > 0 ? `Also dropped by ${plural(f.other_ips, 'other IP')}` : 'Only dropped by this IP')}
+        />
+      )}
       {hasIocs && <IocPanel iocs={data.iocs} />}
       {data.credentials.length > 0 && <CredentialsPanel credentials={data.credentials} />}
       {data.logins.length > 0 && <LoginsPanel ip={data.ip} logins={data.logins} />}

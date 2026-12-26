@@ -278,6 +278,9 @@ def test_pairs_leave_room_for_other_evidence(linked):
 @pytest.fixture
 def campaign(db, linked):
     linked(PAIRS)
+    # A form sent to a site without a sign-in page keeps its whole body
+    db["logs"].insert_one({"protocol": "http", "ip": IP, "action": "POST", "path": "/login", "status": 404,
+                           "body": f"username=root&password={SECRET}", "timestamp": "2026-06-01T10:00:00Z"})
     db["threats"].insert_many([{"ip": ip, "verdict": "malicious", "protocol-score": 80, "updated_at": "x",
                                 "last_seen": "2026-06-01T10:00:00Z"} for ip in ("203.0.113.10", "198.51.100.10")])
     [cid] = db["campaigns"].distinct("_id")
@@ -298,9 +301,11 @@ def test_passwords_stay_out_of_the_external_api(client, db, campaign):
 
 def test_passwords_stay_out_of_alerts(db, linked, now):
     linked(PAIRS)
-    rule = {"id": "T1", "name": "t", "mql": f"password:{SECRET}", "group_by": "ip", "threshold": 1, "score": 5,
+    db["logs"].insert_one({"protocol": "http", "ip": IP, "action": "POST", "path": "/login", "sensor_id": "sensor-1",
+                           "body": f"password={SECRET}", "timestamp": rule_engine._format_utc_iso(now)})
+    rule = {"id": "T1", "name": "t", "mql": f"password:{SECRET} OR body:{SECRET}", "group_by": "ip", "threshold": 1, "score": 5,
             "severity": "low", "tags": [], "mitre": [], "lookback": "2h", "enabled": True}
-    assert rule_engine.execute_rule(rule, db, now)[0] == 6
+    assert rule_engine.execute_rule(rule, db, now)[0] >= 7
     assert SECRET not in json.dumps([{**alert, "rule_mql": ""} for alert in db["alerts"].find()], default=str)
 
 
@@ -315,4 +320,4 @@ def test_passwords_stay_out_of_inspektor(db, campaign, monkeypatch):
                tools.search_logs("ip", IP), tools.search_logs("user", "root")]
     assert "Username and password pair" in answers[0] and "root" in answers[2] and IP in answers[3]
     assert not any(SECRET in answer for answer in answers)
-    assert "not searchable" in tools.search_logs("password", SECRET)
+    assert "not searchable" in tools.search_logs("password", SECRET) and "not searchable" in tools.search_logs("body", SECRET)

@@ -18,59 +18,79 @@ services:
     volumes:
       - ./logs:/logs
       - telnetd_logs:/relay/telnetd
+      - ../modules/ftp/server:/drops/ftp/files:ro
+      - ssh_home:/drops/ssh/home:ro
+      - ssh_tmp:/drops/ssh/tmp:ro
+      - ssh_var_tmp:/drops/ssh/var_tmp:ro
+      - ssh_shm:/drops/ssh/shm:ro
+      - telnet_home:/drops/telnet/home:ro
+      - telnet_tmp:/drops/telnet/tmp:ro
+      - telnet_var_tmp:/drops/telnet/var_tmp:ro
+      - telnet_shm:/drops/telnet/shm:ro
     network_mode: none
     read_only: true
     cap_drop:
       - ALL
     cap_add:
       - DAC_OVERRIDE
+      # Reads a dropped file without changing its access time
+      - FOWNER
     security_opt:
       - no-new-privileges:true
     pids_limit: 16
-    mem_limit: 96m
+    mem_limit: 160m
 
-  melissae_apache1:
+  melissae_web:
     build:
       context: ..
       dockerfile: modules/web/Dockerfile
-    container_name: melissae_apache1
+    container_name: melissae_web
     restart: unless-stopped
     logging: *bounded-logs
+    environment:
+      - SITE_SEED=${PERSONA_SEED:-}
     volumes:
-      - ./persona/web:/usr/local/apache2/htdocs:ro
+      - ./persona/web:/site:ro
+    networks:
+      - melissae_backend
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
-    pids_limit: 512
-    mem_limit: 512m
+    read_only: true
+    pids_limit: 32
+    mem_limit: 128m
+    cpus: 0.5
 
-  melissae_apache2:
-    build:
-      context: ..
-      dockerfile: modules/web/Dockerfile
-    container_name: melissae_apache2
-    restart: unless-stopped
-    logging: *bounded-logs
-    volumes:
-      - ./persona/web:/usr/local/apache2/htdocs:ro
-    security_opt:
-      - no-new-privileges:true
-    pids_limit: 512
-    mem_limit: 512m
+  # The 2.15 script still asks for these two when its 'update' starts the modules:
+  # nothing runs under these names, and compose removes the old containers
+  melissae_apache1: &replaced
+    image: nginx:1
+    deploy:
+      replicas: 0
+  melissae_apache2: *replaced
 
   melissae_proxy:
     image: nginx:1
     container_name: melissae_proxy
     restart: unless-stopped
     logging: *bounded-logs
+    # nginx reads its files once: a new value here makes compose restart it
+    environment:
+      - SITE_REV=${WEB_SITE:-}-${PERSONA_SEED:-}-${RECORD_PASSWORDS-yes}
     ports:
       - "80:80"
     volumes:
       - ../modules/web/conf/proxy.conf:/etc/nginx/nginx.conf:ro
+      - ./persona/server:/etc/nginx/persona:ro
+      - ./persona/web:/usr/share/nginx/html:ro
       - ./logs/web:/var/log/nginx
+    networks:
+      - default
+      - melissae_backend
     depends_on:
       - melissae_guard
-      - melissae_apache1
-      - melissae_apache2
+      - melissae_web
     security_opt:
       - no-new-privileges:true
     pids_limit: 64
@@ -119,14 +139,18 @@ services:
     environment:
       - ACCOUNT_NAME=${SHELL_USER:?missing sensor persona, start the modules with melissae-sensor.sh}
       - ACCOUNT_SECRET=${SHELL_PASSWORD:?missing sensor persona, start the modules with melissae-sensor.sh}
-      - BAIT_NAME=${BAIT_USER:-}
-      - BAIT_SECRET=${BAIT_PASSWORD:-}
+      - SECOND_NAME=${BAIT_USER:-}
+      - SECOND_SECRET=${BAIT_PASSWORD:-}
       - LOG_GID=${LOG_GID:-0}
       - LOGIN_TRACE=${RECORD_PASSWORDS-yes}
     ports:
       - "22:22"
     volumes:
       - ./logs/ssh:/var/log
+      - {type: volume, source: ssh_home, target: /home, volume: {nocopy: true}}
+      - {type: volume, source: ssh_tmp, target: /tmp, volume: {nocopy: true}}
+      - {type: volume, source: ssh_var_tmp, target: /var/tmp, volume: {nocopy: true}}
+      - {type: volume, source: ssh_shm, target: /dev/shm, volume: {nocopy: true}}
     networks:
       - melissae_shells
     security_opt:
@@ -137,11 +161,7 @@ services:
       - SETFCAP
       - SETPCAP
     tmpfs:
-      - /home:rw,exec,nosuid,nodev,mode=755,size=64m,nr_inodes=8192
-      - /tmp:rw,exec,nosuid,nodev,mode=1777,size=32m,nr_inodes=4096
-      - /var/tmp:rw,exec,nosuid,nodev,mode=1777,size=16m,nr_inodes=4096
       - /run/lock:rw,noexec,nosuid,nodev,mode=1777,size=4m,nr_inodes=1024
-    shm_size: 16m
     pids_limit: 256
     mem_limit: 256m
     cpus: 0.5
@@ -202,14 +222,18 @@ services:
     environment:
       - ACCOUNT_NAME=${SHELL_USER:?missing sensor persona, start the modules with melissae-sensor.sh}
       - ACCOUNT_SECRET=${SHELL_PASSWORD:?missing sensor persona, start the modules with melissae-sensor.sh}
-      - BAIT_NAME=${BAIT_USER:-}
-      - BAIT_SECRET=${BAIT_PASSWORD:-}
+      - SECOND_NAME=${BAIT_USER:-}
+      - SECOND_SECRET=${BAIT_PASSWORD:-}
       - LOG_GID=${LOG_GID:-0}
       - LOGIN_TRACE=${RECORD_PASSWORDS-yes}
     ports:
       - "23:23"
     volumes:
       - ./logs/telnet:/var/log
+      - {type: volume, source: telnet_home, target: /home, volume: {nocopy: true}}
+      - {type: volume, source: telnet_tmp, target: /tmp, volume: {nocopy: true}}
+      - {type: volume, source: telnet_var_tmp, target: /var/tmp, volume: {nocopy: true}}
+      - {type: volume, source: telnet_shm, target: /dev/shm, volume: {nocopy: true}}
     networks:
       - melissae_shells
     security_opt:
@@ -220,11 +244,7 @@ services:
       - SETFCAP
       - SETPCAP
     tmpfs:
-      - /home:rw,exec,nosuid,nodev,mode=755,size=64m,nr_inodes=8192
-      - /tmp:rw,exec,nosuid,nodev,mode=1777,size=32m,nr_inodes=4096
-      - /var/tmp:rw,exec,nosuid,nodev,mode=1777,size=16m,nr_inodes=4096
       - /run/lock:rw,noexec,nosuid,nodev,mode=1777,size=4m,nr_inodes=1024
-    shm_size: 16m
     pids_limit: 512
     mem_limit: 256m
     cpus: 0.5
@@ -318,6 +338,7 @@ services:
     hostname: ${SHELL_HOSTNAME:?missing sensor persona, start the modules with melissae-sensor.sh}
     environment:
       - DECOY_BRAND=${WEB_BRAND:?missing sensor persona, start the modules with melissae-sensor.sh}
+      - DECOY_SEED=${PERSONA_SEED:-}
     ports:
       - "80:80"
     volumes:
@@ -354,6 +375,7 @@ services:
     hostname: ${SHELL_HOSTNAME:?missing sensor persona, start the modules with melissae-sensor.sh}
     environment:
       - DECOY_BRAND=${WEB_BRAND:?missing sensor persona, start the modules with melissae-sensor.sh}
+      - DECOY_SEED=${PERSONA_SEED:-}
       - BAIT_NAME=${BAIT_USER:-}
       - BAIT_SECRET=${BAIT_PASSWORD:-}
     ports:
@@ -376,6 +398,8 @@ services:
       - melissae_shells
 
 networks:
+  melissae_backend:
+    internal: true
   melissae_shells:
     driver: bridge
     enable_ipv6: false
@@ -393,3 +417,52 @@ volumes:
       type: tmpfs
       device: tmpfs
       o: "size=32m,nr_inodes=1024,nosuid,nodev,noexec"
+  # In memory, as before, but shared with melissae_guard which reads the files dropped there
+  ssh_home:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=64m,nr_inodes=8192,mode=755,nosuid,nodev"
+  ssh_tmp:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=32m,nr_inodes=4096,mode=1777,nosuid,nodev"
+  ssh_var_tmp:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=16m,nr_inodes=4096,mode=1777,nosuid,nodev"
+  ssh_shm:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=16m,nr_inodes=4096,mode=1777,nosuid,nodev"
+  telnet_home:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=64m,nr_inodes=8192,mode=755,nosuid,nodev"
+  telnet_tmp:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=32m,nr_inodes=4096,mode=1777,nosuid,nodev"
+  telnet_var_tmp:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=16m,nr_inodes=4096,mode=1777,nosuid,nodev"
+  telnet_shm:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=16m,nr_inodes=4096,mode=1777,nosuid,nodev"

@@ -180,6 +180,28 @@ function ipIndicator(threat, identityId) {
 }
 
 
+const SHA256_RE = /^[0-9a-f]{64}$/
+const PLAIN_TYPES = new Set(['text', 'data'])
+
+// A text or an unknown content says little on another network: only programs,
+// scripts, archives and documents are exported
+async function fileIndicators(files, owner, description, version, seen, identityId) {
+  const kept = (files || []).filter(f => SHA256_RE.test(f.sha256 || '') && f.type && !PLAIN_TYPES.has(f.type))
+  return Promise.all(kept.map(f => {
+    const pattern = `[file:hashes.'SHA-256' = '${f.sha256}']`
+    return stixObject('indicator', `${owner}:${pattern}`, version, {
+      created_by_ref: identityId,
+      name: `Dropped file ${sanitizeText(f.name, 100)}`,
+      description: `${sanitizeText(f.type, 40)} file. ${description}`,
+      indicator_types: ['malicious-activity'],
+      pattern_type: 'stix',
+      pattern,
+      ...validity(seen, version.created),
+    })
+  }))
+}
+
+
 export async function buildStixBundle(threats) {
   const identity = await makeIdentity()
   const attackers = threats.filter(threat => sanitizeIP(threat.ip))
@@ -188,7 +210,13 @@ export async function buildStixBundle(threats) {
   const relationships = await Promise.all(attackers.flatMap((threat, i) => (threat.mitre || [])
     .filter(value => techniques.has(value))
     .map(value => makeRelationship('indicates', indicators[i], techniques.get(value), { created: indicators[i].created }, identity.id))))
-  return makeBundle([identity, ...indicators, ...techniques.values(), ...relationships])
+  const drops = (await Promise.all(attackers.map(async (threat, i) => {
+    const files = await fileIndicators((threat.files || []).map(f => ({ ...f, name: (f.paths || [])[0]?.split('/').pop() || f.sha256.slice(0, 12) })),
+      indicators[i].id, `Dropped on a Melissae honeypot by ${sanitizeIP(threat.ip)}.`, versionOf(threat), threat, identity.id)
+    const links = await Promise.all(files.map(file => makeRelationship('related-to', file, indicators[i], { created: file.created }, identity.id)))
+    return [...files, ...links]
+  }))).flat()
+  return makeBundle([identity, ...indicators, ...techniques.values(), ...relationships, ...drops])
 }
 
 
@@ -245,7 +273,10 @@ export async function buildCampaignStixBundle(campaign, threats) {
     })
   }))
 
-  const indicators = [...attackers, ...network]
+  const files = await fileIndicators((iocs.files || []).map(f => ({ ...f, sha256: f.value })), campaignObject.id,
+    `Used by Melissae campaign #${campaign.id}.`, version, campaign, identity.id)
+
+  const indicators = [...attackers, ...network, ...files]
   const relationships = await Promise.all(indicators
     .map(indicator => makeRelationship('indicates', indicator, campaignObject, once, identity.id)))
 

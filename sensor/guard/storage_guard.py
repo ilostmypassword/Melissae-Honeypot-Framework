@@ -5,9 +5,10 @@ import errno
 import os
 import signal
 import stat
+import subprocess
 import sys
 import time
-from typing import Dict, Tuple
+from typing import Dict, Optional, Tuple
 
 MIB = 1024 * 1024
 INTERVAL_SECONDS = 2
@@ -171,14 +172,25 @@ def run_once(limit: int, positions: Dict[str, Dict[str, Tuple[int, int]]]) -> No
     trim_tree(LOGS_DIR, limit)
 
 
+# In a process of its own: hashing a large file must not delay the log limits
+def keep_watching(watcher: Optional[subprocess.Popen]) -> subprocess.Popen:
+    if watcher is not None:
+        if watcher.poll() is None:
+            return watcher
+        print(f"[storage_guard] file watch stopped (exit code {watcher.returncode}), starting it again")
+    return subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "file_watch.py")])
+
+
 def main() -> int:
     limit = int_env("LOG_FILE_MAX_MB", 64, 8, 10240) * MIB
     os.umask(0o027)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     print(f"[storage_guard] each log file is kept under {limit // MIB} MB")
     positions: Dict[str, Dict[str, Tuple[int, int]]] = {}
+    watcher = None
     while True:
         try:
+            watcher = keep_watching(watcher)
             run_once(limit, positions)
         except Exception as e:
             print(f"[storage_guard] {e!r}")

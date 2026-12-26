@@ -162,3 +162,27 @@ test('missing or unreadable values', async () => {
   check(await buildStixBundle([THREAT, THREAT, { ...V6, updated_at: '2026-10-01T00:00:00Z' }]))
   check(await buildCampaignStixBundle({ id: 1 }, []))
 })
+
+const HASH = 'ab'.repeat(32)
+const FILES = [
+  { sha256: HASH, type: 'elf-arm', paths: ['/tmp/bot'] },
+  { sha256: 'cd'.repeat(32), type: 'text', paths: ['/tmp/note'] },
+  { sha256: "x' OR 1", type: 'script', paths: ['/tmp/bad'] },
+]
+
+test('dropped programs are exported, texts and invalid hashes are not', async () => {
+  const bundle = await buildStixBundle([{ ...THREAT, files: FILES }])
+  check(bundle)
+  const files = byType(bundle, 'indicator').filter(object => object.pattern.startsWith('[file:'))
+  assert.deepEqual(files.map(object => [object.name, object.pattern]), [['Dropped file bot', `[file:hashes.'SHA-256' = '${HASH}']`]])
+  assert.ok(byType(bundle, 'relationship').some(link => link.source_ref === files[0].id && link.target_ref === IDS.attacker))
+  const again = await buildStixBundle([{ ...THREAT, files: FILES }])
+  assert.equal(again.id, bundle.id)
+})
+
+test('files of a campaign are exported', async () => {
+  const iocs = { ...CAMPAIGN.iocs, files: [{ value: HASH, name: 'bot', type: 'elf-arm', members: 2 }] }
+  const bundle = await campaignBundle({ iocs })
+  check(bundle)
+  assert.equal(byType(bundle, 'indicator').filter(object => object.pattern.startsWith('[file:')).length, 1)
+})

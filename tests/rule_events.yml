@@ -230,3 +230,26 @@ MLS029:
     - {protocol: http, action: GET, path: /mcp, status: 404}
     - {protocol: http, action: GET, path: /img/cursor.png, status: 200}
     - {protocol: http, action: cat /root/.claude/x, kind: command, cve: CVE-2021-41773}
+
+MLS030:
+  match:
+    - {protocol: ssh, action: File dropped, path: /tmp/x, kind: file, file_type: elf-x86_64, size: 900}
+    - {protocol: ftp, action: File dropped, path: /up/run.sh, kind: file, file_type: script, size: 20}
+    - {protocol: telnet, action: File dropped, path: /tmp/a.exe, kind: file, file_type: pe, size: 20}
+  ignore:
+    - {protocol: ssh, action: File dropped, path: /tmp/elf.txt, kind: file, file_type: text, size: 20}
+    - {protocol: ssh, action: echo file_type:elf, kind: command}
+
+MLS031:
+  match:
+    - {protocol: http, action: Login failed, path: /login, user: admin, status: 401}
+  ignore:
+    - {protocol: http, action: POST, path: /login, status: 404}
+    - {protocol: ftp, action: Login failed, user: admin}
+
+MLS032:
+  match:
+    - {protocol: http, action: GET, path: /.env, status: 200, kind: lure, bait: svc-report}
+  ignore:
+    - {protocol: http, action: GET, path: /.env, status: 404}
+    - {protocol: mcp, action: read_file, kind: command, status: 200, bait: svc-report}

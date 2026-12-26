@@ -1,10 +1,10 @@
 id: MLS028
 name: Bait account used
 description: >
-  Login attempt with the account that only the MCP honeypot gives away. Nobody
-  can guess it: the attacker read it there, or got it from someone who did. An
-  address that never called the MCP tools is the second step of the same
-  operation.
+  Login attempt with the account that only the MCP honeypot and the lure file of
+  the web honeypot give away. Nobody can guess it: the attacker read it there,
+  or got it from someone who did. An address that never read it is the second
+  step of the same operation.
 severity: critical
 enabled: true
 schedule: "*/1 * * * *"

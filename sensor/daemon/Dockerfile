@@ -16,7 +16,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 RUN adduser --disabled-password --gecos "" sensoruser
 
-COPY log_parser.py sensor_daemon.py /app/
+COPY log_parser.py file_drops.py sensor_daemon.py /app/
 
 RUN mkdir -p /var/lib/melissae /etc/melissae/certs /logs \
     && chown -R sensoruser:sensoruser /var/lib/melissae /app

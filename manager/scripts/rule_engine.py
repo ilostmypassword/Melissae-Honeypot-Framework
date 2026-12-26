@@ -458,6 +458,7 @@ def _evaluate_rule(rule: Dict, db, now: datetime, cutoff: datetime,
                     "kind":       log.get("kind"),
                     "client":     log.get("client"),
                     "bait":       log.get("bait"),
+                    **{key: log[key] for key in ("sha256", "size", "file_type") if log.get(key) is not None},
                     "date":       log.get("date"),
                     "hour":       log.get("hour"),
                     "timestamp":  log.get("timestamp"),
@@ -539,6 +540,7 @@ def _ensure_indexes(db) -> None:
         db["logs"].create_index("protocol")
         db["logs"].create_index("ip")
         db["logs"].create_index("bait", sparse=True)
+        db["logs"].create_index("sha256", sparse=True)
         db["alerts"].create_index("ip")
         db["alerts"].create_index("rule_id")
         db["alerts"].create_index("status")

@@ -88,16 +88,15 @@ def test_a_buffer_damaged_while_running_is_replaced(tmp_path):
 
 
 @pytest.mark.parametrize("action, module, targets, warned", [
-    ("start", "all", ["melissae_apache1", "melissae_apache2", "melissae_proxy", "melissae_ssh"], False),
-    ("restart", "all", ["melissae_apache1", "melissae_apache2", "melissae_proxy", "melissae_ssh"], False),
-    ("stop", "all", ["melissae_apache1", "melissae_apache2", "melissae_cve_2025_55182", "melissae_proxy",
-                     "melissae_ssh"], False),
+    ("start", "all", ["melissae_proxy", "melissae_ssh", "melissae_web"], False),
+    ("restart", "all", ["melissae_proxy", "melissae_ssh", "melissae_web"], False),
+    ("stop", "all", ["melissae_cve_2025_55182", "melissae_proxy", "melissae_ssh", "melissae_web"], False),
     ("start", "ssh", ["melissae_ssh"], False),
     ("start", "cve-2025-55182", ["melissae_cve_2025_55182"], True),
     ("stop", "cve-2025-55182", ["melissae_cve_2025_55182"], False),
 ])
 def test_remote_commands_leave_disabled_modules_stopped(monkeypatch, action, module, targets, warned):
-    present = ["melissae_ssh", "melissae_apache1", "melissae_apache2", "melissae_proxy", "melissae_cve_2025_55182",
+    present = ["melissae_ssh", "melissae_web", "melissae_proxy", "melissae_cve_2025_55182",
                "melissae_guard", "melissae_mongo"]
     ran = []
 

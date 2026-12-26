@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { copyText } from '../utils'
+import { Link } from 'react-router-dom'
+import { copyText, formatBytes, mqlTerm } from '../utils'
 
 export function Section({ title, subtitle, actions, children, className = '' }) {
   return (
@@ -67,6 +68,54 @@ export function IocPanel({ iocs, subtitle = 'Extracted from shell commands, defa
           </div>
         ))}
       </div>
+    </Section>
+  )
+}
+
+const RUNNABLE = /^(elf|script|pe$|php|macho)/
+
+// `note` tells how many addresses share a file
+export function FilesPanel({ files, note }) {
+  const [copied, setCopied] = useState('')
+  const copy = async hash => {
+    if (await copyText(hash)) {
+      setCopied(hash)
+      setTimeout(() => setCopied(''), 1200)
+    }
+  }
+  return (
+    <Section title="Dropped files" subtitle="Identified on the sensor by their SHA-256. The files themselves are not kept.">
+      <ul className="panel-scroll max-h-[420px] -mr-3 pr-1 divide-y divide-border/40">
+        {files.map(f => (
+          <li key={f.sha256} className="py-2 first:pt-0 text-xs space-y-1">
+            <div className="flex items-baseline gap-2">
+              <span className="flex-1 min-w-0 font-mono text-text-primary break-all">{f.names.join(', ')}</span>
+              <span className={`shrink-0 ${RUNNABLE.test(f.type) ? 'text-verdict-malicious' : 'text-text-muted'}`}>{f.type}</span>
+              {Number.isFinite(f.size) && <span className="shrink-0 font-mono text-text-muted">{formatBytes(f.size)}</span>}
+            </div>
+            <div className="flex items-baseline gap-2">
+              <code className="flex-1 min-w-0 text-[11px] font-mono text-text-muted break-all">{f.sha256}</code>
+              <button onClick={() => copy(f.sha256)} aria-label={`Copy the SHA-256 of ${f.names[0]}`} className="shrink-0 text-[11px] text-text-muted hover:text-text-primary">
+                {copied === f.sha256 ? '✓' : 'copy'}
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-x-3 text-[11px]">
+              <Link to={`/search?q=${encodeURIComponent(mqlTerm('sha256', f.sha256))}&range=all`} className="text-accent hover:text-accent-hover">
+                {note(f)}
+              </Link>
+              <a
+                href={`https://www.virustotal.com/gui/file/${f.sha256}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Opens a third-party site: the hash is sent to it"
+                className="text-text-muted hover:text-text-primary"
+              >
+                VirusTotal ↗
+              </a>
+            </div>
+          </li>
+        ))}
+      </ul>
     </Section>
   )
 }
