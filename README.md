@@ -79,7 +79,7 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 <details>
 <summary><strong>🕸️ Campaigns &amp; search</strong></summary>
 <br>
-<img alt="Campaign page: why the IPs are linked, composition and activity" src="docs/screenshots/campaign.png" />
+<img alt="Campaign page: why the IPs are linked, dropped files they share, composition and activity" src="docs/screenshots/campaign.png" />
 <img alt="Search with logical operators, passwords included" src="docs/screenshots/search.png" />
 </details>
 
