@@ -7,7 +7,8 @@ import json
 import os
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Collection, Dict, List, Optional, Tuple
+from urllib.parse import parse_qs, unquote
 
 _IPV4 = r'\d{1,3}(?:\.\d{1,3}){3}'
 
@@ -61,7 +62,7 @@ PATTERNS = {
         'source': 'web/access.log',
         'pattern': re.compile(
             r'^(?P<ip>\S+) - - \[(?P<ts>[^\]"]*)\] "(?P<request>(?:[^"\\]|\\.)*)" (?P<status>\d+) \d+'
-            r' "(?:[^"\\]|\\.)*" "(?P<ua>(?:[^"\\]|\\.)*)"$'
+            r' "(?:[^"\\]|\\.)*" "(?P<ua>(?:[^"\\]|\\.)*)"(?: "(?P<body>(?:[^"\\]|\\.)*)")?$'
         )
     },
     'modbus': {
@@ -184,6 +185,30 @@ def shell_login_trusted(logins: Optional[Dict[str, str]], module: str, ip: str, 
     return login_at - SHELL_LOGIN_SLACK <= when <= login_at + SHELL_LOGIN_WINDOW
 
 
+def _session_time(dt: datetime) -> str:
+    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(timezone.utc).isoformat()
+
+
+# All the visitors of a decoy share its account: nothing in a file says who
+# dropped it. This keeps, from the logs, what is needed to tell
+def note_session(sessions: Optional[Dict[str, Dict]], module: str, pid: Optional[str], ip: Optional[str],
+                 dt: datetime) -> None:
+    if sessions is not None and pid and ip:
+        remember(sessions, f'{module}|{pid}', {'ip': ip, 'start': _session_time(dt), 'end': None})
+
+
+def end_session(sessions: Optional[Dict[str, Dict]], module: str, pid: Optional[str], dt: datetime) -> None:
+    session = (sessions or {}).get(f'{module}|{pid}')
+    if session and not session['end']:
+        session['end'] = _session_time(dt)
+
+
+def end_all_sessions(sessions: Optional[Dict[str, Dict]], module: str, dt: datetime) -> None:
+    for key, session in (sessions or {}).items():
+        if key.startswith(f'{module}|') and not session['end']:
+            session['end'] = _session_time(dt)
+
+
 def compute_uid(log: Dict) -> str:
     key_fields = ['protocol', 'timestamp', 'date', 'hour', 'ip', 'port', 'action', 'path', 'user', 'user-agent',
                   'status', 'kind']
@@ -219,14 +244,17 @@ def create_entry(protocol: str, dt: datetime, ip: str, action: str,
                  port: Optional[int] = None, kind: Optional[str] = None,
                  status: Optional[int] = None,
                  password: Optional[str] = None, client: Optional[str] = None,
-                 bait: Optional[str] = None) -> Dict:
+                 bait: Optional[str] = None, body: Optional[str] = None,
+                 sha256: Optional[str] = None, size: Optional[int] = None,
+                 file_type: Optional[str] = None) -> Dict:
     if dt.tzinfo is not None:
         dt = dt.astimezone(timezone.utc)
     else:
         dt = dt.replace(tzinfo=timezone.utc)
     timestamp = dt.isoformat(timespec='microseconds').replace('+00:00', 'Z')
-    action, path, user_agent, user, client = (escape_unprintable(v)[:MAX_FIELD_LEN] if isinstance(v, str) else v
-                                              for v in (action, path, user_agent, user, client))
+    action, path, user_agent, user, client, body = (
+        escape_unprintable(v)[:MAX_FIELD_LEN] if isinstance(v, str) else v
+        for v in (action, path, user_agent, user, client, body))
     entry = {
         "protocol": protocol,
         "date": dt.strftime('%Y-%m-%d'),
@@ -255,6 +283,10 @@ def create_entry(protocol: str, dt: datetime, ip: str, action: str,
         entry["client"] = client
     if bait:
         entry["bait"] = bait
+    if body:
+        entry["body"] = body
+    if sha256:
+        entry.update({"sha256": sha256, "size": size, "file_type": file_type})
     entry["hash"] = compute_uid(entry)
     return entry
 
@@ -407,7 +439,8 @@ def read_new_lines(source: str, file_states: Dict) -> List[str]:
 
 def parse_ssh_auth(logs_dir: str, file_states: Dict,
                    logins: Optional[Dict[str, str]] = None,
-                   pending: Optional[Dict[str, Dict]] = None) -> List[Dict]:
+                   pending: Optional[Dict[str, Dict]] = None,
+                   sessions: Optional[Dict[str, Dict]] = None) -> List[Dict]:
     logs = []
     if pending is None:
         pending = {}
@@ -433,6 +466,14 @@ def parse_ssh_auth(logs_dir: str, file_states: Dict,
                 _hold_attempt(pending, logs, connection, 'ssh', dt, attempt)
             continue
 
+        if msg.startswith(('pam_unix(sshd:session): session closed', 'Server listening on ')):
+            dt = _parse_syslog_ts(header.group('ts'))
+            if dt and msg.startswith('Server'):
+                end_all_sessions(sessions, 'ssh', dt)
+            elif dt:
+                end_session(sessions, 'ssh', header.group('pid'), dt)
+            continue
+
         match = None
         for pattern in SSH_MESSAGE_PATTERNS:
             match = pattern.fullmatch(msg)
@@ -449,6 +490,7 @@ def parse_ssh_auth(logs_dir: str, file_states: Dict,
         if action.startswith('Accepted'):
             action_desc = 'Login successful'
             note_shell_login(logins, 'ssh', match.group('ip'), dt)
+            note_session(sessions, 'ssh', header.group('pid'), match.group('ip'), dt)
         else:
             action_desc = 'Login failed'
 
@@ -484,6 +526,10 @@ def _parse_syslog_ts(raw: str) -> Optional[datetime]:
         return dt
     except (ValueError, OverflowError):
         return None
+
+SFTP_SERVER = "/usr/lib/openssh/sftp-server"
+SFTP_OPTIONS = " -f AUTHPRIV -l INFO"
+
 
 def _shell_command(line: str, legacy: "re.Pattern") -> Optional[tuple]:
     line = line.strip()
@@ -524,6 +570,9 @@ def _parse_shell_commands(logs_dir: str, file_states: Dict, logins: Optional[Dic
         dt, ip, user, command = parsed
         if not command or not shell_login_trusted(logins, module, ip, dt):
             continue
+        # Started by sshd, not typed: its options are ours, not the visitor's
+        if command == SFTP_SERVER + SFTP_OPTIONS:
+            command = SFTP_SERVER
         entry = create_entry(protocol, dt, ip, command, user=user, kind='command', **fields)
         logs.extend(dict(entry) for _ in range(times))
     return logs
@@ -646,7 +695,27 @@ def parse_ftp(logs_dir: str, file_states: Dict,
     _flush_pending(pending, logs)
     return logs
 
-def parse_http(logs_dir: str, file_states: Dict) -> List[Dict]:
+# The sign-in form of the web decoy, which refuses every account
+def _form_login(method: str, target: str, status: int, body: str) -> Optional[Dict]:
+    if method != 'POST' or target.split('?', 1)[0] != '/login' or status not in (200, 401):
+        return None
+    try:
+        form = parse_qs(body, keep_blank_values=True, max_num_fields=50)
+    except ValueError:
+        return None
+    if 'username' not in form:
+        return None
+    password = form.get('password')
+    return {'user': escape_unprintable(form['username'][0])[:256],
+            'password': escape_unprintable(password[0])[:128] if password else None}
+
+
+def _same_file(target: str) -> str:
+    return re.sub(r'/{2,}', '/', unquote(target.split('?', 1)[0].split('#', 1)[0]))
+
+
+def parse_http(logs_dir: str, file_states: Dict, bait_user: Optional[str] = None,
+               lure_paths: Collection[str] = ()) -> List[Dict]:
     logs = []
     source = os.path.join(logs_dir, PATTERNS['http']['source'])
     for line in read_new_lines(source, file_states):
@@ -659,9 +728,13 @@ def parse_http(logs_dir: str, file_states: Dict) -> List[Dict]:
             continue
         method, target = _http_request(_unescape(match.group('request')))
         user_agent = _unescape(match.group('ua'))
-        logs.append(create_entry('http', dt, match.group('ip'), method, path=target,
-                                 user_agent=None if user_agent == '-' else user_agent,
-                                 status=int(match.group('status'))))
+        status, body = int(match.group('status')), _unescape(match.group('body') or '')
+        login = _form_login(method, target, status, body)
+        lure = bool(bait_user) and method == 'GET' and status in (200, 206) and _same_file(target) in lure_paths
+        logs.append(create_entry('http', dt, match.group('ip'), 'Login failed' if login else method, path=target,
+                                 user_agent=None if user_agent == '-' else user_agent, status=status,
+                                 kind='lure' if lure else None, bait=bait_user if lure else None,
+                                 **(login or {'body': None if body == '-' else body})))
     return logs
 
 def parse_modbus(logs_dir: str, file_states: Dict) -> List[Dict]:
@@ -748,7 +821,8 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
                         cve: Optional[str] = None,
                         logins: Optional[Dict[str, str]] = None,
                         module: str = 'telnet',
-                        pending: Optional[Dict[str, Dict]] = None) -> List[Dict]:
+                        pending: Optional[Dict[str, Dict]] = None,
+                        sessions: Optional[Dict[str, Dict]] = None) -> List[Dict]:
     logs = []
     if pending is None:
         pending = {}
@@ -774,11 +848,16 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
             if pid:
                 remember(pid_to_ip, pid, last_ip)
 
+        if 'pam_unix(login:session): session closed' in line:
+            end_session(sessions, module, pid, dt)
+            continue
+
         if 'root_login' in p:
             m = p['root_login'].match(line)
             if m:
                 ip = m.group('ip') if 'ip' in m.groupdict() else pid_to_ip.get(pid, last_ip)
                 note_shell_login(logins, module, ip, dt)
+                note_session(sessions, module, pid, ip, dt)
                 logs.append(create_entry('telnet', dt, ip, 'Root login successful', cve=cve,
                                          **_take_attempt(pending, pid, 'root')))
                 continue
@@ -788,6 +867,7 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
             if m:
                 if m.group('user') != 'root':
                     note_shell_login(logins, module, m.group('ip'), dt)
+                    note_session(sessions, module, pid, m.group('ip'), dt)
                     logs.append(create_entry('telnet', dt, m.group('ip'), 'Login successful', cve=cve,
                                              **_take_attempt(pending, pid, m.group('user'))))
                 continue
@@ -796,6 +876,7 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
             m = p['logged_in'].match(line)
             if m:
                 note_shell_login(logins, module, m.group('ip'), dt)
+                note_session(sessions, module, pid, m.group('ip'), dt)
                 logs.append(create_entry('telnet', dt, m.group('ip'), 'Login successful', cve=cve,
                                          **_take_attempt(pending, pid, m.group('user'))))
                 continue
@@ -817,10 +898,12 @@ def _parse_telnet_lines(lines: List[str], pid_to_ip: Dict[str, str],
 
 def parse_telnet(logs_dir: str, file_states: Dict, pid_to_ip: Dict[str, str],
                  logins: Optional[Dict[str, str]] = None,
-                 pending: Optional[Dict[str, Dict]] = None) -> List[Dict]:
+                 pending: Optional[Dict[str, Dict]] = None,
+                 sessions: Optional[Dict[str, Dict]] = None) -> List[Dict]:
     source = os.path.join(logs_dir, PATTERNS['telnet']['source'])
     lines = list(read_new_lines(source, file_states))
-    return _parse_telnet_lines(lines, pid_to_ip, 'telnet', logins=logins, module='telnet', pending=pending)
+    return _parse_telnet_lines(lines, pid_to_ip, 'telnet', logins=logins, module='telnet', pending=pending,
+                               sessions=sessions)
 
 def parse_telnet_commands(logs_dir: str, file_states: Dict,
                           logins: Optional[Dict[str, str]] = None) -> List[Dict]:
@@ -957,7 +1040,7 @@ def parse_mcp(logs_dir: str, file_states: Dict) -> List[Dict]:
     return logs
 
 
-_LOGIN_PROTOCOLS = ('ssh', 'telnet', 'ftp')
+_LOGIN_PROTOCOLS = ('ssh', 'telnet', 'ftp', 'http')
 
 
 def tag_bait_logins(logs: List[Dict], bait_user: Optional[str]) -> List[Dict]:
@@ -998,7 +1081,9 @@ def number_identical_events(logs: List[Dict], seen: Dict[str, int]) -> List[Dict
 
 
 def parse_all_modules(logs_dir: str, enabled_modules: Dict[str, str],
-                      state: Dict, bait_user: Optional[str] = None) -> List[Dict]:
+                      state: Dict, bait_user: Optional[str] = None, lure_paths: Collection[str] = (),
+                      known_files: Callable[[str], Collection[str]] = lambda module: ()) -> List[Dict]:
+    from file_drops import parse_drops
     file_states = state.setdefault('files', {})
     for entry in file_states.values():
         if isinstance(entry, dict):
@@ -1009,15 +1094,17 @@ def parse_all_modules(logs_dir: str, enabled_modules: Dict[str, str],
     ftp_pending = state.setdefault('ftp_pending_transfers', {})
     logins = state.setdefault('shell_logins', {})
     ssh_pending = state.setdefault('ssh_pending_users', {})
+    sessions = state.setdefault('shell_sessions', {})
     extra_args = {
-        parse_ssh_auth: (logins, ssh_pending),
+        parse_ssh_auth: (logins, ssh_pending, sessions),
         parse_ssh_commands: (logins,),
-        parse_telnet: (pid_to_ip, logins, state.setdefault('telnet_pending_logins', {})),
+        parse_telnet: (pid_to_ip, logins, state.setdefault('telnet_pending_logins', {}), sessions),
         parse_telnet_commands: (logins,),
         parse_telnet_cve: (pid_to_ip, logins, state.setdefault('telnetd_pending_logins', {})),
         parse_telnet_cve_commands: (logins,),
         parse_mqtt: (mqtt_client_ip_map, state.setdefault('mqtt_open_subscribe', {})),
         parse_ftp: (ftp_pid_to_ip, ftp_pending),
+        parse_http: (bait_user, lure_paths),
     }
     all_logs: List[Dict] = []
     for module_name in enabled_modules:
@@ -1026,5 +1113,10 @@ def parse_all_modules(logs_dir: str, enabled_modules: Dict[str, str],
                 all_logs.extend(parser_fn(logs_dir, file_states, *extra_args.get(parser_fn, ())))
             except Exception as e:
                 print(f"[log_parser] {parser_fn.__name__} failed: {e!r}")
+    try:
+        all_logs.extend(parse_drops(logs_dir, file_states, state, enabled_modules, all_logs,
+                                    lambda ip, dt: shell_login_trusted(logins, 'ssh', ip, dt), known_files))
+    except Exception as e:
+        print(f"[log_parser] parse_drops failed: {e!r}")
     tag_bait_logins(all_logs, bait_user)
     return number_identical_events(all_logs, state.setdefault('identical_events', {}))

@@ -47,6 +47,10 @@ RUN sed -i '/imklog/s/^/#/' /etc/rsyslog.conf && \
     grep -q 'SysSock.ParseTrusted="on"' /etc/rsyslog.conf && \
     grep -q '^$RepeatedMsgReduction off' /etc/rsyslog.conf
 
+# scp and sftp run no command: their server records the transfers
+RUN sed -i 's#^Subsystem.*sftp.*#Subsystem sftp /usr/lib/openssh/sftp-server -f AUTHPRIV -l INFO#' /etc/ssh/sshd_config && \
+    grep -q '^Subsystem sftp .* -l INFO$' /etc/ssh/sshd_config
+
 COPY modules/shell/rsyslog-audit.conf /etc/rsyslog.d/10-audit.conf
 COPY modules/shell/bash-audit.sh /tmp/bash-audit.sh
 RUN sed -i 's/__AUTH_LOG__/sshd.log/' /etc/rsyslog.d/10-audit.conf && \

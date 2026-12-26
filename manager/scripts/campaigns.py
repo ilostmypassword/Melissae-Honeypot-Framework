@@ -28,7 +28,7 @@ META_COLLECTION = "meta"
 META_ID = "campaigns"
 
 SHELL_PROTOCOLS = ("ssh", "telnet")
-AUTH_PROTOCOLS = ("ssh", "ftp", "telnet")
+AUTH_PROTOCOLS = ("ssh", "ftp", "telnet", "http")
 SESSION_GAP = timedelta(minutes=30)
 
 STRONG, MEDIUM, WEAK = "strong", "medium", "weak"
@@ -55,7 +55,10 @@ FRAMEWORK_TAGS = {"artex": "ARTEX"}
 TRADECRAFT_TAG = "agentic-framework"
 
 DEFAULT_MCP_CLIENTS = {"mcp 0.1.0"}
+# Beyond, the account says nothing about who used it: anyone scans for /.env
 MAX_BAIT_READERS = 5
+# A smaller file is often a test, or an output that many would produce
+MIN_LINKING_FILE = 64
 
 KIND_LABELS = {
     "bait": "Bait account read, then used",
@@ -72,6 +75,7 @@ KIND_LABELS = {
     "userset": "Credential dictionary",
     "login": "Username and password pair",
     "pathset": "HTTP path set",
+    "file_hash": "Same dropped file",
     "ftp_file": "FTP upload",
     "ftp_payload": "Uploaded file (name and size)",
     "mqtt_topic": "MQTT topic",
@@ -82,7 +86,7 @@ KIND_LABELS = {
     "netblock": "Network block",
 }
 KIND_STRENGTH = {
-    "dl_host": STRONG, "dl_url": STRONG, "cmdseq": STRONG, "ftp_payload": STRONG,
+    "dl_host": STRONG, "dl_url": STRONG, "cmdseq": STRONG, "ftp_payload": STRONG, "file_hash": STRONG,
     "exfil_url": STRONG, "bait": STRONG, "bait_shared": MEDIUM, "client": MEDIUM,
     "cmd": MEDIUM, "ua": MEDIUM, "userset": MEDIUM, "pathset": MEDIUM, "login": MEDIUM,
     "ftp_file": MEDIUM, "mqtt_topic": MEDIUM, "ref_ip": MEDIUM, "exfil_host": MEDIUM,
@@ -120,6 +124,8 @@ COMMON_PASSWORDS = {
     "xmhdipc", "zlxx.", "zte521",
 }
 TRIVIAL_COMMANDS = {
+    # Started by sshd for every sftp and scp client, never typed
+    "/usr/lib/openssh/sftp-server",
     "uname -a", "uname -m", "uname -r", "uname -s", "uname -n", "uname -v", "uname -o", "uname -p",
     "cat /etc/passwd", "cat /etc/issue", "cat /etc/os-release", "cat /proc/cpuinfo", "cat /proc/meminfo",
     "cat /proc/version", "free -m", "free -h", "free -g", "df -h", "ps aux", "ps -ef", "ps -aux",
@@ -287,8 +293,8 @@ def netblock(ip: str) -> str:
 
 
 def _is_command(doc: Dict) -> bool:
-    if doc.get("kind") == "command":
-        return True
+    if doc.get("kind") in ("command", "file"):
+        return doc["kind"] == "command"
     return doc.get("protocol") in SHELL_PROTOCOLS and not _AUTH_ACTION_RE.match(str(doc.get("action") or ""))
 
 
@@ -296,7 +302,7 @@ class Profile:
     __slots__ = ("ip", "tokens", "first_seen", "last_seen", "protocols", "sensors", "events",
                  "commands", "raw_commands", "users", "uas", "paths", "urls", "hosts", "ips",
                  "logins", "downloads", "details", "gaps", "exfil", "exfil_urls", "llm",
-                 "shared_logins", "clients", "tool_calls")
+                 "shared_logins", "clients", "tool_calls", "files")
 
     def __init__(self, ip: str):
         self.ip = ip
@@ -324,6 +330,7 @@ class Profile:
         self.shared_logins = 0
         self.clients: Set[str] = set()
         self.tool_calls = 0
+        self.files: Dict[str, Tuple[str, str]] = {}
 
     def add(self, kind: str, value: str) -> None:
         if value:
@@ -552,13 +559,30 @@ def collect_profiles(db, since_iso: str, ignored_hosts: Optional[Set[str]] = Non
             if p.ip in seen_by:
                 seen_by.remove(p.ip)
             seen_by.append(p.ip)
-        elif seen_by and p.ip not in seen_by:
+        elif 0 < len(seen_by) <= MAX_BAIT_READERS and p.ip not in seen_by:
             kind = "bait" if len(seen_by) == 1 else "bait_shared"
-            for reader in seen_by[-MAX_BAIT_READERS:]:
+            for reader in seen_by:
                 token = f"{doc['bait']}|{reader}"
                 for member in (p, profiles[reader]):
                     member.add(kind, token)
                     member.details[(kind, token)] = f"{doc['bait']}, read by {reader}"
+
+    hashed: Set[Tuple[str, str, int]] = set()
+    for doc in db["logs"].find({**window, "sha256": {"$type": "string"}},
+                               {"_id": 0, "ip": 1, "path": 1, "sha256": 1, "size": 1, "file_type": 1}):
+        p = profile(doc.get("ip"))
+        if p is None:
+            continue
+        name, size = str(doc.get("path") or "").rsplit("/", 1)[-1], int(doc.get("size") or 0)
+        hashed.add((p.ip, name, size))
+        p.downloads += 1
+        if len(p.files) < MAX_TOKENS_PER_KIND:
+            p.files.setdefault(doc["sha256"], (_clip(name, 100), str(doc.get("file_type") or "data")))
+            if size >= MIN_LINKING_FILE:
+                p.add("file_hash", doc["sha256"])
+                p.details.setdefault(("file_hash", doc["sha256"]),
+                                     f"{_clip(name, 100)} ({doc.get('file_type') or 'data'}, {size:,} bytes, "
+                                     f"SHA-256 {doc['sha256'][:12]}…)")
 
     drops = {**window, "$or": [
         {"protocol": "mqtt", "action": {"$regex": '^(subscribe|publish) to "', "$options": "i"}},
@@ -579,6 +603,9 @@ def collect_profiles(db, since_iso: str, ignored_hosts: Optional[Set[str]] = Non
             continue
         p.add("ftp_file", name)
         size = _FTP_SIZE_RE.search(action)
+        # The content is known: its name and size would only repeat the same proof
+        if size and (p.ip, name.rsplit("/", 1)[-1], int(size.group(1))) in hashed:
+            continue
         if size and int(size.group(1)) > 0:
             p.downloads += 1
             p.add("ftp_payload", f"{name.rsplit('/', 1)[-1]}|{size.group(1)}")
@@ -1030,6 +1057,9 @@ def campaign_title(evidence: List[Dict], profiles: List[Profile], users: List[Di
         steps = [c for c in detail(row).split(" ; ") if c and not c.startswith("(+")]
         raw = [next((p.commands[c] for p in profiles if c in p.commands), c) for c in steps]
         return {"kind": "Shell script", "focus": _listing(command_tools(raw), 4)}
+    row = first("file_hash")
+    if row:
+        return {"kind": "Dropped file", "focus": _short(detail(row).split(" (", 1)[0] or row["value"][:12])}
     row = first("exfil_host")
     if row:
         return {"kind": "Exfiltration", "focus": _short_host(row["value"])}
@@ -1127,6 +1157,8 @@ def describe(members: List[str], profiles: Dict[str, Profile], evidence: List[Di
     url_members: Dict[str, int] = defaultdict(int)
     host_members: Dict[str, int] = defaultdict(int)
     ip_members: Dict[str, int] = defaultdict(int)
+    file_members: Dict[str, int] = defaultdict(int)
+    file_names: Dict[str, Tuple[str, str]] = {}
     protocols: Set[str] = set()
     sensors: Set[str] = set()
     first_seen, last_seen = None, None
@@ -1154,6 +1186,9 @@ def describe(members: List[str], profiles: Dict[str, Profile], evidence: List[Di
             host_members[host] += 1
         for ip in p.ips:
             ip_members[ip] += 1
+        for digest, named in p.files.items():
+            file_members[digest] += 1
+            file_names.setdefault(digest, named)
 
     sample_commands = [
         {"command": command_example[norm], "normalized": norm, "members": count}
@@ -1198,6 +1233,8 @@ def describe(members: List[str], profiles: Dict[str, Profile], evidence: List[Di
             "urls": _top(url_members, 50),
             "domains": _top({h: c for h, c in host_members.items() if not _IPV4_RE.fullmatch(h)}, 50),
             "ips": _top({i: c for i, c in ip_members.items() if i not in member_set}, 50),
+            "files": [{**row, "name": file_names[row["value"]][0], "type": file_names[row["value"]][1]}
+                      for row in _top(file_members, 50)],
         },
     }
 

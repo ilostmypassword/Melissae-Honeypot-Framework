@@ -58,7 +58,7 @@ def test_logins_are_tagged(tmp_path):
                {"protocol": "ssh", "action": "id", "user": BAIT, "kind": "command"},
                {"protocol": "http", "action": "Login ", "user": BAIT}]
     tagged = log_parser.tag_bait_logins([dict(e) for e in entries], BAIT)
-    assert [e.get("bait") for e in tagged] == [BAIT, None, None, None]
+    assert [e.get("bait") for e in tagged] == [BAIT, None, None, BAIT]
     assert all("bait" not in e for e in log_parser.tag_bait_logins([dict(e) for e in entries], None))
 
 

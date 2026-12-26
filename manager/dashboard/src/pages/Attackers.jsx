@@ -448,7 +448,7 @@ function InsightsView() {
 
       {data.top_passwords?.length > 0 ? (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <Panel title="Usernames tried (SSH, FTP, Telnet)">
+          <Panel title="Usernames tried (SSH, FTP, Telnet, web)">
             <RankedList items={data.top_users} accent="#c4a36a" onSelect={r => goSearch(mqlTerm('user', r.value))} />
           </Panel>
           <Panel title="Passwords tried">
@@ -469,7 +469,7 @@ function InsightsView() {
           </Panel>
         </div>
       ) : (
-        <Panel title="Usernames tried (SSH, FTP, Telnet)">
+        <Panel title="Usernames tried (SSH, FTP, Telnet, web)">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6">
             <RankedList items={(data.top_users || []).slice(0, 10)} accent="#c4a36a" onSelect={r => goSearch(mqlTerm('user', r.value))} />
             <RankedList items={(data.top_users || []).slice(10, 20)} scaleMax={data.top_users?.[0]?.count} accent="#c4a36a" onSelect={r => goSearch(mqlTerm('user', r.value))} empty="" />

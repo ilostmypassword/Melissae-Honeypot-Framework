@@ -1,0 +1,15 @@
+id: MLS031
+name: Web login brute-force
+description: >
+  Repeated sign-in attempts on the web honeypot, which refuses every account.
+  The usernames and passwords tried are in the logs.
+severity: medium
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 5m
+mql: 'protocol:http AND action:"Login failed"'
+group_by: ip
+threshold: 5
+score: 30
+tags: [credential-access, brute-force, web]
+mitre: [T1110]

@@ -6,7 +6,7 @@ WORKING_DIRECTORY=$(cd "$(dirname "$0")" && pwd)
 cd "$WORKING_DIRECTORY" || exit 1
 compose_cmd=()
 COMPOSE_FILE="docker-compose.yml"
-VERSION="2.15"
+VERSION="2.16"
 CONFIG_DIR="$WORKING_DIRECTORY/config"
 CONFIG_FILE="$CONFIG_DIR/config.yml"
 LEGACY_CONFIG_FILE="$WORKING_DIRECTORY/daemon/config.yml"
@@ -372,7 +372,7 @@ get_prompt() {
 MODULE_REGISTRY=(
     "ssh|melissae_ssh|22|SSH Honeypot (OpenSSH)"
     "ftp|melissae_ftp|21|FTP Honeypot (vsftpd)"
-    "http|melissae_proxy|80|HTTP Honeypot (Nginx + Apache)"
+    "http|melissae_proxy|80|HTTP Honeypot (nginx site)"
     "modbus|melissae_modbus|502|Modbus/TCP ICS Honeypot"
     "mqtt|melissae_mqtt|1883|MQTT Broker Honeypot"
     "telnet|melissae_telnet|23|Telnet Honeypot"
@@ -896,7 +896,7 @@ cmd_status() {
         IFS='|' read -r name service _ <<< "$entry"
         _mod_enabled "$name" || disabled+="$service "
     done
-    _mod_enabled http || disabled+="melissae_apache1 melissae_apache2 "
+    _mod_enabled http || disabled+="melissae_web "
     entries=$("${compose_cmd[@]}" ps --all --format '{{.Service}}|{{.State}}|{{.Health}}' 2>/dev/null)
     if [ -z "$entries" ]; then
         warn "   No services running."
@@ -990,8 +990,8 @@ cmd_enable() {
     done
 
     _detect_conflicts 2>/dev/null || true
-    if _mod_enabled mcp && ! _mod_enabled ssh && ! _mod_enabled telnet; then
-        warn "The mcp decoy gives away an account that only the ssh and telnet decoys accept"
+    if { _mod_enabled mcp || _mod_enabled http; } && ! _mod_enabled ssh && ! _mod_enabled telnet; then
+        warn "The http and mcp decoys give away an account that only the ssh and telnet decoys accept"
         echo -e "${DIM}  Enable one of them to see what attackers do with it${RESET}"
     fi
     return "$rc"
@@ -1029,7 +1029,7 @@ cmd_start() {
             IFS='|' read -r name service port desc <<< "$entry"
             if _mod_enabled "$name"; then
                 if [ "$name" = "http" ]; then
-                    services+=(melissae_apache1 melissae_apache2 melissae_proxy)
+                    services+=(melissae_web melissae_proxy)
                 else
                     services+=("$service")
                 fi
@@ -1043,12 +1043,13 @@ cmd_start() {
 
         ensure_logs_location || return 1
         ensure_images_current || return 1
-        mkdir -p "$LOGS_DIR"/{ssh,ftp,web,modbus,mqtt,telnet,telnetd,httpd,nextjs,mcp}
+        mkdir -p "$LOGS_DIR"/{ssh,ftp,web,modbus,mqtt,telnet,telnetd,httpd,nextjs,mcp,files}
 
         _ensure_shell_isolation "${services[@]}" || return 1
         info "Starting ${#services[@]} enabled services..."
         "${compose_cmd[@]}" up --detach --quiet-pull "${services[@]}" 2>&1 || up_rc=$?
         docker network rm sensor_cve_isolated >/dev/null 2>&1 || true
+        docker rm -f melissae_apache1 melissae_apache2 >/dev/null 2>&1 || true
         start_daemon || daemon_rc=1
     else
         local service
@@ -1067,10 +1068,10 @@ cmd_start() {
         _ensure_shell_isolation "$service" || return 1
         ensure_logs_location || return 1
         ensure_images_current || return 1
-        mkdir -p "$LOGS_DIR"/{ssh,ftp,web,modbus,mqtt,telnet,telnetd,httpd,nextjs,mcp}
+        mkdir -p "$LOGS_DIR"/{ssh,ftp,web,modbus,mqtt,telnet,telnetd,httpd,nextjs,mcp,files}
         info "Starting $target..."
         if [ "$target" = "http" ]; then
-            "${compose_cmd[@]}" up --detach --quiet-pull melissae_apache1 melissae_apache2 melissae_proxy 2>&1 || up_rc=$?
+            "${compose_cmd[@]}" up --detach --quiet-pull melissae_web melissae_proxy 2>&1 || up_rc=$?
         else
             local services=("$service") name
             if [ "$target" = "mcp" ]; then
@@ -1124,7 +1125,7 @@ cmd_stop() {
         fi
         info "Stopping $target..."
         if [ "$target" = "http" ]; then
-            "${compose_cmd[@]}" stop melissae_apache1 melissae_apache2 melissae_proxy || rc=$?
+            "${compose_cmd[@]}" stop melissae_web melissae_proxy || rc=$?
         else
             "${compose_cmd[@]}" stop "$service" || rc=$?
         fi

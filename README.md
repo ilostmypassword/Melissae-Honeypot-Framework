@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.15-brightgreen?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/version-2.16-brightgreen?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker" />
   <img src="https://img.shields.io/badge/Python-3-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python" />
   <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=white" alt="React" />
@@ -33,11 +33,13 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 **Deceive**
 - **10 decoys** : Web, SSH, FTP, Telnet, Modbus/ICS, MQTT, an MCP server for AI agents and three CVE decoys. Each sensor draws its own accounts, hostname and web page, so no two look alike.
 - **Sensor fleet** : Deploy sensors anywhere and run them from one manager, over mTLS with one-time enrollment tokens.
-- **Password capture** : Records the username and password of every SSH, Telnet and FTP login attempt.
+- **Password capture** : Records the username and password of every SSH, Telnet, FTP and web login attempt.
+- **File capture** : Identifies each file dropped over SSH, SFTP, Telnet or FTP by its SHA-256, size and type, and names the IP behind it when that is certain.
+- **Leaked secrets** : The web decoy leaves one believable secrets file behind (`.env`, `.git` or an MCP configuration). The account inside works on SSH and Telnet, which gives the reader away.
 
 **Detect**
-- **Scoring** : 29 YAML rules rate each IP from 0 to 100 (benign · suspicious · malicious).
-- **Campaigns** : Links IPs that share a payload, a script, a toolkit or a credential list, and explains why.
+- **Scoring** : 32 YAML rules rate each IP from 0 to 100 (benign · suspicious · malicious).
+- **Campaigns** : Links IPs that share a payload, a dropped file, a script, a toolkit or a credential list, and explains why.
 - **Notifications** : Sends grouped alerts and sensor outages to Discord, Slack or any JSON endpoint.
 - **Trusted IPs** : Your own scanners raise no alert and get no score.
 
@@ -100,10 +102,10 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 
 | Module | Port | What attackers get | Detection highlights |
 |---|---|---|---|
-| `http` | 80 | Nginx reverse proxy in front of two Apache sites | Scanners, path probing |
-| `ssh` | 22 | OpenSSH, isolated shell | Brute force, logins, commands, post-compromise |
-| `ftp` | 21 + passive range | vsftpd | Brute force, anonymous access, uploads |
-| `telnet` | 23 | Telnet login, isolated shell | Brute force, logins, commands, post-compromise |
+| `http` | 80 | Nginx site, with a sign-in page or a forgotten secrets file depending on the sensor | Scanners, path probing, credentials, request bodies, reuse of the bait account it gives away |
+| `ssh` | 22 | OpenSSH, isolated shell | Brute force, logins, commands, dropped files, post-compromise |
+| `ftp` | 21 + passive range | vsftpd | Brute force, anonymous access, uploads, dropped files |
+| `telnet` | 23 | Telnet login, isolated shell | Brute force, logins, commands, dropped files, post-compromise |
 | `modbus` | 502 | Modbus/TCP PLC | Register and coil writes |
 | `mqtt` | 1883 | MQTT broker | Subscriptions, publishes |
 | `cve-2026-24061` | 23 | Telnet `-f root` authentication bypass, root shell | Exploitation, root commands |
@@ -113,7 +115,7 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 
 `telnet` and `cve-2026-24061` both listen on port 23, `http` and `cve-2025-55182` on port 80: enable one or the other. Modules that hand out a shell (`ssh`, `telnet`), the CVE decoys and `mcp` run on an isolated network without outbound access.
 
-The `mcp` decoy gives away a bait account, drawn once per sensor, that `ssh` and `telnet` accept: enable one of them with it. A login with this account raises a critical alert and links the IP that read it to the one that uses it.
+The `http` and `mcp` decoys give away a bait account, drawn once per sensor, that `ssh` and `telnet` accept: enable one of them with it. A login with this account raises a critical alert and links the IP that read it to the one that uses it.
 
 ---
 
@@ -152,7 +154,7 @@ sensor:my-sensor [0 active] > start
 
 > No module is enabled on a new sensor: see them with `list`, then enable the ones you want, for example `enable ssh ftp telnet`.
 
-> The SSH, Telnet and FTP decoys record the passwords tried by attackers. To stop recording them, add `RECORD_PASSWORDS=no` to `sensor/.env` and run `start` again. Usernames are still recorded. Passwords never appear in the read-only API, STIX exports or Inspektor.
+> The SSH, Telnet, FTP and web decoys record the passwords tried by attackers, and the web decoy records request bodies. To stop recording both, add `RECORD_PASSWORDS=no` to `sensor/.env` and run `start` again. Usernames are still recorded. Passwords never appear in the read-only API, STIX exports or Inspektor.
 
 ### 3. Open the dashboard
 

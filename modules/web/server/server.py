@@ -1,0 +1,73 @@
+import asyncio
+import html
+import os
+import random
+import re
+import secrets
+from email.utils import formatdate
+from pathlib import Path
+
+PORT = 8080
+PAGE = Path(os.environ.get("SIGN_IN_PAGE", "/site/index.html"))
+STYLE = random.Random(os.environ.get("SITE_SEED") or secrets.token_hex(16))
+MAX_HEAD = 64 * 1024
+HEAD_TIMEOUT = 15
+
+REFUSAL = STYLE.choice((
+    "Invalid username or password.", "The username or password is incorrect.",
+    "Sign-in failed. Check your credentials and try again.", "Unknown user or wrong password.",
+    "Authentication failed.", "Wrong credentials.", "We could not sign you in with these details.",
+))
+COOKIE = STYLE.choice(("sid", "session", "sessionid", "connect.sid", "_session_id", "auth_session"))
+COOKIE_BYTES = STYLE.choice((16, 20, 24, 32))
+STATUS = STYLE.choice(("200 OK", "401 Unauthorized"))
+COLOR = STYLE.choice(("#b3261e", "#c0392b", "#a61b1b", "#d64545"))
+# The time a password hash takes: the same for every account, known or not
+CHECK_SECONDS = STYLE.uniform(0.07, 0.28)
+
+
+def page(message=""):
+    text = PAGE.read_text(encoding="utf-8")
+    if message:
+        notice = f'<p role="alert" style="color:{COLOR}">{html.escape(message)}</p>\n'
+        text = text.replace("<form", f"{notice}<form", 1)
+    return text.encode()
+
+
+async def answer(method, cookies):
+    if method not in ("GET", "HEAD", "POST"):
+        return "405 Method Not Allowed", b"", ["Allow: GET, HEAD, POST"]
+    headers = ["Cache-Control: no-store"]
+    if not re.search(rf"(?:^|;\s*){re.escape(COOKIE)}=[0-9a-f]", cookies):
+        headers.append(f"Set-Cookie: {COOKIE}={secrets.token_hex(COOKIE_BYTES)}; Path=/; HttpOnly; SameSite=Lax")
+    if method != "POST":
+        return "200 OK", page(), headers
+    await asyncio.sleep(max(0.03, random.gauss(CHECK_SECONDS, CHECK_SECONDS / 12)))
+    return STATUS, page(REFUSAL), headers
+
+
+async def handle(reader, writer):
+    try:
+        head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), HEAD_TIMEOUT)
+        lines = head.decode("latin-1").split("\r\n")
+        method = lines[0].split(" ", 1)[0]
+        cookies = "; ".join(line.split(":", 1)[1].strip() for line in lines if line.lower().startswith("cookie:"))
+        status, body, headers = await answer(method, cookies)
+        head = [f"HTTP/1.0 {status}", f"Date: {formatdate(usegmt=True)}", "Content-Type: text/html; charset=utf-8",
+                f"Content-Length: {len(body)}", *headers, "Connection: close", "", ""]
+        writer.write("\r\n".join(head).encode("latin-1") + (b"" if method == "HEAD" else body))
+        await writer.drain()
+    except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, asyncio.TimeoutError, OSError):
+        pass
+    finally:
+        writer.close()
+
+
+async def main():
+    server = await asyncio.start_server(handle, "0.0.0.0", PORT, limit=MAX_HEAD, backlog=512)
+    async with server:
+        await server.serve_forever()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

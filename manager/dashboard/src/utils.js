@@ -130,6 +130,14 @@ export async function copyText(text) {
   }
 }
 
+export function formatBytes(n) {
+  if (!Number.isFinite(n)) return ''
+  if (n < 1024) return `${n} B`
+  for (const [size, unit] of [[1024 ** 3, 'GB'], [1024 ** 2, 'MB'], [1024, 'KB']]) {
+    if (n >= size) return `${(n / size).toFixed(1).replace(/\.0$/, '')} ${unit}`
+  }
+}
+
 export function mqlTerm(field, value) {
   const v = String(value ?? '').split('"').reduce((a, b) => (b.trim().length > a.length ? b.trim() : a), '')
   return /[\s():!]/.test(v) ? `${field}:"${v}"` : `${field}:${v}`

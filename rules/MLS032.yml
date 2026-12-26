@@ -1,0 +1,16 @@
+id: MLS032
+name: Lure file downloaded
+description: >
+  The web honeypot gave its lure file away: a configuration file (.env,
+  .git/config or mcp.json) that holds the bait account. Scanners look for these
+  files all day long; a login with the account raises MLS028.
+severity: medium
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: 'protocol:http AND kind:lure'
+group_by: ip
+threshold: 1
+score: 30
+tags: [bait, credential-access, recon]
+mitre: [T1552]

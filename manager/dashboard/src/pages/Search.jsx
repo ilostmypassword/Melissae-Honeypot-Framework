@@ -9,7 +9,7 @@ import { useScope } from '../context/ScopeContext'
 import { formatLogTimestampUTC, formatNumber, mqlTerm, rowLink } from '../utils'
 
 const PAGE_SIZES = [50, 100, 250, 500]
-const FIELDS = ['protocol', 'ip', 'action', 'user', 'password', 'path', 'user-agent', 'status', 'kind', 'cve', 'client', 'bait', 'port', 'date', 'hour', 'sensor']
+const FIELDS = ['protocol', 'ip', 'action', 'user', 'password', 'path', 'user-agent', 'status', 'kind', 'cve', 'client', 'bait', 'body', 'sha256', 'file_type', 'port', 'date', 'hour', 'sensor']
 const REFINABLE = new Set([...FIELDS, 'sensor_id'])
 const EXAMPLES = [
   'protocol:ssh AND action:successful AND NOT kind:command',
@@ -24,6 +24,9 @@ const OPTIONAL_COLUMNS = [
   { key: 'path', label: 'Path', className: 'max-w-[220px] truncate' },
   { key: 'user-agent', label: 'User-Agent', className: 'max-w-[220px] truncate' },
   { key: 'client', label: 'MCP client', className: 'max-w-[220px] truncate' },
+  { key: 'body', label: 'Request body', className: 'max-w-[220px] truncate' },
+  { key: 'file_type', label: 'File type', className: 'whitespace-nowrap' },
+  { key: 'sha256', label: 'SHA-256', className: 'max-w-[160px] truncate' },
   { key: 'cve', label: 'CVE', className: 'text-verdict-malicious font-semibold whitespace-nowrap' },
 ]
 

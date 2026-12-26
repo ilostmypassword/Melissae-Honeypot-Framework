@@ -324,7 +324,7 @@ wheels = [
 
 [[package]]
 name = "inspektor"
-version = "2.15.0"
+version = "2.16.0"
 source = { virtual = "." }
 dependencies = [
     { name = "boto3" },

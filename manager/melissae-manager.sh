@@ -6,7 +6,7 @@ WORKING_DIRECTORY=$(cd "$(dirname "$0")" && pwd)
 cd "$WORKING_DIRECTORY" || exit 1
 compose_cmd=()
 COMPOSE_FILE="docker-compose.yml"
-VERSION="2.15"
+VERSION="2.16"
 PKI_DIR="$WORKING_DIRECTORY/pki/ca"
 CERTS_DIR="$PKI_DIR/certs"
 CRL_FILE="$CERTS_DIR/manager/crl.pem"
@@ -930,7 +930,7 @@ cmd_modules() {
     echo -e "${DIM}   ─────────────────────────────────────────────────${RESET}"
     printf "   %-18s ${CYAN}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "ssh"              ":22"   "network"    "SSH Honeypot — OpenSSH-based login trapping"
     printf "   %-18s ${CYAN}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "ftp"              ":21"   "network"    "FTP Honeypot — vsftpd file transfer trapping"
-    printf "   %-18s ${CYAN}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "http"             ":80"   "web"        "HTTP Honeypot — Nginx reverse proxy + Apache"
+    printf "   %-18s ${CYAN}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "http"             ":80"   "web"        "Web site — sign-in page or leaked secrets file, bait account"
     printf "   %-18s ${CYAN}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "modbus"           ":502"  "ics"        "Modbus/TCP — Industrial control system honeypot"
     printf "   %-18s ${CYAN}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "mqtt"             ":1883" "iot"        "MQTT Broker — IoT message queue honeypot"
     printf "   %-18s ${CYAN}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "telnet"           ":23"   "network"    "Telnet Honeypot — login session trapping"

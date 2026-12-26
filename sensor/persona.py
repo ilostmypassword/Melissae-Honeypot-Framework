@@ -2,22 +2,27 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import ipaddress
+import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
+
+from lures import LURES, SITE_LURES, build
 
 PERSONA_KEYS = (
     "SHELL_HOSTNAME", "SHELL_USER", "SHELL_PASSWORD", "BAIT_USER", "BAIT_PASSWORD",
     "FTP_USER", "FTP_PASSWORD", "FTP_PASV_MIN", "FTP_PASV_MAX", "FTP_PASV_ADDRESS",
-    "WEB_SITE", "WEB_BRAND", "LOGS_ROOT",
+    "WEB_SITE", "WEB_BRAND", "WEB_LURE", "PERSONA_SEED", "LOGS_ROOT",
 )
 
 STABLE_KEYS = {"LOGS_ROOT", "BAIT_USER", "BAIT_PASSWORD"}
@@ -133,7 +138,7 @@ def public_source_address() -> str:
     return candidate if addr.is_global else ""
 
 
-def draw(keys) -> Dict[str, str]:
+def draw(keys, site: str = "") -> Dict[str, str]:
     keys = set(keys)
     out: Dict[str, str] = {}
     if keys & {"SHELL_USER", "SHELL_PASSWORD"}:
@@ -151,8 +156,14 @@ def draw(keys) -> Dict[str, str]:
         out["FTP_PASV_ADDRESS"] = public_source_address()
     if "WEB_SITE" in keys:
         out["WEB_SITE"] = _pick(WEB_SITES)
+    if "WEB_LURE" in keys:
+        out["WEB_LURE"] = _pick(SITE_LURES.get(out.get("WEB_SITE", site), ("env",)))
     if "WEB_BRAND" in keys:
         out["WEB_BRAND"] = random_brand()
+    # What a decoy invents must not be computable from its visible name and brand:
+    # with the public source code, that alone would identify the framework
+    if "PERSONA_SEED" in keys:
+        out["PERSONA_SEED"] = secrets.token_hex(16)
     if "LOGS_ROOT" in keys:
         out["LOGS_ROOT"] = _pick(LOGS_ROOTS)
     return {k: v for k, v in out.items() if k in keys}
@@ -261,6 +272,10 @@ def validate(values: Dict[str, str]) -> List[str]:
             errors.append("FTP_PASV_ADDRESS must be an IPv4 address or empty")
     if values.get("WEB_SITE") not in WEB_SITES:
         errors.append(f"WEB_SITE must be one of {', '.join(WEB_SITES)}")
+    if values.get("WEB_LURE") not in LURES:
+        errors.append(f"WEB_LURE must be one of {', '.join(LURES)}")
+    if not re.fullmatch(r"[A-Za-z0-9]{8,64}", values.get("PERSONA_SEED", "")):
+        errors.append("PERSONA_SEED must be 8 to 64 letters or digits")
     brand = values.get("WEB_BRAND", "")
     if not (1 <= len(brand) <= 60) or not all(c.isalnum() or c in " -&.," for c in brand):
         errors.append("WEB_BRAND must be 1-60 letters, digits, spaces or - & . ,")
@@ -362,18 +377,101 @@ def render_site(site: str, brand: str, year: Optional[int] = None) -> str:
                         body=body, year=year, brand=name)
 
 
-def write_site(web_dir: Path, site: str, brand: str, force: bool = False) -> bool:
+# nginx answers by itself, as any static site does. The mirror has no other use
+# than making it read the request body, which is then logged. Its path is secret:
+# nginx does not answer there exactly as it does elsewhere
+_MIRROR = """mirror /{path};
+location = /{path} {{
+    internal;
+    return 204;
+}}
+"""
+_LOGIN_LOCATION = """location = /login {
+    proxy_pass http://melissae_web:8080;
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+}
+"""
+
+
+# The server configuration that depends on the persona, included by proxy.conf
+def write_server(directory: Path, portal: bool, record_passwords: bool, seed: str) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    os.chmod(directory, 0o755)
+    body = ("default $request_body;" if record_passwords
+            else 'default "";\n    "~^(?<form_user>username=[^&]*)&" $form_user;')
+    digest = hashlib.sha256(f"server|{seed}".encode()).hexdigest()
+    tokens = "on" if int(digest[:8], 16) % 3 else "off"
+    for name, text in (("http.conf", f"map $request_body $recorded_body {{\n    {body}\n}}\nserver_tokens {tokens};\n"),
+                       ("server.conf", _MIRROR.format(path=digest[8:40]) + (_LOGIN_LOCATION if portal else ""))):
+        path = directory / name
+        if not path.exists() or path.read_text(encoding="utf-8") != text:
+            path.write_text(text, encoding="utf-8")
+        os.chmod(path, 0o644)
+
+
+def _read_lure(path: Path) -> Dict:
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+        return found if isinstance(found, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+# Only what a previous persona wrote: a page added by hand stays
+def _remove_lure(web_dir: Path, names) -> None:
+    for name in names if isinstance(names, list) else []:
+        parts = Path(name).parts if isinstance(name, str) else ()
+        if not parts or ".." in parts or Path(name).is_absolute():
+            continue
+        if parts[0] == ".git":
+            shutil.rmtree(web_dir / ".git", ignore_errors=True)
+            continue
+        (web_dir / name).unlink(missing_ok=True)
+        for folder in (web_dir / name).parents:
+            if folder == web_dir or any(folder.iterdir()):
+                break
+            folder.rmdir()
+
+
+def write_site(web_dir: Path, site: str, brand: str, force: bool = False, lure: str = "none",
+               host: str = "", bait: Tuple[str, str] = ("", ""), rng=None) -> bool:
     web_dir.mkdir(parents=True, exist_ok=True)
     index = web_dir / "index.html"
     stamp = web_dir.parent / f".{web_dir.name}.stamp"
-    marker = f"{site}|{brand}"
-    if not force and index.exists() and stamp.exists() and stamp.read_text(encoding="utf-8").strip() == marker:
+    manifest = web_dir.parent / "lure.json"
+    page_marker = f"{site}|{brand}"
+    marker = f"{page_marker}|{lure}|{hashlib.sha256('|'.join((host, *bait)).encode()).hexdigest()[:16]}"
+    found = stamp.read_text(encoding="utf-8").strip() if stamp.exists() else ""
+    if not force and index.exists() and found == marker:
         return False
-    index.write_text(render_site(site, brand), encoding="utf-8")
-    os.chmod(index, 0o644)
+    rng = rng or secrets.SystemRandom()
+    if force or not index.exists() or "|".join(found.split("|")[:2]) != page_marker:
+        when = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(
+            days=rng.randint(12, 260), seconds=rng.randrange(86_400))
+        index.write_text(render_site(site, brand, when.year), encoding="utf-8")
+    else:
+        when = datetime.fromtimestamp(int(index.stat().st_mtime), timezone.utc)
+    _remove_lure(web_dir, _read_lure(manifest).get("files"))
+    made = build(lure if all(bait) else "none", rng, brand, host, *bait, index.read_bytes(), when)
+    written = [index]
+    for name, data in made.files.items():
+        path = web_dir / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        written.append(path)
+    for path in written:
+        os.chmod(path, 0o755 if path.suffix == ".sh" else 0o644)
+        os.utime(path, (when.timestamp(), when.timestamp()))
+        for folder in path.parents:
+            os.chmod(folder, 0o755)
+            if folder == web_dir:
+                break
+    manifest.write_text(json.dumps({"user": bait[0], "paths": made.paths, "files": sorted(made.files)}) + "\n",
+                        encoding="utf-8")
+    os.chmod(manifest, 0o600)
     stamp.write_text(marker + "\n", encoding="utf-8")
     os.chmod(stamp, 0o600)
-    os.chmod(web_dir, 0o755)
     return True
 
 
@@ -381,7 +479,7 @@ def ensure(env_path: Path, web_dir: Path, log_gid: Optional[int] = None,
            rotate: bool = False) -> Tuple[Dict[str, str], List[str], List[str]]:
     lines, values = read_env(env_path)
     missing = [k for k in PERSONA_KEYS if k not in values or (rotate and k not in STABLE_KEYS)]
-    updates = draw(missing)
+    updates = draw(missing, values.get("WEB_SITE", ""))
     if log_gid is not None and values.get("LOG_GID") != str(log_gid):
         updates["LOG_GID"] = str(log_gid)
     merged = {**values, **updates}
@@ -394,7 +492,10 @@ def ensure(env_path: Path, web_dir: Path, log_gid: Optional[int] = None,
         write_env(env_path, lines, updates)
     elif env_path.exists():
         os.chmod(env_path, 0o600)
-    write_site(web_dir, merged["WEB_SITE"], merged["WEB_BRAND"], force=rotate)
+    write_site(web_dir, merged["WEB_SITE"], merged["WEB_BRAND"], force=rotate, lure=merged["WEB_LURE"],
+               host=merged["SHELL_HOSTNAME"], bait=(merged["BAIT_USER"], merged["BAIT_PASSWORD"]))
+    write_server(web_dir.parent / "server", merged["WEB_SITE"] == "portal",
+                 merged.get("RECORD_PASSWORDS", "yes").lower() in ("yes", "true", "on", "1"), merged["PERSONA_SEED"])
     return merged, [k for k in updates if k in PERSONA_KEYS], []
 
 

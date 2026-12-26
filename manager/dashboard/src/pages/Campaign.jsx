@@ -8,7 +8,7 @@ import { useDocumentTitle, useRemote } from '../hooks'
 import { passwordText } from '../components/Password'
 import RankedList from '../components/RankedList'
 import { ProtocolTag, SeverityTag, VerdictTag } from '../components/Tags'
-import { Empty, IocPanel, Section } from '../components/Panels'
+import { Empty, FilesPanel, IocPanel, Section } from '../components/Panels'
 import { AttributionTag, CampaignTitle, ConfidenceTag, PACE, STAGES, StageTag, StatusTag, StrengthTag, VerdictBar, confidenceHint } from '../components/CampaignBits'
 import { ProtocolTimelineChart } from '../components/charts'
 import { buildCampaignStixBundle, downloadJson } from '../stix'
@@ -203,6 +203,12 @@ export default function Campaign() {
               iocs={network}
               subtitle="Extracted from member commands, defanged when copied"
               renderCount={i => plural(i.count, 'IP')}
+            />
+          )}
+          {iocs.files?.length > 0 && (
+            <FilesPanel
+              files={iocs.files.map(f => ({ ...f, sha256: f.value, names: [f.name] }))}
+              note={f => `Dropped by ${plural(f.members, 'member')}`}
             />
           )}
           {data.users?.length > 0 && (

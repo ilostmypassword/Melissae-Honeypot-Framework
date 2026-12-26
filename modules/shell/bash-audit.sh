@@ -6,7 +6,7 @@ if [ -z "${__audit_from+x}" ]; then
     __audit_last=
     __audit_line=
     declare -A __audit_seen=()
-    # An interactive sh, which is bash in the decoys, reads this file through ENV
+    # An interactive sh, which is bash here, reads this file through ENV
     export ENV=/etc/bash.bashrc
     __audit_log() {
         local cmd=${1//$'\r'/ }

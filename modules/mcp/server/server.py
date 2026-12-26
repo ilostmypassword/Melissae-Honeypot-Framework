@@ -35,7 +35,8 @@ MAX_KNOWN_CLIENTS = 1024
 CLIENT_TTL = 3600
 MAX_ROWS = 50
 
-SEED = random.Random(f"{HOSTNAME}|{BRAND}")
+# A secret value: the name and the brand are visible, and the source code is public
+SEED = random.Random(os.environ.pop("DECOY_SEED", "") or f"{HOSTNAME}|{BRAND}")
 SERVER_NAME = SEED.choice(("ops-tools", "internal-tools", "infra-assistant", "platform-tools", "data-ops"))
 ROOT = SEED.choice(("/srv/ops", "/opt/ops", "/srv/automation", "/opt/runbooks"))
 SUBNET = f"10.{SEED.randint(2, 250)}.{SEED.randint(1, 250)}"
