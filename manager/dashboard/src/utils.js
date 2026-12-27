@@ -140,7 +140,7 @@ export function formatBytes(n) {
 
 export function mqlTerm(field, value) {
   const v = String(value ?? '').split('"').reduce((a, b) => (b.trim().length > a.length ? b.trim() : a), '')
-  return /[\s():!]/.test(v) ? `${field}:"${v}"` : `${field}:${v}`
+  return /[\s():!]|^=/.test(v) ? `${field}:"${v}"` : `${field}:${v}`
 }
 
 export function rowLink(open) {

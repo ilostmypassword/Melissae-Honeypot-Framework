@@ -4,11 +4,12 @@ description: >
   An attacker authenticated successfully against the SSH honeypot.
   Honeypot accounts must never see legitimate logins, so any success
   is malicious by definition.
+category: [ssh]
 severity: critical
 enabled: true
 schedule: "*/1 * * * *"
 lookback: 1m
-mql: 'protocol:ssh AND action:successful AND NOT kind:command'
+mql: 'protocol:ssh AND action:"Login successful" AND NOT kind:command'
 group_by: ip
 threshold: 1
 score: 70

@@ -5,6 +5,7 @@ description: >
   server-side JavaScript. The honeypot runs the system commands in its
   sandbox: this is hands-on remote code execution, usually a botnet dropper
   or a cryptominer.
+category: [cve-2025-55182]
 severity: critical
 enabled: true
 schedule: "*/1 * * * *"

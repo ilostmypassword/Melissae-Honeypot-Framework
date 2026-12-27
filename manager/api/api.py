@@ -7,7 +7,6 @@ import base64
 import hashlib
 import ipaddress
 import json
-import math
 import os
 import re
 import socket
@@ -889,7 +888,8 @@ def _score_breakdown(threat):
     rows = []
     for r in threat.get("rules") or []:
         count = max(1, int(r.get("count") or 1))
-        rows.append({**r, "contribution": round(int(r.get("score") or 0) + 5.0 * math.log2(count), 1)})
+        rows.append({**r, "contribution": round(rule_engine.contribution(
+            int(r.get("score") or 0), count, r.get("severity") or "medium"), 1)})
     rows.sort(key=lambda r: (-r["contribution"], str(r.get("id"))))
     return rows
 

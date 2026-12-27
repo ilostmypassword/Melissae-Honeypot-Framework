@@ -1,0 +1,23 @@
+id: MLS044
+name: Search for secrets from a shell
+description: >
+  A command looks for keys and passwords left on the machine: SSH private
+  keys, cloud, Kubernetes, Docker, Git or database accounts, .env files,
+  shell history, wallets, or the metadata service of a cloud provider. The
+  attacker wants to go further than this server.
+category: [ssh, telnet, cve-2026-24061, cve-2021-41773, cve-2025-55182]
+severity: high
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  (protocol:ssh OR protocol:telnet OR protocol:http) AND kind:command AND
+  (action:id_rsa OR action:id_ed25519 OR action:id_ecdsa OR action:.aws/ OR action:.kube/config
+   OR action:.docker/config OR action:.git-credentials OR action:.netrc OR action:.pgpass OR action:.my.cnf
+   OR action:/.env OR action:" .env" OR action:.bash_history OR action:wallet.dat OR action:169.254.169.254
+   OR action:/var/run/secrets OR (action:grep AND action:password))
+group_by: ip
+threshold: 1
+score: 60
+tags: [post-compromise, credential-access, collection]
+mitre: [T1552, T1083]

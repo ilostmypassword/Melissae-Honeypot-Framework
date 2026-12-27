@@ -1,0 +1,25 @@
+id: MLS043
+name: IoT botnet loader
+description: >
+  Signature of the Mirai family and of its many copies: its name given to
+  BusyBox, a program fetched for each processor (.mips, .mpsl, .arm7...),
+  written byte by byte with echo, or the first bytes of a program read with
+  dd to learn the processor.
+category: [ssh, ftp, telnet, cve-2026-24061, cve-2021-41773, cve-2025-55182]
+severity: critical
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  ((protocol:ssh OR protocol:telnet OR protocol:http) AND kind:command AND
+   (action:mirai OR action:gafgyt OR action:hajime OR action:satori OR action:okiru OR action:boatnet
+    OR action:.mips OR action:.mpsl OR action:.arm4 OR action:.arm5 OR action:.arm6 OR action:.arm7
+    OR action:.sh4 OR action:.m68k OR action:.ppc OR action:.spc OR action:\x7f\x45 OR action:"dd bs=52"))
+  OR ((protocol:ssh OR protocol:telnet OR protocol:ftp) AND kind:file AND
+   (path:mirai OR path:.mips OR path:.mpsl OR path:.arm4 OR path:.arm5 OR path:.arm6 OR path:.arm7
+    OR path:.sh4 OR path:.m68k OR path:.ppc OR path:.spc))
+group_by: ip
+threshold: 1
+score: 80
+tags: [post-compromise, malware, iot-botnet]
+mitre: [T1059, T1105]

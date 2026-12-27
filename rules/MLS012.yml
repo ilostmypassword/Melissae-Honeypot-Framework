@@ -1,12 +1,15 @@
 id: MLS012
 name: Nmap scan
 description: >
-  Nmap scan detected based on user or path or user-agent string
+  Request signed by Nmap in its user agent, or by the names that its scripts
+  use in an address or a username. This says which tool is used, not that an
+  attack succeeded.
+category: [ssh, ftp, http, mqtt, telnet, cve-2026-24061, cve-2021-41773, cve-2025-55182, mcp, mysql, redis]
 severity: low
 enabled: true
 schedule: "*/1 * * * *"
 lookback: 1m
-mql: 'user:nmap OR path:nmap OR user-agent:nmap'
+mql: 'NOT kind:file AND (user:nmap OR path:nmap OR user-agent:nmap)'
 group_by: ip
 threshold: 1
 score: 5

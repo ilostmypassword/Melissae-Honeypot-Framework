@@ -1,0 +1,26 @@
+id: MLS040
+name: Persistence installed from a shell
+description: >
+  The attacker prepares its return: SSH key added, scheduled task, service
+  or start-up script, new account or password changed. Covers the files
+  copied to these places. For databases, see MLS036.
+category: [ssh, ftp, telnet, cve-2026-24061, cve-2021-41773, cve-2025-55182]
+severity: critical
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  ((protocol:ssh OR protocol:telnet OR protocol:http) AND kind:command AND
+   (action:authorized_keys OR action:ssh-keygen OR (action:crontab AND NOT action:="crontab -l")
+    OR action:/etc/cron OR action:/var/spool/cron OR action:/etc/rc.local OR action:/etc/init.d
+    OR action:update-rc.d OR action:"systemctl enable" OR action:/etc/systemd/system OR action:.bashrc
+    OR action:.bash_profile OR action:ld.so.preload OR action:useradd OR action:adduser OR action:usermod
+    OR action:chpasswd OR action:"|passwd" OR action:"| passwd" OR action:"passwd root"
+    OR action:">>/etc/passwd" OR action:">> /etc/passwd" OR action:"chattr +i"))
+  OR ((protocol:ssh OR protocol:telnet OR protocol:ftp) AND kind:file AND
+   (path:authorized_keys OR path:/etc/cron OR path:/var/spool/cron OR path:/etc/systemd/system OR path:/etc/init.d))
+group_by: ip
+threshold: 1
+score: 80
+tags: [post-compromise, persistence]
+mitre: [T1098.004, T1053.003, T1136, T1543]

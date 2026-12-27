@@ -1,21 +1,23 @@
 id: MLS005
 name: HTTP request burst (Web Scanning)
 description: >
-  Burst of dynamic HTTP requests from the same source within 3 minutes
-  (>=15). Static-asset hits (CSS, JS, images, fonts, source maps) are
-  filtered out so a normal page load with many sub-resources does not
-  trip the rule; only repeated probing of dynamic endpoints triggers.
+  Burst of HTTP requests from the same source within 3 minutes (>=15).
+  Static files that the site really has (CSS, JS, images, fonts, source maps)
+  are left out, so a normal page load does not trip the rule. The same names
+  answered with an error are counted: a scanner is guessing them.
+  Sign-in attempts are left to MLS031.
+category: [http, cve-2021-41773, cve-2025-55182, mcp]
 severity: low
 enabled: true
 schedule: "*/3 * * * *"
 lookback: 3m
 mql: >
-  protocol:http AND NOT kind:command
-  AND NOT path:.css AND (NOT path:.js OR path:.json OR path:.jsp OR path:.jsf)
-  AND NOT path:.png AND NOT path:.jpg AND NOT path:.jpeg AND NOT path:.gif AND NOT path:.ico AND NOT path:.svg
-  AND NOT path:.woff AND NOT path:.woff2 AND NOT path:.ttf AND NOT path:.map
+  protocol:http AND NOT kind:command AND NOT action:"Login failed"
+  AND NOT ((status:=200 OR status:=206 OR status:=304)
+   AND (path:.css OR path:.js OR path:.png OR path:.jpg OR path:.jpeg OR path:.gif OR path:.ico OR path:.svg
+    OR path:.woff OR path:.ttf OR path:.map))
 group_by: ip
 threshold: 15
-score: 10
+score: 5
 tags: [recon, scan]
 mitre: [T1595]

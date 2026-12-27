@@ -4,6 +4,7 @@ description: >
   A CVE-2021-41773 / CVE-2021-42013 traversal outside cgi-bin was answered
   with HTTP 200: the attacker read a file outside the document root
   (typically /etc/passwd).
+category: [cve-2021-41773]
 severity: critical
 enabled: true
 schedule: "*/1 * * * *"

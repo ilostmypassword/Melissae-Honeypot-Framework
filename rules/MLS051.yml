@@ -1,0 +1,20 @@
+id: MLS051
+name: MySQL accounts or server files read
+description: >
+  A query reads the accounts and password hashes of the MySQL honeypot, or
+  makes the server read one of its files (LOAD_FILE, LOAD DATA). The hashes
+  are then cracked and tried elsewhere.
+category: [mysql]
+severity: high
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  protocol:mysql AND kind:command AND
+  (action:authentication_string OR action:"from mysql.user" OR action:"from `mysql`.`user`" OR action:"show create user"
+   OR action:load_file OR action:"load data")
+group_by: ip
+threshold: 1
+score: 55
+tags: [post-compromise, credential-access, collection, database]
+mitre: [T1003, T1005]

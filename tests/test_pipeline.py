@@ -32,11 +32,11 @@ def test_from_log_files_to_verdicts(client, db, now):
     assert triggered == {
         "203.0.113.10": {"MLS008", "MLS009", "MLS010"},
         "203.0.113.20": {"MLS003", "MLS004"},
-        "203.0.113.30": {"MLS006"},
-        "203.0.113.40": {"MLS007"},
+        "203.0.113.30": {"MLS006", "MLS047"},
+        "203.0.113.40": {"MLS007", "MLS049"},
         "203.0.113.50": {"MLS014"},
         "203.0.113.60": {"MLS011", "MLS015"},
-        "203.0.113.70": {"MLS001", "MLS011", "MLS015"},
+        "203.0.113.70": {"MLS001", "MLS015"},
         "203.0.113.80": {"MLS016", "MLS017", "MLS018"},
         "203.0.113.81": {"MLS016"},
         "203.0.113.90": {"MLS024"},
@@ -53,7 +53,7 @@ def test_from_log_files_to_verdicts(client, db, now):
     assert verdicts == {
         "203.0.113.10": "malicious",
         "203.0.113.20": "malicious",
-        "203.0.113.30": "benign",
+        "203.0.113.30": "suspicious",
         "203.0.113.40": "suspicious",
         "203.0.113.50": "suspicious",
         "203.0.113.60": "malicious",

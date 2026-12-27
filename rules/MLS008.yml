@@ -1,15 +1,16 @@
 id: MLS008
 name: SSH brute-force attempt
 description: >
-  Multiple SSH authentication failures from the same IP within a short
-  window. Indicates credential-stuffing or brute-force activity.
+  Several SSH login failures from the same IP within 5 minutes. Indicates
+  credential stuffing or brute force, even when it is slowed down.
+category: [ssh]
 severity: high
 enabled: true
 schedule: "*/1 * * * *"
-lookback: 1m
-mql: 'protocol:ssh AND action:Failed AND NOT kind:command'
+lookback: 5m
+mql: 'protocol:ssh AND action:"Login failed" AND NOT kind:command'
 group_by: ip
 threshold: 3
-score: 40
+score: 35
 tags: [brute-force, credential-access]
 mitre: [T1110]

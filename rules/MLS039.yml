@@ -1,0 +1,25 @@
+id: MLS039
+name: Reverse shell
+description: >
+  A command opens a connection back to the attacker and gives it a shell
+  (bash with /dev/tcp, netcat -e, a named pipe, socat, or a few lines of
+  Python, Perl, PHP or Ruby). Covers the ones hidden in a Redis key or a
+  MySQL query. The honeypot has no way out, so the connection fails; the
+  command holds the address of the attacker.
+category: [ssh, telnet, cve-2026-24061, cve-2021-41773, cve-2025-55182, mysql, redis]
+severity: critical
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  kind:command AND NOT protocol:mcp AND
+  (action:/dev/tcp/ OR action:/dev/udp/ OR action:"nc -e" OR action:"ncat -e" OR action:"netcat -e"
+   OR action:"-e /bin/sh" OR action:"-e /bin/bash" OR action:"-c /bin/sh" OR action:"-c /bin/bash"
+   OR action:"bash -i" OR action:"/sh -i" OR action:"; sh -i" OR action:"|sh -i" OR action:"| sh -i"
+   OR action:mkfifo OR (action:socat AND action:exec:) OR action:socket.socket
+   OR action:fsockopen OR action:TCPSocket OR action:IO::Socket)
+group_by: ip
+threshold: 1
+score: 85
+tags: [post-compromise, execution, command-and-control]
+mitre: [T1059, T1095]

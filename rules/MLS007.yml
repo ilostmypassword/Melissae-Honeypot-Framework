@@ -1,13 +1,18 @@
 id: MLS007
 name: Modbus write operation (ICS tampering)
 description: >
-  Write operation against the Modbus/TCP honeypot. ICS tampering is
-  considered high-impact and should always trigger.
+  Write request on the Modbus/TCP honeypot, including the less common ones
+  that the decoy does not answer (file record 21, mask write 22, read/write 23).
+  Changing the values of a controller has effects in the real world, so one
+  request is enough.
+category: [modbus]
 severity: high
 enabled: true
 schedule: "*/1 * * * *"
 lookback: 1m
-mql: 'protocol:modbus AND action:write'
+mql: >
+  protocol:modbus AND
+  (action:"Write request" OR action:"Function 21" OR action:"Function 22" OR action:"Function 23")
 group_by: ip
 threshold: 1
 score: 45

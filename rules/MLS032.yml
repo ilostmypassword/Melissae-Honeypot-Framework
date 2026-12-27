@@ -4,6 +4,7 @@ description: >
   The web honeypot gave its lure file away: a configuration file (.env,
   .git/config or mcp.json) that holds the bait account. Scanners look for these
   files all day long; a login with the account raises MLS028.
+category: [http]
 severity: medium
 enabled: true
 schedule: "*/1 * * * *"

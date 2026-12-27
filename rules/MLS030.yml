@@ -2,15 +2,20 @@ id: MLS030
 name: Executable file dropped
 description: >
   A program or a script was written on a honeypot (FTP, SSH, Telnet or MySQL),
-  whether uploaded, copied with scp, created from the shell or written by a query. Files that belong to the
-  honeypot are left out. The alert holds the SHA-256 of the file.
+  whether uploaded, copied with scp, created from the shell or written by a
+  query. A text file named like a script counts too: droppers often forget the
+  first line. Files that belong to the honeypot are left out. The alert holds
+  the SHA-256 of the file.
+category: [ssh, ftp, telnet, mysql]
 severity: critical
 enabled: true
 schedule: "*/1 * * * *"
 lookback: 1m
 mql: >
   kind:file AND (file_type:elf OR file_type:script OR file_type:pe OR file_type:php
-  OR file_type:macho)
+   OR file_type:macho OR file_type:java-class
+   OR (file_type:text AND (path:.sh OR path:.py OR path:.pl OR path:.php OR path:.ps1)
+    AND NOT path:_history))
 group_by: ip
 threshold: 1
 score: 80

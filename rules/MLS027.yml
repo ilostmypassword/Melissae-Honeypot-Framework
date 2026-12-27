@@ -4,6 +4,7 @@ description: >
   A tool of the MCP honeypot was called: reading files, querying the database
   or listing servers. The client went past discovery and is using the access.
   The answers are fictitious and nothing is run on the sensor.
+category: [mcp]
 severity: high
 enabled: true
 schedule: "*/1 * * * *"

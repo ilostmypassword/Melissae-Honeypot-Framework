@@ -1,0 +1,20 @@
+id: MLS052
+name: Redis keys listed or read
+description: >
+  A visitor of the open Redis honeypot lists the keys, reads their values,
+  or watches the commands of the others (MONITOR). Census services stop at
+  PING and INFO.
+category: [redis]
+severity: medium
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  protocol:redis AND kind:command AND
+  (action:"keys " OR action:"scan " OR (action:"get " AND NOT action:"config get" AND NOT action:wget)
+   OR action:"hgetall " OR action:"lrange " OR action:"smembers " OR action:"zrange " OR action:"dump " OR action:=monitor)
+group_by: ip
+threshold: 1
+score: 30
+tags: [collection, discovery, database]
+mitre: [T1213, T1005]

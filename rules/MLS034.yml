@@ -2,6 +2,7 @@ id: MLS034
 name: Successful MySQL login
 description: >
   An attacker authenticated successfully against the MySQL honeypot.
+category: [mysql]
 severity: critical
 enabled: true
 schedule: "*/1 * * * *"

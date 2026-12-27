@@ -15,9 +15,12 @@ gaps".
    * **Reconnaissance / Discovery:** T1595, T1046, T1083
    * **Initial Access:** T1190, T1078
    * **Execution:** T1059
-   * **Credential Access:** T1110
+   * **Persistence:** T1098, T1053, T1136, T1543
+   * **Defense Evasion:** T1070, T1562, T1497
+   * **Credential Access:** T1110, T1552, T1003
+   * **Collection:** T1005, T1213
    * **Command and Control / Transfer:** T1105
-   * **Impact:** T1565; ICS techniques `T08xx` (e.g. T0831, T0836)
+   * **Impact:** T1565, T1485, T1486, T1496; ICS techniques `T08xx` (e.g. T0831, T0836)
    Report only techniques that appear in the data. Do not add techniques the
    rules did not tag.
 4. Order the tactics along the attack lifecycle to show how far attackers got:

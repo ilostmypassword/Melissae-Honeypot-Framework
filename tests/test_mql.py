@@ -76,6 +76,28 @@ QUERIES = [
     ("path:.%2e", {"http-cve"}),
     ("unknown:value", set()),
     ("user:", set()),
+    ("user:=root", {"ssh-failed"}),
+    ("user:=ROOT", {"ssh-failed"}),
+    ("user:=roo", set()),
+    ("user:=android", {"ssh-ok"}),
+    ("user:=and", set()),
+    ("user:=", set()),
+    ('user:=""', set()),
+    ("NOT user:=root", ALL - {"ssh-failed"}),
+    ('action:="login failed"', {"ssh-failed"}),
+    ('action:="login"', set()),
+    ('(action:="Login failed" OR action:="Login successful") AND NOT user:=android', {"ssh-failed"}),
+    ("status:=404", {"http"}),
+    ("status:=40", set()),
+    ("port:=40022", {"ssh-failed"}),
+    ("port:=4002", set()),
+    ("hour:=9", {"ssh-failed"}),
+    ("ip:=203.0.113.1", {"ssh-failed"}),
+    ("ip:=203.0.113.", set()),
+    ("path:u=http", {"http"}),
+    ('path:"=http"', {"http"}),
+    ('path:=".*"', set()),
+    ("=http", {"http"}),
     ('""', set()),
     ("protocol:ssh AND", SSH),
     ("(protocol:ssh", SSH),
@@ -99,6 +121,13 @@ def test_rules_and_search_agree(db, query, expected):
     ({"port": None}, "port:0", False),
     ({"user": "İstanbul"}, "user:İstanbul", True),
     ({"user": "İstanbul"}, "İSTANBUL", True),
+    ({"user": "root\n"}, "user:=root", False),
+    ({"user": "a\nroot"}, "user:=root", False),
+    ({"user": None}, "user:=root", False),
+    ({"user": "=root"}, 'user:"=root"', True),
+    ({"user": "=root"}, "user:==root", True),
+    ({"port": 0}, "port:=0", True),
+    ({"port": 8080}, "port:=80", False),
     ({"hour": ""}, "hour::", False),
     ({"hour": "09:00:00"}, "hour::1", False),
 ])
@@ -118,6 +147,7 @@ def test_nesting_limit():
 
 def test_search_terms():
     assert search_terms('protocol:ssh AND (action:"Login failed" OR NOT root)') == ["ssh", "login failed", "root"]
+    assert search_terms('user:=root path:="a b" "=x"') == ["root", "a b", "=x"]
     assert search_terms("") == []
 
 
@@ -133,6 +163,8 @@ def test_search_terms():
     ('user:"root', "quote"),
     ("protocol:ssh AND protcol:http", "'protcol' is not a field"),
     ("NOT user:", "'user:' has no value"),
+    ("user:=", "'user:' has no value"),
+    ('user:="root"', None),
 ])
 def test_query_notice(query, part):
     notice = query_notice(query)

@@ -1,0 +1,24 @@
+id: MLS041
+name: Traces erased or protection disabled
+description: >
+  The attacker hides what it does: command history disabled or erased, logs
+  removed, firewall or SELinux turned off. What it did before is still in
+  the logs of the sensor, out of its reach.
+category: [ssh, telnet, cve-2026-24061, cve-2021-41773, cve-2025-55182]
+severity: high
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  (protocol:ssh OR protocol:telnet OR protocol:http) AND kind:command AND
+  (action:"history -c" OR action:HISTFILE OR action:HISTSIZE=0
+   OR (action:.bash_history AND (action:"rm " OR action:">" OR action:shred OR action:"ln "))
+   OR (action:/var/log AND (action:"rm " OR action:truncate OR action:shred))
+   OR action:">/var/log" OR action:"> /var/log"
+   OR action:"iptables -F" OR action:"iptables --flush" OR action:"ufw disable" OR action:"setenforce 0"
+   OR action:"stop firewalld" OR action:"stop rsyslog" OR action:"stop auditd")
+group_by: ip
+threshold: 1
+score: 60
+tags: [post-compromise, defense-evasion]
+mitre: [T1070, T1562]

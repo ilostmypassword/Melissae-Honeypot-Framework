@@ -104,7 +104,8 @@ The collections:
 
 The manager's rule engine evaluates each IP on a **0–100 scale**: it accumulates
 the `score` of every detection rule that matches that IP's activity (capped at
-100). The score maps to a **verdict**:
+100). A rule that repeats adds 5 points each time its number of alerts doubles, at
+most 15 for `low` and `medium` rules. The score maps to a **verdict**:
 
 - **malicious** — score **≥ 70**
 - **suspicious** — score **≥ 30** and < 70
@@ -116,20 +117,20 @@ detection rules (id · what it catches · score · severity · MITRE):
 | Rule | Detects | Score | Severity | MITRE |
 |------|---------|-------|----------|-------|
 | MLS001 | Telnet CVE-2026-24061 auth bypass: passwordless root login or root-shell commands (not failed guesses) | 85 | critical | T1190, T1078 |
-| MLS002 | FTP brute-force (login failed) | 30 | high | T1110 |
-| MLS003 | Malicious FTP file activity (LIST/PUT/GET/DELETE/RMDIR) | 70 | critical | T1105 |
+| MLS002 | FTP brute-force (login failed) | 35 | high | T1110 |
+| MLS003 | FTP file uploaded, downloaded, renamed or deleted, folder created or removed | 70 | critical | T1105 |
 | MLS004 | Successful FTP login | 70 | critical | T1078 |
-| MLS005 | HTTP request burst (web scanning) | 10 | low | T1595 |
-| MLS006 | HTTP probing of sensitive paths | 15 | medium | T1595, T1190 |
+| MLS005 | HTTP request burst (web scanning) | 5 | low | T1595 |
+| MLS006 | HTTP probing of sensitive paths (admin panels, secrets, backups, products known for their flaws) | 15 | medium | T1595, T1190 |
 | MLS007 | Modbus write operation (ICS tampering) | 45 | high | T0831, T0836 |
-| MLS008 | SSH brute-force (auth failed) | 40 | high | T1110 |
-| MLS009 | Post-compromise SSH command execution | 70 | critical | T1059, T1083 |
+| MLS008 | SSH brute-force (auth failed) | 35 | high | T1110 |
+| MLS009 | Reconnaissance or download command in an SSH shell | 70 | critical | T1059, T1083, T1105 |
 | MLS010 | Successful SSH login | 70 | critical | T1078 |
-| MLS011 | Successful Telnet login | 60 | critical | T1078 |
+| MLS011 | Successful Telnet login (not the CVE-2026-24061 bypass, see MLS001) | 70 | critical | T1078 |
 | MLS012 | Nmap scan signature | 5 | low | T1595 |
 | MLS013 | Telnet brute-force (login failed) | 35 | high | T1110 |
-| MLS014 | MQTT publish or wildcard subscription | 40 | high | T1565, T1046 |
-| MLS015 | Post-compromise Telnet command execution | 70 | critical | T1059, T1083, T1105 |
+| MLS014 | MQTT publish or wildcard subscription (`#`, `+`) | 40 | high | T1565, T1046 |
+| MLS015 | Reconnaissance or download command in a Telnet shell | 70 | critical | T1059, T1083, T1105 |
 | MLS016 | Apache path traversal attempt (CVE-2021-41773 / CVE-2021-42013) | 50 | high | T1190 |
 | MLS017 | Apache path traversal file disclosure (HTTP 200) | 70 | critical | T1190, T1083, T1005 |
 | MLS018 | Command execution through Apache CGI traversal | 85 | critical | T1190, T1059 |
@@ -149,9 +150,24 @@ detection rules (id · what it catches · score · severity · MITRE):
 | MLS032 | Lure file of the web honeypot downloaded | 30 | medium | T1552 |
 | MLS033 | MySQL or Redis brute-force (login failed) | 35 | high | T1110 |
 | MLS034 | Successful MySQL login | 70 | critical | T1078 |
-| MLS035 | Redis key written, Lua script run or setting changed | 45 | high | T1565.001 |
-| MLS036 | Database used to take over the server (INTO OUTFILE, UDF, new account, Redis CONFIG SET dir, SLAVEOF, MODULE LOAD) | 85 | critical | T1190, T1505, T1053.003 |
-| MLS037 | Database destroyed or held for ransom (DROP, FLUSHALL, ransom note) | 85 | critical | T1485, T1486 |
+| MLS035 | Redis key written or deleted, Lua script run or setting changed | 45 | high | T1565.001 |
+| MLS036 | Database used to take over the server (INTO OUTFILE, UDF, account created or changed, Redis CONFIG SET dir, SLAVEOF, MODULE LOAD, ACL SETUSER) | 85 | critical | T1190, T1505, T1053.003, T1136 |
+| MLS037 | Database destroyed or held for ransom (DROP, DELETE, FLUSHALL, ransom note) | 85 | critical | T1485, T1486 |
+| MLS038 | Cryptominer or mining pool named in a command or a dropped file | 85 | critical | T1496 |
+| MLS039 | Reverse shell (/dev/tcp, netcat -e, named pipe, script), also inside a database query | 85 | critical | T1059, T1095 |
+| MLS040 | Persistence from a shell: SSH key, cron, service, account | 80 | critical | T1098.004, T1053.003, T1136, T1543 |
+| MLS041 | Traces erased or protection disabled (history, logs, firewall) | 60 | high | T1070, T1562 |
+| MLS042 | Search for a virtual machine, a container or a honeypot | 35 | medium | T1497.001, T1082 |
+| MLS043 | IoT botnet loader (Mirai and its copies) | 80 | critical | T1059, T1105 |
+| MLS044 | Search for keys, passwords and secrets files from a shell | 60 | high | T1552, T1083 |
+| MLS045 | Log4Shell attempt: JNDI lookup in any field, on any service | 50 | high | T1190 |
+| MLS046 | Web path traversal or local file read (`../`, /etc/passwd, php://, file://) | 35 | medium | T1190, T1083 |
+| MLS047 | SQL injection probe, sqlmap included | 35 | medium | T1190 |
+| MLS048 | Command injection in a web request (download then run, PHP exec functions) | 50 | high | T1190, T1059 |
+| MLS049 | Modbus registers read or device identified | 5 | low | T0846, T0888 |
+| MLS050 | MCP tool pointed at system files or secrets, or writing to the database | 70 | critical | T1190, T1083, T1552 |
+| MLS051 | MySQL accounts, password hashes or server files read | 55 | high | T1003, T1005 |
+| MLS052 | Redis keys listed or read | 30 | medium | T1213, T1005 |
 
 **Bait account:** to find who read it and who used it, call `search_logs` on the
 `bait` field. An IP that used it without reading it got it from another one.

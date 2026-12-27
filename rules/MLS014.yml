@@ -1,14 +1,18 @@
 id: MLS014
 name: MQTT publish or wildcard subscription
 description: >
-  A client published a message to the MQTT honeypot broker, or subscribed
-  to a wildcard topic ("#"). Publishing is message tampering; wildcard
-  subscriptions are broker-wide enumeration of every topic.
+  A client published a message to the MQTT honeypot broker, or subscribed to
+  a wildcard topic ("#" or "+"). Publishing is message tampering; a wildcard
+  lists the topics of the broker. The status of the broker itself ($SYS) is
+  left out: census services read it.
+category: [mqtt]
 severity: high
 enabled: true
 schedule: "*/1 * * * *"
 lookback: 1m
-mql: 'protocol:mqtt AND (action:Publish OR action:#)'
+mql: >
+  protocol:mqtt AND
+  (action:"Publish to " OR (action:"Subscribe to " AND (action:# OR action:+) AND NOT action:$SYS))
 group_by: ip
 threshold: 1
 score: 40

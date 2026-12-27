@@ -3,23 +3,27 @@ name: Database used to take over the server
 description: >
   Step known to turn a database into command execution: a file written from
   MySQL (INTO OUTFILE, INTO DUMPFILE, general log), a function loaded from a
-  library, a new MySQL account, or Redis told to write in another folder,
-  load a module or copy a rogue server. The honeypot has no way out, so what
+  library, an account created or changed, or Redis told to write in another
+  folder, load a module or copy a rogue server. The honeypot has no way out, so what
   the attacker would have fetched next is not seen.
+category: [mysql, redis]
 severity: critical
 enabled: true
 schedule: "*/1 * * * *"
 lookback: 1m
 mql: >
   kind:command AND (
-   (protocol:mysql AND (action:"into outfile" OR action:"into dumpfile" OR action:general_log_file
-    OR action:"soname " OR action:sys_exec OR action:sys_eval OR action:"create user" OR action:"grant all"))
+   (protocol:mysql AND (action:"into outfile" OR action:"into dumpfile"
+    OR (action:"set " AND (action:general_log_file OR action:slow_query_log_file))
+    OR action:"soname " OR action:sys_exec OR action:sys_eval OR action:"create user" OR action:"alter user"
+    OR action:"set password" OR action:"grant all" OR action:"insert into mysql."))
    OR (protocol:redis AND (action:"config set dir" OR action:"config set dbfilename"
     OR (action:"slaveof " AND NOT action:"slaveof no one")
     OR (action:"replicaof " AND NOT action:"replicaof no one")
-    OR action:"module load" OR action:system.exec OR action:package.loadlib OR action:io.popen)))
+    OR action:"module load" OR action:"acl setuser" OR action:system.exec OR action:package.loadlib
+    OR action:io.popen OR action:os.execute)))
 group_by: ip
 threshold: 1
 score: 85
 tags: [post-compromise, execution, persistence, database]
-mitre: [T1190, T1505, T1053.003]
+mitre: [T1190, T1505, T1053.003, T1136]

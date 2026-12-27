@@ -74,7 +74,7 @@ Arguments go to pytest, for example `./tests/run.sh -k MLS008` for a single rule
 
 | File | What it checks |
 |------|----------------|
-| `test_rules.py` | Every rule loads, triggers on its `match` events and stays silent on its `ignore` events (`rule_events.yml`) |
+| `test_rules.py` | Every rule loads, triggers on its `match` events, stays silent on its `ignore` events (`rule_events.yml`), and names in its category exactly the decoys it can trigger on |
 | `test_mql.py` | The rule engine and the dashboard search return the same results for a query |
 | `test_scoring.py` | Scores, verdict thresholds and campaign boost |
 | `test_log_parser.py` | The logs in `samples/` give the events listed in `expected_events.yml` |
@@ -132,11 +132,12 @@ id: MLS024
 name: Short human-readable name
 description: >
   What the rule detects and why it matters.
+category: [ssh]
 severity: low | medium | high | critical
 enabled: true
 schedule: "*/1 * * * *"
 lookback: 1m
-mql: 'protocol:ssh AND action:Failed'
+mql: 'protocol:ssh AND action:"Login failed"'
 group_by: ip
 threshold: 10
 score: 40
@@ -144,7 +145,22 @@ tags: [bruteforce, ssh]
 mitre: [T1110]
 ```
 
-Then add the rule to `tests/rule_events.yml`, with at least one event that triggers it (`match`) and one close event that does not (`ignore`). Check that the MQL query returns the expected events in the dashboard search before submitting. Besides the event fields (`ip`, `protocol`, `action`, `user`, `path`, `cve`…), MQL accepts `status` (HTTP status code) and `kind` (`command` for shell commands), e.g. `protocol:telnet AND kind:command`.
+`category` lists the decoys that the rule watches, named and ordered as in `MODULE_REGISTRY`. The dashboard shows it and filters on it; the query alone decides what the rule matches. A rule on `protocol:http` also sees the web requests of the CVE and MCP decoys, and a rule on `protocol:telnet` sees `cve-2026-24061`.
+
+Then add the rule to `tests/rule_events.yml`, with at least one event that triggers it (`match`) for each decoy of its category and one close event that does not (`ignore`). Check that the MQL query returns the expected events in the dashboard search before submitting. Besides the event fields (`ip`, `protocol`, `action`, `user`, `path`, `cve`…), MQL accepts `status` (HTTP status code) and `kind` (`command` for shell commands), e.g. `protocol:telnet AND kind:command`.
+
+`field:value` looks for the value anywhere in the field: `action:id` also matches `cd hidden`. Use `field:=value` (or `field:="two words"`) when the field must be exactly the value, and quotes when a space matters, as in `action:"get "`.
+
+The score follows the severity, and the tests check it:
+
+| Severity | Score | What it means |
+|----------|-------|---------------|
+| `low` | 1–10 | Seen in ordinary scans. The first alert leaves the address benign |
+| `medium` | 15–35 | Targeted search, or attempt that cannot succeed here |
+| `high` | 35–60 | Real attack, or misuse of an open service. The first alert makes the address suspicious, not malicious |
+| `critical` | 70–100 | The attacker got in or did damage: malicious at once |
+
+The score of an address adds up the rules it triggers, plus 5 points each time the number of alerts of a rule doubles, at most 15 for `low` and `medium` rules: a scan that obtained nothing must not look like a break-in because of its volume. Give the same score to the same act on two services, and do not count the same requests twice in two rules.
 
 ### An Inspektor skill
 

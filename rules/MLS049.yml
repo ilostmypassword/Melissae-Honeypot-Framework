@@ -1,0 +1,18 @@
+id: MLS049
+name: Modbus read or identification
+description: >
+  A client reads the registers of the Modbus honeypot, asks which device it
+  is, or uses a function that the decoy does not know. This is how a target
+  is studied before any write (MLS007). Census services do it too, so a few
+  requests alone stay benign.
+category: [modbus]
+severity: low
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: 'protocol:modbus AND (action:"Read request" OR action:"Unknown request - Function")'
+group_by: ip
+threshold: 1
+score: 5
+tags: [ics, recon, discovery]
+mitre: [T0846, T0888]

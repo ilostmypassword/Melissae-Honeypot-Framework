@@ -58,6 +58,20 @@ def test_enabled_accepts_quoted_values(client, tmp_path, monkeypatch, enabled, e
     assert client.get("/api/rules").get_json()[0]["enabled"] is expected
 
 
+@pytest.mark.parametrize("category, expected", [
+    ("[http, mcp]", ["http", "mcp"]), ("ssh", ["ssh"]), ("[SSH, ssh, ' Ssh ']", ["ssh"]), ("[]", []), ("", []),
+    ("[" + "a" * 100 + "]", ["a" * 32]), (json.dumps([f"d{n}" for n in range(100)]), [f"d{n}" for n in range(32)]),
+])
+def test_category(client, tmp_path, monkeypatch, category, expected):
+    import api
+    monkeypatch.setattr(api, "RULES_DIR", str(tmp_path))
+    rule(tmp_path, "R1", category=category)
+    rule(tmp_path, "R2")
+    first, second = client.get("/api/rules").get_json()
+    assert first["category"] == expected and first["error"] is None
+    assert second["category"] == []
+
+
 BAD_RULES = {
     "tags": "id: BAD\nmql: protocol:ssh\ntags: 5\n",
     "tags-text": "id: BAD\nmql: protocol:ssh\ntags: text\nmitre: {a: b}\n",
@@ -72,6 +86,8 @@ BAD_RULES = {
     "mql": "id: BAD\nmql: '" + "(" * 60 + "a'\n",
     "schedule": "id: BAD\nmql: protocol:ssh\nschedule: never\n",
     "duplicate": "id: GOOD\nmql: protocol:ftp\n",
+    "category": "id: BAD\nmql: protocol:ssh\ncategory: {a: b}\n",
+    "category-mixed": "id: BAD\nmql: protocol:ssh\ncategory: [5, null, [ssh], {a: b}, ' ', '<b>x</b>']\n",
     "objects": "id: BAD\nmql: protocol:ssh\nname: {a: b}\ndescription: [1, 2]\nseverity: [high]\n",
 }
 
@@ -130,5 +146,6 @@ def test_a_broken_rule_does_not_stop_the_others(client, db, now, tmp_path, monke
     assert [r["id"] for r in shown if not r["error"]] == active
     for row in shown:
         assert all(isinstance(row[k], str) for k in ("id", "name", "description", "severity", "mql", "source_file"))
+        assert row["category"] in ([], ["5", "<b>x</b>"])
         assert row["tags"] in ([], ["5"], ["text"]) and row["mitre"] == []
         assert str(tmp_path) not in json.dumps(row)

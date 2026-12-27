@@ -5,12 +5,13 @@ description: >
   xAI, Anthropic, OpenAI, Gemini, OpenRouter) or the xcai.pro reseller used
   in ARTEX campaigns. The attacker is checking a stolen key or running an
   AI agent from the compromised host (FBI FLASH-20261113-001).
+category: [ssh, telnet, cve-2026-24061, cve-2021-41773, cve-2025-55182]
 severity: high
 enabled: true
 schedule: "*/1 * * * *"
 lookback: 1m
 mql: >
-  kind:command AND
+  kind:command AND (protocol:ssh OR protocol:telnet OR protocol:http) AND
   (action:api.deepseek.com OR action:open.bigmodel.cn OR action:api.x.ai
    OR action:xcai.pro OR action:api.anthropic.com OR action:api.openai.com
    OR action:generativelanguage.googleapis.com OR action:openrouter.ai)
