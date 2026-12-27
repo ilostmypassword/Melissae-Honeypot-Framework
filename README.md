@@ -65,7 +65,7 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 <summary><strong>🕵️ Attacker profile &amp; session replay</strong></summary>
 <br>
 <img alt="Attacker profile: verdict breakdown, network operator, bait account, timeline and alerts" src="docs/screenshots/attacker-profile.png" />
-<img alt="Shell session replay with tagged commands" src="docs/screenshots/session-replay.png" />
+<img alt="SSH and MySQL session replay with tagged commands" src="docs/screenshots/session-replay.png" />
 </details>
 
 <details>
