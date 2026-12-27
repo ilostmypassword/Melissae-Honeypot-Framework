@@ -34,9 +34,9 @@ ENDS = ("", "1", "12", "123", "1234", "12345", "123456", "@123", "!", "!@#", "20
 
 QUERY, PREPARE, USE, CREATE, DROP, SHUTDOWN, CHANGE_USER, BINLOG = 0x03, 0x16, 0x02, 0x05, 0x06, 0x08, 0x11, 0x12
 NAMED = {USE: "USE ", CREATE: "CREATE DATABASE ", DROP: "DROP DATABASE "}
-COMMENT_RE = re.compile(r"/\*(?!!).*?\*/|(?:--\s|#)[^\n]*(?:\n|$)", re.S)
+COMMENT_RE = re.compile(r"/\*(?!!).*?(?:\*/|\Z)|(?:--\s|#)[^\n]*(?:\n|$)", re.S)
 READ_RE = re.compile(r"[\s(]*(?:select|show|set|use|desc|describe|explain|help|begin|start|commit|rollback|kill|do)\b", re.I)
-WRITE_RE = re.compile(r"\binto\s+(?:out|dump)file\b|\bset\s+(?:global|persist)|@@(?:global|persist)\b[^=]*=|;\s*\w", re.I)
+WRITE_RE = re.compile(r"\binto\s+(?:out|dump)file\b|\bset\s+(?:global|persist)|@@(?:global|persist)\b[^=@]*=|;\s*\w", re.I)
 
 
 def number(data, size=None):

@@ -4,6 +4,7 @@ import json
 import random
 import re
 import sys
+import time
 from datetime import date, timedelta
 
 import pytest
@@ -290,9 +291,32 @@ def test_mysql_login_on_a_database_that_is_gone(tmp_path, error, right):
 @pytest.mark.parametrize("text, changes", [
     ("select 1", False), ("SHOW DATABASES", False), ("set names utf8", False), ("/* a */ select 1", False),
     ("/*!40101 SET NAMES utf8 */", True), ("insert into a values (1)", True), ("drop table a", True),
-    ("select 'x' into outfile '/tmp/x'", True), ("SET GLOBAL general_log=1", True), ("select 1; drop table a", True)])
+    ("select 'x' into outfile '/tmp/x'", True), ("SET GLOBAL general_log=1", True), ("select 1; drop table a", True),
+    ("set @@global.general_log = @a", True), ("/* a */ select 1 /* never closed", False)])
 def test_queries_that_change_something(text, changes):
     assert mysql.writes(text) == changes
+
+
+# The relay and the manager read texts that attackers write: none may keep them busy
+@pytest.mark.parametrize("part", ["/*", "*//*", "/*a", "/**/ ", "@@global ", ";", "; ", " ", "\n", "(", "--", "into ", "&", "curl "])
+def test_no_query_keeps_the_readers_busy(part):
+    text = "/*" + part * (relay.KEPT_HEAD // len(part))
+    began = time.perf_counter()
+    mysql.writes(text)
+    action = text[:log_parser.MAX_FIELD_LEN]
+    for start in ("", "a", "a "):
+        campaigns.is_trivial(campaigns.normalize_command(start + action), "mysql")
+        campaigns.is_trivial(action, "mysql")
+        campaigns.is_exfil(start + action)
+        campaigns._SEGMENT_SPLIT_RE.split(start + action)
+    assert time.perf_counter() - began < 0.5
+
+
+@pytest.mark.parametrize("query, trivial", [
+    ("/* a */ select * from t", True), ("/**/ /* b **/show tables", True), ("/* select */ insert into t", False),
+    ("/* a */*/ select * from t", False), ("insert into t values (/* a */ <n>)", False)])
+def test_comments_before_a_query(query, trivial):
+    assert campaigns.is_trivial(query, "mysql") == trivial
 
 
 def test_the_end_of_a_long_query_is_kept():

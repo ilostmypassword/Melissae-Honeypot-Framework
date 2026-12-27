@@ -135,9 +135,12 @@ TRIVIAL_COMMANDS = {
     "crontab -l", "last", "lspci", "top", "env", "export", "sudo -l", "id",
 }
 # Queries that say nothing about who sent them: drivers open every connection with
-# the same ones, and two visitors of a sensor read or erase the same tables
+# the same ones, and two visitors of a sensor read or erase the same tables. Attackers
+# write what is read here: there is only one way to match a comment, or a short query
+# made of many of them would take hours
 _DATABASE_NOISE_RE = re.compile(
-    r"^(?:/\*.*?\*/ ?)*(?:select|show|set (?!global)|use|desc|describe|explain|start transaction|begin|commit|rollback"
+    r"^(?:/\*[^*]*\*+(?:[^/*][^*]*\*+)*/ ?)*"
+    r"(?:select|show|set (?!global)|use|desc|describe|explain|start transaction|begin|commit|rollback"
     r"|savepoint|lock tables|unlock tables|flush|kill|drop|truncate|delete from|ping|info|client|command|keys|scan"
     r"|dbsize|[a-z]?get|h(?:mget|getall|keys|vals|len|scan)|l(?:range|len)|s(?:members|card|scan)|z(?:range|card|scan)"
     r"|type|ttl|pttl|exists|echo|time|role|acl|save|bgsave|lastsave|flushall|flushdb|slowlog|monitor|memory|object"
@@ -272,7 +275,7 @@ def _routable_host(host: str) -> bool:
 
 
 def is_exfil(command: str) -> bool:
-    for segment in re.split(r"\s*(?:;|&&|\|\||\||&|\n)\s*", str(command or "")):
+    for segment in re.split(r"&&|\|\||[;|&\n]", str(command or "")):
         tool = _TOOL_WORD_RE.search(segment)
         if not tool:
             continue
@@ -962,7 +965,7 @@ _NOT_A_TOOL = {
     "sleep", "source", ".", "[", "[[", "test", "if", "then", "else", "fi", "do", "done", "for", "while",
     "sudo", "nohup", "env", "exec", "time", "command", "busybox",
 }
-_SEGMENT_SPLIT_RE = re.compile(r"\s*(?:;|&&|\|\||\||&|\n)\s*")
+_SEGMENT_SPLIT_RE = re.compile(r"&&|\|\||[;|&\n]")
 _UA_TOOLS = (
     ("zgrab", "zgrab"), ("masscan", "masscan"), ("nmap", "Nmap"), ("nuclei", "Nuclei"), ("sqlmap", "sqlmap"),
     ("nikto", "Nikto"), ("gobuster", "gobuster"), ("dirbuster", "DirBuster"), ("ffuf", "ffuf"),
