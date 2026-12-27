@@ -110,10 +110,10 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 | `redis` | 6379 | Real Redis server behind a relay, open without a password | Commands, cron and SSH key writes, rogue replicas, destruction |
 | `modbus` | 502 | Modbus/TCP PLC | Register and coil writes |
 | `mqtt` | 1883 | MQTT broker | Subscriptions, publishes |
+| `mcp` | 8000 | Fake MCP server with tools for AI agents: tables, files, servers. Nothing is run | Discovery, tool calls, reuse of the bait account it gives away |
 | `cve-2026-24061` | 23 | Telnet `-f root` authentication bypass, root shell | Exploitation, root commands |
 | `cve-2021-41773` | 8080 | Apache 2.4.49 path traversal and CGI command execution | Traversal attempts, file disclosure, command execution |
 | `cve-2025-55182` | 80 | React2Shell: Next.js decoy, commands run in an isolated container | Exploitation attempts, command execution |
-| `mcp` | 8000 | Fake MCP server with tools for AI agents: tables, files, servers. Nothing is run | Discovery, tool calls, reuse of the bait account it gives away |
 
 `telnet` and `cve-2026-24061` both listen on port 23, `http` and `cve-2025-55182` on port 80: enable one or the other. Modules that hand out a shell (`ssh`, `telnet`), the databases (`mysql`, `redis`), the CVE decoys and `mcp` run on an isolated network without outbound access.
 
