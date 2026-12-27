@@ -50,7 +50,6 @@ MAX_HISTORY = 90
 MAX_LINEAGE = 30
 MAX_MOVED = 500
 RECENT = timedelta(hours=24)
-DORMANT = timedelta(days=7)
 SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 FRAMEWORK_TAGS = {"artex": "ARTEX"}
 TRADECRAFT_TAG = "agentic-framework"

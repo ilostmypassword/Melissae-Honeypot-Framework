@@ -43,7 +43,7 @@ These are the open priorities for the next releases. Comment on (or open) an iss
 | `manager/dashboard/` | Web UI (`npm run dev` / `npm run build`) |
 | `manager/inspektor/` | AI analyst: `skills/`, `prompts/`, `tools.py` |
 | `sensor/` | Sensor daemon, `docker-compose.yml`, `melissae-sensor.sh` |
-| `modules/` | One folder per honeypot module (Dockerfile, config, logs) |
+| `modules/` | One folder per honeypot module (Dockerfile, config, code) |
 | `modules/shared/build/` | Tools that the images use to draw names, texts and settings while they are built |
 | `rules/` | YAML detection rules (`MLSxxx.yml`) loaded by the rule engine |
 | `tests/` | Automated tests, sample logs and rule events |
