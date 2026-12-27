@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.16-brightgreen?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/version-2.17-brightgreen?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker" />
   <img src="https://img.shields.io/badge/Python-3-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python" />
   <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=white" alt="React" />
@@ -31,14 +31,14 @@ https://github.com/user-attachments/assets/13410ab0-22d0-41a9-af09-3a459daa3337
 Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, a verdict on every attacker, and an AI analyst that explains what just happened.**
 
 **Deceive**
-- **10 decoys** : Web, SSH, FTP, Telnet, Modbus/ICS, MQTT, an MCP server for AI agents and three CVE decoys. Each sensor draws its own accounts, hostname and web page, so no two look alike.
+- **12 decoys** : Web, SSH, FTP, Telnet, MySQL, Redis, Modbus/ICS, MQTT, an MCP server for AI agents and three CVE decoys. Each sensor draws its own accounts, hostname, web page, company and databases, and compiles its own recording programs, so no two look alike.
 - **Sensor fleet** : Deploy sensors anywhere and run them from one manager, over mTLS with one-time enrollment tokens.
-- **Password capture** : Records the username and password of every SSH, Telnet, FTP and web login attempt.
-- **File capture** : Identifies each file dropped over SSH, SFTP, Telnet or FTP by its SHA-256, size and type, and names the IP behind it when that is certain.
-- **Leaked secrets** : The web decoy leaves one believable secrets file behind (`.env`, `.git` or an MCP configuration). The account inside works on SSH and Telnet, which gives the reader away.
+- **Password capture** : Records the username and password of every SSH, Telnet, FTP, MySQL, Redis and web login attempt.
+- **File capture** : Identifies each file dropped over SSH, SFTP, Telnet, FTP or MySQL by its SHA-256, size and type, and names the IP behind it when that is certain.
+- **Leaked secrets** : The web decoy leaves one believable secrets file behind (`.env`, `.git`, a Docker Compose file, an MCP or SFTP configuration, a script). The accounts inside work on SSH, Telnet, MySQL and Redis, which gives the reader away.
 
 **Detect**
-- **Scoring** : 32 YAML rules rate each IP from 0 to 100 (benign · suspicious · malicious).
+- **Scoring** : 37 YAML rules rate each IP from 0 to 100 (benign · suspicious · malicious).
 - **Campaigns** : Links IPs that share a payload, a dropped file, a script, a toolkit or a credential list, and explains why.
 - **Notifications** : Sends grouped alerts and sensor outages to Discord, Slack or any JSON endpoint.
 - **Trusted IPs** : Your own scanners raise no alert and get no score.
@@ -106,6 +106,8 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 | `ssh` | 22 | OpenSSH, isolated shell | Brute force, logins, commands, dropped files, post-compromise |
 | `ftp` | 21 + passive range | vsftpd | Brute force, anonymous access, uploads, dropped files |
 | `telnet` | 23 | Telnet login, isolated shell | Brute force, logins, commands, dropped files, post-compromise |
+| `mysql` | 3306 | Real MySQL server behind a relay, weak account, invented company data | Brute force, logins, queries, files and functions written, destruction and ransom |
+| `redis` | 6379 | Real Redis server behind a relay, open without a password | Commands, cron and SSH key writes, rogue replicas, destruction |
 | `modbus` | 502 | Modbus/TCP PLC | Register and coil writes |
 | `mqtt` | 1883 | MQTT broker | Subscriptions, publishes |
 | `cve-2026-24061` | 23 | Telnet `-f root` authentication bypass, root shell | Exploitation, root commands |
@@ -113,9 +115,9 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 | `cve-2025-55182` | 80 | React2Shell: Next.js decoy, commands run in an isolated container | Exploitation attempts, command execution |
 | `mcp` | 8000 | Fake MCP server with tools for AI agents: tables, files, servers. Nothing is run | Discovery, tool calls, reuse of the bait account it gives away |
 
-`telnet` and `cve-2026-24061` both listen on port 23, `http` and `cve-2025-55182` on port 80: enable one or the other. Modules that hand out a shell (`ssh`, `telnet`), the CVE decoys and `mcp` run on an isolated network without outbound access.
+`telnet` and `cve-2026-24061` both listen on port 23, `http` and `cve-2025-55182` on port 80: enable one or the other. Modules that hand out a shell (`ssh`, `telnet`), the databases (`mysql`, `redis`), the CVE decoys and `mcp` run on an isolated network without outbound access.
 
-The `http` and `mcp` decoys give away a bait account, drawn once per sensor, that `ssh` and `telnet` accept: enable one of them with it. A login with this account raises a critical alert and links the IP that read it to the one that uses it.
+The `http` and `mcp` decoys give away a bait account, drawn once per sensor, that `ssh`, `telnet`, `mysql` and `redis` accept: enable one of them with it. The secrets file can also hold a database account, that only `mysql` accepts. A login with one of these accounts raises a critical alert and links the IP that read it to the one that uses it.
 
 ---
 
@@ -154,7 +156,7 @@ sensor:my-sensor [0 active] > start
 
 > No module is enabled on a new sensor: see them with `list`, then enable the ones you want, for example `enable ssh ftp telnet`.
 
-> The SSH, Telnet, FTP and web decoys record the passwords tried by attackers, and the web decoy records request bodies. To stop recording both, add `RECORD_PASSWORDS=no` to `sensor/.env` and run `start` again. Usernames are still recorded. Passwords never appear in the read-only API, STIX exports or Inspektor.
+> The SSH, Telnet, FTP, MySQL, Redis and web decoys record the passwords tried by attackers, and the web decoy records request bodies. To stop recording both, add `RECORD_PASSWORDS=no` to `sensor/.env` and run `start` again. Usernames are still recorded. Passwords never appear in the read-only API, STIX exports or Inspektor.
 
 ### 3. Open the dashboard
 

@@ -1,2 +1,2 @@
-ftpuser/*
-!ftpuser/.gitkeep
+*
+!.gitignore

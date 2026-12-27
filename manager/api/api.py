@@ -408,6 +408,8 @@ def api_logs_stats():
                 "mqtt": {"$sum": {"$cond": [{"$eq": ["$protocol", "mqtt"]}, 1, 0]}},
                 "telnet": {"$sum": {"$cond": [{"$eq": ["$protocol", "telnet"]}, 1, 0]}},
                 "mcp": {"$sum": {"$cond": [{"$eq": ["$protocol", "mcp"]}, 1, 0]}},
+                "mysql": {"$sum": {"$cond": [{"$eq": ["$protocol", "mysql"]}, 1, 0]}},
+                "redis": {"$sum": {"$cond": [{"$eq": ["$protocol", "redis"]}, 1, 0]}},
                 "cveLogs": {"$sum": {"$cond": [{"$ifNull": ["$cve", False]}, 1, 0]}},
                 "successSSH": {"$sum": {"$cond": [{"$and": [
                     {"$eq": ["$protocol", "ssh"]},
@@ -423,6 +425,11 @@ def api_logs_stats():
                     {"$eq": ["$protocol", "telnet"]},
                     {"$ne": [{"$ifNull": ["$kind", ""]}, "command"]},
                     {"$regexMatch": {"input": {"$toLower": {"$ifNull": ["$action", ""]}}, "regex": "successful|session opened"}},
+                ]}, 1, 0]}},
+                "successMySQL": {"$sum": {"$cond": [{"$and": [
+                    {"$eq": ["$protocol", "mysql"]},
+                    {"$ne": [{"$ifNull": ["$kind", ""]}, "command"]},
+                    {"$regexMatch": {"input": {"$toLower": {"$ifNull": ["$action", ""]}}, "regex": "successful"}},
                 ]}, 1, 0]}},
                 "modbusWrites": {"$sum": {"$cond": [{"$and": [
                     {"$eq": ["$protocol", "modbus"]},
@@ -441,11 +448,13 @@ def api_logs_stats():
             return jsonify({
                 "totalLogs": 0,
                 "uniqueIPs": 0,
-                "protocols": {"ssh": 0, "ftp": 0, "http": 0, "modbus": 0, "mqtt": 0, "telnet": 0, "mcp": 0},
+                "protocols": {"ssh": 0, "ftp": 0, "http": 0, "modbus": 0, "mqtt": 0, "telnet": 0, "mcp": 0,
+                              "mysql": 0, "redis": 0},
                 "cveLogs": 0,
                 "successSSH": 0,
                 "successFTP": 0,
                 "successTelnet": 0,
+                "successMySQL": 0,
                 "modbusWrites": 0,
             })
 
@@ -461,11 +470,14 @@ def api_logs_stats():
                 "mqtt": int(row.get("mqtt", 0)),
                 "telnet": int(row.get("telnet", 0)),
                 "mcp": int(row.get("mcp", 0)),
+                "mysql": int(row.get("mysql", 0)),
+                "redis": int(row.get("redis", 0)),
             },
             "cveLogs": int(row.get("cveLogs", 0)),
             "successSSH": int(row.get("successSSH", 0)),
             "successFTP": int(row.get("successFTP", 0)),
             "successTelnet": int(row.get("successTelnet", 0)),
+            "successMySQL": int(row.get("successMySQL", 0)),
             "modbusWrites": int(row.get("modbusWrites", 0)),
         })
     except PyMongoError:
@@ -637,7 +649,7 @@ def _threat_scope(args):
     return scope
 
 
-_AUTH_PROTOCOLS = ("ssh", "ftp", "telnet", "http")
+_AUTH_PROTOCOLS = ("ssh", "ftp", "telnet", "http", "mysql", "redis")
 _WITH_PASSWORD = {"protocol": {"$in": list(_AUTH_PROTOCOLS)}, "kind": {"$ne": "command"},
                   "password": {"$type": "string"}}
 
@@ -725,6 +737,14 @@ _COMMAND_TAGS = [
     ("recon", re.compile(r"(^|[;&|]\s*)(uname|whoami|id|hostname|ifconfig|nproc|lscpu|free|w|uptime|ps|netstat|ss|lspci|df)\b|/proc/cpuinfo|/etc/passwd|/etc/shadow|\bip\s+a", re.I)),
     ("evasion", re.compile(r"history\s+-c|unset\s+HISTFILE|HISTFILE=|rm\s+-rf\s+/(tmp|var/log)|>\s*/var/log|pkill|kill\s+-9", re.I)),
 ]
+_DATABASE_PROTOCOLS = {"mysql", "redis"}
+_DATABASE_TAGS = [
+    ("download", re.compile(r"\b(wget|curl|tftp|ftpget)\b|/dev/tcp/|^(slaveof|replicaof)\s+(?!no one)", re.I)),
+    ("execution", re.compile(r"\binto\s+(out|dump)file\b|\bsoname\b|\bsys_(exec|eval)\b|general_log_file|^module\s+load|^system\.|package\.loadlib|io\.popen", re.I)),
+    ("persistence", re.compile(r"/cron|authorized_keys|/root/\.ssh|\bcreate\s+user\b|\bgrant\s+all\b|^acl\s+setuser", re.I)),
+    ("destruction", re.compile(r"\bdrop\s+(database|schema|table)\b|\btruncate\s+table\b|^delete\s+from\b|^flush(all|db)\b", re.I)),
+    ("recon", re.compile(r"^(show|desc|describe|info|keys|scan|dbsize|client\s+list|config\s+get|role)\b|information_schema|mysql\.user|@@|\b(version|user|current_user|database)\(\)", re.I)),
+]
 _URL_RE = re.compile(r"\b(?:https?|ftp|tftp)://[^\s'\"<>|;`)]+", re.I)
 _IPV4_RE = re.compile(r"\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b")
 _HOST_RE = re.compile(r"^(?:[a-z0-9-]{1,63}\.)+[a-z]{2,24}$", re.I)
@@ -737,8 +757,9 @@ def _is_command(event):
             and not _AUTH_ACTION_RE.match(str(event.get("action") or "")))
 
 
-def _command_tags(cmd):
-    return [name for name, rx in _COMMAND_TAGS if rx.search(cmd)]
+def _command_tags(cmd, protocol=None):
+    tags = _DATABASE_TAGS if protocol in _DATABASE_PROTOCOLS else _COMMAND_TAGS
+    return [name for name, rx in tags if rx.search(cmd)]
 
 
 def _ranked_counts(counts, limit=None):
@@ -769,7 +790,9 @@ def _build_sessions(events):
     sessions = {}
     for ev in events:
         proto = ev.get("protocol")
-        if ev.get("kind") == "file" or (proto not in _SHELL_PROTOCOLS and ev.get("kind") != "command"):
+        if ev.get("kind") == "file" or (
+                proto not in _SHELL_PROTOCOLS and ev.get("kind") != "command"
+                and not (proto in _DATABASE_PROTOCOLS and _AUTH_ACTION_RE.match(str(ev.get("action") or "")))):
             continue
         dt = _parse_log_datetime(ev)
         if dt is None:
@@ -792,7 +815,7 @@ def _build_sessions(events):
         if _is_command(ev):
             s["commands"].append({"timestamp": _format_utc_iso(dt), "command": action, "user": ev.get("user"),
                                   "sensor_id": ev.get("sensor_id"), "visit": s["visits"],
-                                  "tags": _command_tags(action)})
+                                  "tags": _command_tags(action, proto)})
         elif _SUCCESS_RE.search(action):
             s["successful_logins"] += 1
         else:
@@ -804,7 +827,8 @@ def _build_sessions(events):
 
 
 def _shell_events(db, ip):
-    query = {"ip": ip, "$or": [{"protocol": {"$in": sorted(_SHELL_PROTOCOLS)}}, {"kind": "command"}]}
+    query = {"ip": ip, "$or": [{"protocol": {"$in": sorted(_SHELL_PROTOCOLS | _DATABASE_PROTOCOLS)}},
+                               {"kind": "command"}]}
     newest = list(db["logs"].find(query, {"_id": 0, "hash": 0, "ingested_at": 0})
                   .sort("timestamp", -1).limit(PROFILE_EVENT_LIMIT))
     return list(reversed(newest))

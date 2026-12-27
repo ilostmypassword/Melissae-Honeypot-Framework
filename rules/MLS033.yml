@@ -1,0 +1,15 @@
+id: MLS033
+name: Database brute-force
+description: >
+  Repeated login failures on the MySQL or Redis honeypot from the same IP.
+  The usernames and passwords tried are in the logs.
+severity: high
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 5m
+mql: '(protocol:mysql OR protocol:redis) AND action:"Login failed" AND NOT kind:command'
+group_by: ip
+threshold: 5
+score: 35
+tags: [credential-access, brute-force, database]
+mitre: [T1110]

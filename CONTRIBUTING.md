@@ -44,6 +44,7 @@ These are the open priorities for the next releases. Comment on (or open) an iss
 | `manager/inspektor/` | AI analyst: `skills/`, `prompts/`, `tools.py` |
 | `sensor/` | Sensor daemon, `docker-compose.yml`, `melissae-sensor.sh` |
 | `modules/` | One folder per honeypot module (Dockerfile, config, logs) |
+| `modules/shared/build/` | Tools that the images use to draw names, texts and settings while they are built |
 | `rules/` | YAML detection rules (`MLSxxx.yml`) loaded by the rule engine |
 | `tests/` | Automated tests, sample logs and rule events |
 
@@ -78,6 +79,8 @@ Arguments go to pytest, for example `./tests/run.sh -k MLS008` for a single rule
 | `test_scoring.py` | Scores, verdict thresholds and campaign boost |
 | `test_log_parser.py` | The logs in `samples/` give the events listed in `expected_events.yml` |
 | `test_passwords.py` | Usernames and passwords of each login attempt: parsing, forged lines, storage, campaigns, and no password in the external API or Inspektor |
+| `test_population.py` | More than a hundred simulated sensors: no two alike, no invented value shared by all, one coherent story per sensor, no word that names the project |
+| `test_databases.py` | The MySQL and Redis relays: logins, commands, limits, and what the parser makes of their logs |
 | `test_api.py` | Pagination, filters and error codes, against a real MongoDB |
 | `test_pipeline.py` | The path from the sample logs to the verdicts |
 | `test_trusted_ips.py` | Trusted addresses get no alert, score, campaign or export, and invalid or too wide entries are refused |
@@ -102,14 +105,23 @@ Never commit real attacker data. Use the documentation addresses `192.0.2.0/24`,
 ### A honeypot module
 
 1. Create `modules/<name>/` with its `Dockerfile` (and config if needed). The container writes its logs to a bind-mounted folder under `/host-logs/`.
-2. Add the service to `sensor/docker-compose.yml` (container name `melissae_<name>`, dashes replaced by underscores) with `cap_drop`, `no-new-privileges` and resource limits. Modules that hand out a shell go on the `melissae_shells` network, which has no outbound access.
-3. Register it in `MODULE_REGISTRY` in `sensor/melissae-sensor.sh` (`name|service|port|description`).
+2. Add the service to `sensor/docker-compose.yml` (container name `melissae_<name>`, dashes replaced by underscores; add `_relay` for a second container that reads the traffic, as `mysql` and `redis` do) with `cap_drop`, `no-new-privileges` and resource limits. Modules that hand out a shell go on the `melissae_shells` network, which has no outbound access.
+3. Register it in `MODULE_REGISTRY` in `sensor/melissae-sensor.sh` (`name|service|port|description`). A module made of two containers also goes in `_mod_services()` there, and in `MODULE_CONTAINERS` in `sensor/daemon/sensor_daemon.py`.
 4. Add a parser in `sensor/daemon/log_parser.py` and list it in `MODULE_PARSERS`. Build each event with `create_entry()`: set `kind="command"` on executed commands and `cve=` on CVE decoys. Check that the events show up in the dashboard search.
 5. Add a sample log in `tests/samples/` and the events it must give in `tests/expected_events.yml`.
 
 Keep the logs out of the attacker's reach: the session user must not be able to write or delete the authentication log, and `/dev/log` must stay closed to it (see `modules/telnet/startup.sh`). The parser accepts a shell command only from an IP that logged in to the same module less than 24 hours before, so forged lines in `commands.log` cannot blame an arbitrary address. Also disable reverse DNS in the daemon (`UseDNS no`, `hosts: files`): the login lines must carry the client IP, not a hostname the attacker controls.
 
 The Telnet decoys close the connection after one failed login (`LOGIN_RETRIES 1`). Keep it that way: when `login:` comes back on the same connection, hydra sends an empty username and the previous username without its first letter as the password, so the real passwords of its list are never tried.
+
+Keep the decoy impossible to recognise. The source code is public, so anything invented that is the same on every sensor becomes a signature:
+
+- **Draw what you invent** (names, texts, sizes, settings, versions) from `DECOY_SEED` when the container starts, or with the tools of `modules/shared/build/` when the image is built. `compile.sh` builds a program that differs on each sensor, `texts.sh` hides the texts it contains, and `finish.sh` and `settle.sh` leave the files as the package of the distribution does.
+- **Tell the same story as the other decoys**: take the hostname, the company, the application and the accounts from the persona (`sensor/persona.py`, `modules/shared/company.py`).
+- **Let the real software answer** when you can, rather than imitating it.
+- **Write no word that names the project or its purpose** where a visitor can read it: paths, processes, environment, errors, mounts. Add what your module shows to `tests/test_population.py`.
+
+The recording of commands is a patch for the `bash` of Ubuntu (`modules/shell/bash.patch` and `record.c`), and the recording of logins patches for `sshd`, `telnetd` and `vsftpd` (`modules/logins/`). When Ubuntu or Debian publishes a new version of one of them, the build stops if the patch no longer applies. The answers of the Next.js decoy come from recordings: `modules/cve/CVE-2025-55182/pages/record.sh` adds a version.
 
 ### A detection rule
 
@@ -154,10 +166,10 @@ For large changes, open an issue first to align on the approach.
 
 ## Pull Request Process
 
-1. Fork the repository and branch off `v2.16`, named after the type and issue: `feat/54-pdf-report`, `fix/61-sensor-enroll`, `doc/57-contributing`.
+1. Fork the repository and branch off `v2.17`, named after the type and issue: `feat/54-pdf-report`, `fix/61-sensor-enroll`, `doc/57-contributing`.
 2. Keep commits small and focused, with a short imperative message that references the issue, e.g. `Improve PDF report formatting (#54)`.
 3. Run `./tests/run.sh`, then test end-to-end: install, enroll a sensor, enable the module, check the dashboard.
-4. Open a PR against `v2.16` that includes:
+4. Open a PR against `v2.17` that includes:
    - what changed and the linked issue (`Closes #<number>`)
    - for modules: the protocol/port used and a sample log entry
    - for UI changes: a screenshot

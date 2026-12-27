@@ -20,7 +20,7 @@ import { every } from '../utils'
 
 const REFRESH_INTERVAL = 30_000
 const NO_ROWS = []
-const INTRUSION_QUERY = '(protocol:ssh OR protocol:ftp OR protocol:telnet) AND action:successful AND NOT kind:command'
+const INTRUSION_QUERY = '(protocol:ssh OR protocol:ftp OR protocol:telnet OR protocol:mysql) AND action:successful AND NOT kind:command'
 
 
 export default function Dashboard() {
@@ -93,7 +93,7 @@ export default function Dashboard() {
   if (error && !stats) return <LoadError message={error} onRetry={() => loadData(true)} />
 
   const s = stats || { totalLogs: 0, uniqueIPs: 0, protocols: {}, cveLogs: 0 }
-  const intrusions = (s.successSSH || 0) + (s.successFTP || 0) + (s.successTelnet || 0)
+  const intrusions = (s.successSSH || 0) + (s.successFTP || 0) + (s.successTelnet || 0) + (s.successMySQL || 0)
   const campaignList = Array.isArray(campaigns?.campaigns) ? campaigns.campaigns : []
   const campaignCount = campaigns ? campaigns.total ?? campaignList.length : '—'
   const advancedCampaigns = campaignList.filter(c => c.stage === 'payload' || c.stage === 'execution').length

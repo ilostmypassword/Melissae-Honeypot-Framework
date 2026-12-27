@@ -2,13 +2,15 @@
 import asyncio
 import os
 import logging
+import math
 import random
+import secrets
 import signal
-import string
 import struct
 import sys
+import time
 from collections import Counter
-from typing import Dict
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 LOG_FILE = os.environ.get('MODBUS_LOG_FILE', '/host-logs/modbus/modbus.log')
 
@@ -23,72 +25,90 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-class DeviceProfile:
-    def __init__(self, profile_type: str):
-        self.profile_type = profile_type
-        self.serial = self._generate_serial()
-        self.firmware = self._generate_firmware()
-        self.device_info = self._create_device_info()
-        
-    def _generate_serial(self) -> str:
-        if self.profile_type == "siemens":
-            return f"S7-{random.randint(100000, 999999)}"
-        else:
-            return f"M340-{random.randint(10000, 99999)}-{random.choice(string.ascii_uppercase)}"
-    
-    def _generate_firmware(self) -> str:
-        if self.profile_type == "siemens":
-            major = random.randint(3, 4)
-            minor = random.randint(0, 9)
-            patch = random.randint(0, 99)
-            return f"V{major}.{minor}.{patch}"
-        else:
-            return f"V{random.randint(2, 3)}.{random.randint(10, 30)}"
-    
-    def _create_device_info(self) -> Dict:
-        if self.profile_type == "siemens":
-            return {
-                "VendorName": "Siemens AG",
-                "ProductCode": "S7-1200",
-                "VendorUrl": "http://www.siemens.com/",
-                "ProductName": "SIMATIC S7-1200",
-                "ModelName": "CPU 1214C AC/DC/Rly",
-                "MajorMinorRevision": self.firmware,
-                "SerialNumber": self.serial,
-                "DeviceName": f"PLC-{self.serial[-6:]}"
-            }
-        else:
-            return {
-                "VendorName": "Schneider Electric",
-                "ProductCode": "M340",
-                "VendorUrl": "http://www.schneider-electric.com/",
-                "ProductName": "Modicon M340",
-                "ModelName": "BMXP342020",
-                "MajorMinorRevision": self.firmware,
-                "SerialNumber": self.serial,
-                "DeviceName": f"M340-{self.serial[-5:]}"
-            }
-    
-    def get_registers(self) -> Dict:
-        if self.profile_type == "siemens":
-            return {
-                'hr': [0] * 1000,
-                'ir': [random.randint(0, 100) for _ in range(1000)],
-                'co': [0] * 1000,
-                'di': [random.randint(0, 1) for _ in range(1000)]
-            }
-        else:
-            return {
-                'hr': [0] * 2000,
-                'ir': [random.randint(0, 255) for _ in range(2000)],
-                'co': [0] * 2000,
-                'di': [random.randint(0, 1) for _ in range(2000)]
-            }
+class Model(NamedTuple):
+    vendor: str
+    code: str
+    versions: Tuple[str, ...]
+    # What the device adds to these three when it is asked for more: most add nothing
+    url: str = ""
+    product: str = ""
+    sizes: Tuple[int, ...] = (512, 1024, 2048, 4096)
+
+
+SCHNEIDER = "Schneider Electric"
+# The controllers and meters that a scan of port 502 commonly finds
+MODELS = {
+    "m340": Model(SCHNEIDER, "BMX P34 2020", ("v2.10", "v2.20", "v2.40", "v2.50", "v2.60", "v2.70", "v2.80", "v2.90", "v3.01", "v3.10")),
+    "m340-can": Model(SCHNEIDER, "BMX P34 20302", ("v2.40", "v2.50", "v2.70", "v2.90", "v3.01")),
+    "m340-noe": Model(SCHNEIDER, "BMX NOE 0100", ("V2.30", "V2.60", "V2.80", "V2.90", "V3.10")),
+    "m580": Model(SCHNEIDER, "BME P58 2040", ("v2.10", "v2.50", "v2.80", "v3.10", "v3.20"), sizes=(1024, 2048, 4096, 8192)),
+    "premium": Model(SCHNEIDER, "TSXETY4103", ("V4.0", "V5.0", "V5.5", "V5.7")),
+    "quantum": Model(SCHNEIDER, "140 NOE 771 01", ("V4.60", "V5.00", "V6.00", "V6.10")),
+    "m221-16": Model(SCHNEIDER, "TM221CE16R", ("V1.3.3.4", "V1.5.1.0", "V1.6.0.1", "V1.6.2.0", "V1.10.2.2")),
+    "m221-24": Model(SCHNEIDER, "TM221CE24R", ("V1.5.0.0", "V1.6.0.1", "V1.6.1.0", "V1.7.1.0", "V1.10.2.2")),
+    "m221-40": Model(SCHNEIDER, "TM221CE40R", ("V1.4.0.0", "V1.5.1.0", "V1.6.0.1", "V1.6.2.0", "V1.11.0.1")),
+    "m241": Model(SCHNEIDER, "TM241CE24R", ("V4.0.6.41", "V5.0.8.4", "V5.1.9.14"), sizes=(1024, 2048, 4096, 8192)),
+    "meter-710": Model(SCHNEIDER, "PM710", ("v02.020", "v03.050", "v03.110"), sizes=(4096, 8192)),
+    "meter-5560": Model(SCHNEIDER, "METSEPM5560", ("01.05.05", "02.03.01", "02.07.00", "10.06.03"), "http://www.schneider-electric.com",
+                        "PowerLogic PM5560", (8192, 16384)),
+    # Its own server has no identification request: it says that it does not know the function
+    "siemens": Model("Siemens AG", "", ()),
+}
+
+
+# One table of values as a running installation has them: many unused, some set
+# once, and measures that move slowly around a value
+class Table:
+    def __init__(self, rng: random.Random, size: int, moving: float, highest: int):
+        self.values = [0] * size
+        self.moves: Dict[int, Tuple[float, float, float]] = {}
+        first = 0
+        while first < size:
+            length = rng.randint(4, 40)
+            kind = rng.random()
+            for i in range(first, min(first + length, size)):
+                if kind < 0.35:
+                    self.values[i] = rng.choice((0, 1, 5, 10, 50, 60, 100, 250, 500, 1000, 1500, rng.randint(0, highest)))
+                elif kind < 0.35 + moving:
+                    base = rng.uniform(20, highest)
+                    self.values[i] = int(base)
+                    self.moves[i] = (base * rng.uniform(0.002, 0.04), rng.uniform(300, 7000), rng.uniform(0, 6.3))
+            first += length + rng.choice((0, 0, rng.randint(5, 90)))
+
+    def __len__(self) -> int:
+        return len(self.values)
+
+    def read(self, start: int, quantity: int) -> List[int]:
+        now, out = time.time(), []
+        for i in range(start, start + quantity):
+            value = self.values[i]
+            if i in self.moves:
+                height, period, shift = self.moves[i]
+                value += round(height * math.sin(now / period + shift) + random.uniform(-0.15, 0.15) * height)
+            out.append(max(0, min(value, 0xFFFF)))
+        return out
+
+    def write(self, start: int, values: List[int]) -> None:
+        for i, value in enumerate(values, start):
+            self.values[i] = value
+            self.moves.pop(i, None)
+
 
 class ModbusHoneypot:
-    def __init__(self, device_profile: str = "siemens"):
-        self.device = DeviceProfile(device_profile)
-        logger.info(f"Initialized {device_profile.upper()} device profile - Serial: {self.device.serial}, Firmware: {self.device.firmware}")
+    # The same device after a restart: a controller does not change its model or version
+    def __init__(self, device_profile: Optional[str] = None, seed: str = ""):
+        rng = random.Random(f"modbus|{seed or secrets.token_hex(16)}")
+        name = rng.choice(sorted(MODELS))
+        self.name = device_profile if device_profile in MODELS else name
+        self.model = MODELS[self.name]
+        self.version = rng.choice(self.model.versions) if self.model.versions else ""
+        highest = rng.choice((400, 1000, 4000, 10000, 27648))
+        sizes = [rng.choice(self.model.sizes) for _ in range(4)]
+        self.holding, self.inputs = Table(rng, sizes[0], 0.2, highest), Table(rng, sizes[1], 0.45, highest)
+        self.coils = [int(rng.random() < 0.3) if rng.random() < 0.4 else 0 for _ in range(sizes[2])]
+        self.discrete = [int(rng.random() < 0.4) if rng.random() < 0.5 else 0 for _ in range(sizes[3])]
+        logger.info(f"Device: {self.model.vendor} {self.model.code} {self.version}".rstrip())
+
 
 class ConnectionLogger:
     def log_connection(self, client_ip: str, action: str):
@@ -141,12 +161,9 @@ def _pack_bits(bits) -> bytes:
 
 class ModbusDevice:
     def __init__(self, honeypot: ModbusHoneypot):
-        self.info = honeypot.device.device_info
-        regs = honeypot.device.get_registers()
-        self.coils = regs['co']
-        self.discrete_inputs = regs['di']
-        self.holding = regs['hr']
-        self.input_regs = regs['ir']
+        self.model, self.version = honeypot.model, honeypot.version
+        self.coils, self.discrete_inputs = honeypot.coils, honeypot.discrete
+        self.holding, self.input_regs = honeypot.holding, honeypot.inputs
 
     @staticmethod
     def _range(table, start: int, qty: int, max_qty: int):
@@ -171,7 +188,7 @@ class ModbusDevice:
             start, qty = struct.unpack('>HH', data)
             table = self.holding if fc == 3 else self.input_regs
             self._range(table, start, qty, MAX_READ_REGISTERS)
-            values = table[start:start + qty]
+            values = table.read(start, qty)
             return bytes([qty * 2]) + struct.pack(f'>{qty}H', *values)
 
         if fc == 5:
@@ -189,7 +206,7 @@ class ModbusDevice:
                 raise ModbusError(ILLEGAL_DATA_VALUE)
             addr, value = struct.unpack('>HH', data)
             self._range(self.holding, addr, 1, 1)
-            self.holding[addr] = value
+            self.holding.write(addr, [value])
             return data
 
         if fc == 15:
@@ -211,7 +228,7 @@ class ModbusDevice:
             if count != qty * 2 or len(data) != 5 + count:
                 raise ModbusError(ILLEGAL_DATA_VALUE)
             self._range(self.holding, start, qty, MAX_WRITE_REGISTERS)
-            self.holding[start:start + qty] = list(struct.unpack(f'>{qty}H', data[5:]))
+            self.holding.write(start, list(struct.unpack(f'>{qty}H', data[5:])))
             return data[:4]
 
         if fc == 43:
@@ -220,18 +237,11 @@ class ModbusDevice:
         raise ModbusError(ILLEGAL_FUNCTION)
 
     def _device_objects(self):
-        return [
-            self.info['VendorName'],
-            self.info['ProductCode'],
-            self.info['MajorMinorRevision'],
-            self.info['VendorUrl'],
-            self.info['ProductName'],
-            self.info['ModelName'],
-            self.info['DeviceName'],
-        ]
+        objects = [self.model.vendor, self.model.code, self.version]
+        return objects + [self.model.url, self.model.product] if self.model.product else objects
 
     def _device_identification(self, data: bytes) -> bytes:
-        if not data or data[0] != 0x0E:
+        if not data or data[0] != 0x0E or not self.version:
             raise ModbusError(ILLEGAL_FUNCTION)
         if len(data) != 3:
             raise ModbusError(ILLEGAL_DATA_VALUE)
@@ -251,7 +261,8 @@ class ModbusDevice:
         for i in ids:
             value = objects[i].encode('ascii', 'replace')[:64]
             body += bytes([i, len(value)]) + value
-        return bytes([0x0E, code, 0x82, 0x00, 0x00, len(ids)]) + bytes(body)
+        conformity = 0x82 if len(objects) > 3 else 0x81
+        return bytes([0x0E, code, conformity, 0x00, 0x00, len(ids)]) + bytes(body)
 
 
 class ModbusTCPServer:
@@ -333,10 +344,7 @@ async def run_server(honeypot: ModbusHoneypot):
         502
     )
     
-    logger.info("Modbus honeypot server started on port 502")
-    logger.info(f"Device type: {honeypot.device.profile_type.upper()}")
-    logger.info(f"Serial: {honeypot.device.serial}")
-    logger.info(f"Firmware: {honeypot.device.firmware}")
+    logger.info("Modbus server started on port 502")
     
     async with server:
         await server.serve_forever()
@@ -345,11 +353,7 @@ if __name__ == "__main__":
     # As PID 1 of the container, Python ignores SIGTERM unless it is handled
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
-    device_profile = sys.argv[1] if len(sys.argv) > 1 else "siemens"
-    if device_profile not in ["siemens", "schneider"]:
-        device_profile = "siemens"
-    
-    honeypot = ModbusHoneypot(device_profile)
+    honeypot = ModbusHoneypot(sys.argv[1] if len(sys.argv) > 1 else None, os.environ.pop("DECOY_SEED", ""))
     
     try:
         asyncio.run(run_server(honeypot))

@@ -82,5 +82,5 @@ def test_invalid_bait_is_refused(tmp_path, line):
 
 def test_an_old_sensor_can_build_before_it_has_a_bait_account():
     compose = (REPO / "sensor" / "docker-compose.yml").read_text()
-    assert compose.count("${BAIT_USER:-}") == compose.count("${BAIT_PASSWORD:-}") == 3
+    assert compose.count("${BAIT_USER:-}") == compose.count("${BAIT_PASSWORD:-}") == 5
     assert "BAIT_USER:?" not in compose and "BAIT_PASSWORD:?" not in compose

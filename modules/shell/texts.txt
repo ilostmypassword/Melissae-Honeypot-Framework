@@ -1,0 +1,11 @@
+LOG=/dev/log
+HEAD=<__PRIORITY__>bash: 
+BAR= | 
+UNKNOWN=unknown
+CLIENT=SSH_CLIENT=
+ENVIRON=/proc/%d/environ
+STAT=/proc/%d/stat
+UTMP=/var/run/utmp
+TERMINAL=pts/%d
+ADDRESS=0123456789abcdefABCDEF.:
+JOINING=&|;({

@@ -1,0 +1,14 @@
+id: MLS034
+name: Successful MySQL login
+description: >
+  An attacker authenticated successfully against the MySQL honeypot.
+severity: critical
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: 'protocol:mysql AND action:"Login successful" AND NOT kind:command'
+group_by: ip
+threshold: 1
+score: 70
+tags: [credential-access, database]
+mitre: [T1078]

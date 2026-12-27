@@ -15,10 +15,13 @@ import {
   PROTOCOL_COLORS,
 } from '../utils'
 
+// Databases and tool servers are not a shell
+const PROMPTS = { mcp: 'mcp> ', mysql: 'mysql> ', redis: 'redis> ' }
 const TAG_STYLES = {
   download: 'bg-verdict-malicious/15 text-verdict-malicious',
   execution: 'bg-verdict-malicious/15 text-verdict-malicious',
   persistence: 'bg-verdict-suspicious/15 text-verdict-suspicious',
+  destruction: 'bg-verdict-malicious/15 text-verdict-malicious',
   evasion: 'bg-verdict-suspicious/15 text-verdict-suspicious',
   recon: 'bg-accent/15 text-accent-hover',
 }
@@ -600,9 +603,9 @@ function SessionCard({ session, defaultOpen }) {
                   <span className="text-text-muted shrink-0 select-none tabular-nums">{timeOfDay(c.timestamp)}</span>
                   <div className="min-w-0 flex-1">
                     <span className="text-verdict-benign select-none">
-                      {session.protocol === 'mcp' ? c.sensor_id || host : `${c.user || session.users[0] || 'root'}@${c.sensor_id || host}`}
+                      {PROMPTS[session.protocol] && !c.user ? c.sensor_id || host : `${c.user || session.users[0] || 'root'}@${c.sensor_id || host}`}
                     </span>
-                    <span className="text-text-muted select-none">{session.protocol === 'mcp' ? ' mcp> ' : ':~$ '}</span>
+                    <span className="text-text-muted select-none">{PROMPTS[session.protocol] ? ` ${PROMPTS[session.protocol]}` : ':~$ '}</span>
                     <span className="text-text-primary break-all whitespace-pre-wrap">{c.command}</span>
                     {c.tags.length > 0 && (
                       <span className="ml-2 inline-flex gap-1 align-middle">{c.tags.map(t => <CmdTag key={t} tag={t} />)}</span>

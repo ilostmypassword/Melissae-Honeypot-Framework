@@ -10,11 +10,13 @@ RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.s
     apt-get source vsftpd && \
     mv vsftpd-*/ vsftpd
 
-COPY modules/logins/attempt.h modules/logins/vsftpd.patch vsftpd/
+COPY modules/logins/attempt.h modules/logins/texts.txt modules/logins/vsftpd.patch \
+     modules/shared/build/texts.sh modules/shared/build/finish.sh vsftpd/
 RUN cd vsftpd && \
     patch -p1 < vsftpd.patch && \
+    bash texts.sh < texts.txt > texts.h && \
     debian/rules override_dh_auto_build && \
-    install -s -m 0755 vsftpd /vsftpd
+    bash finish.sh vsftpd /vsftpd
 
 FROM debian:bookworm-slim
 

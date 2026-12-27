@@ -43,6 +43,9 @@ def test_from_log_files_to_verdicts(client, db, now):
         "203.0.113.91": {"MLS024", "MLS025"},
         "203.0.113.95": {"MLS026", "MLS027"},
         "198.51.100.95": {"MLS026"},
+        "203.0.113.100": {"MLS034", "MLS037"},
+        "203.0.113.101": {"MLS028", "MLS034"},
+        "203.0.113.110": {"MLS035", "MLS036"},
     }
 
     threatIntel.recompute_threats(db)
@@ -65,6 +68,12 @@ def test_from_log_files_to_verdicts(client, db, now):
         "198.51.100.30": "benign",
         "198.51.100.80": "benign",
         "198.51.100.96": "benign",
+        "203.0.113.100": "malicious",
+        "203.0.113.101": "malicious",
+        "203.0.113.110": "malicious",
+        "203.0.113.111": "benign",
+        "198.51.100.100": "benign",
+        "198.51.100.110": "benign",
     }
 
     profile = client.get("/api/attackers/203.0.113.10").get_json()
@@ -77,5 +86,11 @@ def test_from_log_files_to_verdicts(client, db, now):
     assert [c["label"] for c in profile["agent_clues"]] == ["AI tool declared", "MCP tools used"]
     assert profile["bait"][0]["user"] == "svc-report" and profile["bait"][0]["used_at"] is None
     assert client.get("/api/attackers/203.0.113.10").get_json()["agent_clues"] == []
+
+    session, = client.get("/api/attackers/203.0.113.100").get_json()["sessions"]
+    assert (session["protocol"], session["failed_logins"], session["successful_logins"]) == ("mysql", 2, 1)
+    assert [c["tags"] for c in session["commands"]] == [["recon"], ["destruction"]]
+    session, = client.get("/api/attackers/203.0.113.110").get_json()["sessions"]
+    assert [c["tags"] for c in session["commands"]] == [["recon"], ["persistence"], ["download"]]
 
     assert rule_engine.run_due_rules(now=now, mongo_uri=os.environ["MONGO_URI"], db_name=db.name)["alerts"] == 0

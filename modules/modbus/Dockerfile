@@ -14,4 +14,4 @@ USER modbus
 EXPOSE 502
 
 WORKDIR /opt/modbus
-CMD ["python", "server.py", "siemens"]
+CMD ["python", "server.py"]

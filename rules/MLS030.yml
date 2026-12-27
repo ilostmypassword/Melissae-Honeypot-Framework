@@ -1,8 +1,8 @@
 id: MLS030
 name: Executable file dropped
 description: >
-  A program or a script was written on a honeypot (FTP, SSH or Telnet), whether
-  uploaded, copied with scp or created from the shell. Files that belong to the
+  A program or a script was written on a honeypot (FTP, SSH, Telnet or MySQL),
+  whether uploaded, copied with scp, created from the shell or written by a query. Files that belong to the
   honeypot are left out. The alert holds the SHA-256 of the file.
 severity: critical
 enabled: true

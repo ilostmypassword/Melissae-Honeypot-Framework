@@ -1,9 +1,10 @@
 --- a/telnetd/term.c
 +++ b/telnetd/term.c
-@@ -357,13 +357,14 @@
+@@ -357,13 +357,15 @@
  }
  # endif
  
++#include "texts.h"
 +static int seven_bits;
 +
  void
@@ -17,7 +18,7 @@
  }
  
  void
-@@ -386,7 +387,7 @@
+@@ -386,7 +388,7 @@
  int
  tty_isbinaryin (void)
  {

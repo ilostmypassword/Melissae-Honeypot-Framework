@@ -21,6 +21,18 @@ const pointer = clickable => (event, elements) => {
   event.native.target.style.cursor = clickable && elements.length > 0 ? 'pointer' : 'default'
 }
 
+// Every day from the first to the last one, or a line would hide the days without events.
+// A single day starts from the one before: a lone point is no line
+function dayRange(seen) {
+  const days = [...seen].sort()
+  if (days.length === 0) return days
+  const last = days[days.length - 1]
+  if (daySpan(days[0], last) > MAX_FILLED_DAYS) return days
+  const day = new Date(days[0] + 'T00:00:00Z'), range = []
+  if (days.length === 1) day.setUTCDate(day.getUTCDate() - 1)
+  for (; day.toISOString().slice(0, 10) <= last; day.setUTCDate(day.getUTCDate() + 1)) range.push(day.toISOString().slice(0, 10))
+  return range
+}
 
 export function DailyChart({ logs, onDayClick }) {
   const { labels, data, fullDates } = useMemo(() => {
@@ -29,26 +41,8 @@ export function DailyChart({ logs, onDayClick }) {
       const day = getLogDateKey(l)
       if (day) dayCounts[day] = (dayCounts[day] || 0) + rowWeight(l)
     }
-    const sorted = Object.entries(dayCounts).sort((a, b) => a[0].localeCompare(b[0]))
-    if (sorted.length >= 2 && daySpan(sorted[0][0], sorted[sorted.length - 1][0]) <= MAX_FILLED_DAYS) {
-      const start = new Date(sorted[0][0] + 'T00:00:00Z')
-      const end = new Date(sorted[sorted.length - 1][0] + 'T00:00:00Z')
-      const filled = []
-      for (let d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
-        const key = d.toISOString().slice(0, 10)
-        filled.push([key, dayCounts[key] || 0])
-      }
-      return {
-        labels: filled.map(f => f[0].slice(5)),
-        data: filled.map(f => f[1]),
-        fullDates: filled.map(f => f[0]),
-      }
-    }
-    return {
-      labels: sorted.map(s => s[0].slice(5)),
-      data: sorted.map(s => s[1]),
-      fullDates: sorted.map(s => s[0]),
-    }
+    const days = dayRange(Object.keys(dayCounts))
+    return { labels: days.map(d => d.slice(5)), data: days.map(d => dayCounts[d] || 0), fullDates: days }
   }, [logs])
 
   if (labels.length === 0) return <Empty />
@@ -268,27 +262,10 @@ export function ProtocolTimelineChart({ logs }) {
       if (!dayCounts[day]) dayCounts[day] = {}
       dayCounts[day][l.protocol] = (dayCounts[day][l.protocol] || 0) + rowWeight(l)
     }
-    const sortedDays = Object.keys(dayCounts).sort()
-    if (sortedDays.length === 0) return { labels: [], datasets: [] }
-
-    const allDays = []
-    if (sortedDays.length >= 2 && daySpan(sortedDays[0], sortedDays[sortedDays.length - 1]) > MAX_FILLED_DAYS) {
-      allDays.push(...sortedDays)
-    } else if (sortedDays.length >= 2) {
-      const start = new Date(sortedDays[0] + 'T00:00:00Z')
-      const end = new Date(sortedDays[sortedDays.length - 1] + 'T00:00:00Z')
-      for (let d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
-        allDays.push(d.toISOString().slice(0, 10))
-      }
-    } else {
-      const prev = new Date(sortedDays[0] + 'T00:00:00Z')
-      prev.setUTCDate(prev.getUTCDate() - 1)
-      allDays.push(prev.toISOString().slice(0, 10), sortedDays[0])
-    }
-
+    const allDays = dayRange(Object.keys(dayCounts))
     return {
       labels: allDays.map(d => d.slice(5)),
-      datasets: PROTOCOLS.filter(p => sortedDays.some(d => dayCounts[d][p])).map(p => ({
+      datasets: PROTOCOLS.filter(p => Object.values(dayCounts).some(counts => counts[p])).map(p => ({
         label: p.toUpperCase(),
         data: allDays.map(d => dayCounts[d]?.[p] || 0),
         borderColor: PROTOCOL_COLORS[p],

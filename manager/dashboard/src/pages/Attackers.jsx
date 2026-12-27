@@ -400,13 +400,14 @@ function InsightsView() {
     { label: 'SSH logins', value: stats?.successSSH, q: 'protocol:ssh AND action:successful AND NOT kind:command' },
     { label: 'FTP logins', value: stats?.successFTP, q: 'protocol:ftp AND action:successful' },
     { label: 'Telnet logins', value: stats?.successTelnet, q: 'protocol:telnet AND action:successful AND NOT kind:command' },
+    { label: 'MySQL logins', value: stats?.successMySQL, q: 'protocol:mysql AND action:successful AND NOT kind:command' },
     { label: 'Modbus writes', value: stats?.modbusWrites, q: 'protocol:modbus AND action:write' },
   ]
 
   return (
     <div aria-busy={loading} className={`space-y-6 transition-opacity ${loading ? 'opacity-60' : ''}`}>
       {error && <LoadError stale message={error} onRetry={retry} />}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 [&>:last-child]:col-span-2 lg:[&>:last-child]:col-span-1">
         {outcomes.map(o => (
           <StatCard
             key={o.label}
@@ -448,7 +449,7 @@ function InsightsView() {
 
       {data.top_passwords?.length > 0 ? (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <Panel title="Usernames tried (SSH, FTP, Telnet, web)">
+          <Panel title="Usernames tried (SSH, FTP, Telnet, web, databases)">
             <RankedList items={data.top_users} accent="#c4a36a" onSelect={r => goSearch(mqlTerm('user', r.value))} />
           </Panel>
           <Panel title="Passwords tried">
@@ -469,7 +470,7 @@ function InsightsView() {
           </Panel>
         </div>
       ) : (
-        <Panel title="Usernames tried (SSH, FTP, Telnet, web)">
+        <Panel title="Usernames tried (SSH, FTP, Telnet, web, databases)">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6">
             <RankedList items={(data.top_users || []).slice(0, 10)} accent="#c4a36a" onSelect={r => goSearch(mqlTerm('user', r.value))} />
             <RankedList items={(data.top_users || []).slice(10, 20)} scaleMax={data.top_users?.[0]?.count} accent="#c4a36a" onSelect={r => goSearch(mqlTerm('user', r.value))} empty="" />

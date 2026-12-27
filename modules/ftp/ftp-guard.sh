@@ -19,7 +19,7 @@ quota_mb=$(megabytes FTP_UPLOADS_MAX_MB "${UPLOADS_MAX_MB:-}" 512)
 file_mb=$(megabytes FTP_FILE_MAX_MB "${UPLOAD_FILE_MAX_MB:-}" 100)
 [ "$file_mb" -le "$quota_mb" ] || file_mb="$quota_mb"
 quota=$((quota_mb * 2048))
-uploads=("$root" -mindepth 2 ! -name .gitkeep)
+uploads=("$root" -mindepth 2)
 
 usage() {
     find "${uploads[@]}" -printf '%b\n' 2>/dev/null | awk '{ s += $1 } END { printf "%d %d\n", s, NR }'

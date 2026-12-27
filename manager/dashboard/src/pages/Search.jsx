@@ -17,6 +17,7 @@ const EXAMPLES = [
   'protocol:http AND NOT path:/',
   'user:root OR user:admin',
   'action:wget OR action:curl',
+  '(protocol:mysql OR protocol:redis) AND kind:command',
 ]
 const OPTIONAL_COLUMNS = [
   { key: 'user', label: 'User', className: 'max-w-[220px] truncate' },

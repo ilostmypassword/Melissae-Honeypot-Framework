@@ -28,7 +28,8 @@ META_COLLECTION = "meta"
 META_ID = "campaigns"
 
 SHELL_PROTOCOLS = ("ssh", "telnet")
-AUTH_PROTOCOLS = ("ssh", "ftp", "telnet", "http")
+AUTH_PROTOCOLS = ("ssh", "ftp", "telnet", "http", "mysql", "redis")
+DATABASE_PROTOCOLS = ("mysql", "redis")
 SESSION_GAP = timedelta(minutes=30)
 
 STRONG, MEDIUM, WEAK = "strong", "medium", "weak"
@@ -134,6 +135,21 @@ TRIVIAL_COMMANDS = {
     "whoami", "hostname", "history", "logout", "exit", "clear", "echo $shell", "echo $path",
     "crontab -l", "last", "lspci", "top", "env", "export", "sudo -l", "id",
 }
+# Queries that say nothing about who sent them: drivers open every connection with
+# the same ones, and two visitors of a sensor read or erase the same tables
+_DATABASE_NOISE_RE = re.compile(
+    r"^(?:/\*.*?\*/ ?)*(?:select|show|set (?!global)|use|desc|describe|explain|start transaction|begin|commit|rollback"
+    r"|savepoint|lock tables|unlock tables|flush|kill|drop|truncate|delete from|ping|info|client|command|keys|scan"
+    r"|dbsize|[a-z]?get|h(?:mget|getall|keys|vals|len|scan)|l(?:range|len)|s(?:members|card|scan)|z(?:range|card|scan)"
+    r"|type|ttl|pttl|exists|echo|time|role|acl|save|bgsave|lastsave|flushall|flushdb|slowlog|monitor|memory|object"
+    r"|shutdown|multi|exec|module list|slaveof no one|replicaof no one"
+    r"|config (?:get|rewrite|resetstat|set (?:dir|dbfilename|stop-writes-on-bgsave-error|rdbcompression"
+    r"|(?:slave|replica)-read-only|protected-mode)))\b")
+_DATABASE_ACT_RE = re.compile(r"\binto (?:out|dump)file\b|\bload_file\b|\bsys_(?:exec|eval)\b|\bunhex\b|://|<blob>|<bytes>")
+# What a scanner of open databases asks, without going further
+_DATABASE_PROBE_RE = re.compile(
+    r"^(?:ping|info|client|command|echo|config get|dbsize|time|role|select @@|select version|select <n>|show|set names"
+    r"|set autocommit)\b", re.I)
 
 _AUTH_ACTION_RE = re.compile(
     r"^(login (successful|failed)|root login successful|accepted |failed |invalid user|session opened)", re.I)
@@ -142,7 +158,7 @@ _FAILED_AUTH_RE = re.compile(r"^(login failed|failed |invalid user)", re.I)
 _URL_RE = re.compile(r"\b(?:https?|ftp|tftp)://[^\s'\"<>|;`)]+", re.I)
 _IPV4_RE = re.compile(r"\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b")
 _HOST_RE = re.compile(r"^(?:[a-z0-9-]{1,63}\.)+[a-z]{2,24}$", re.I)
-_TRANSFER_RE = re.compile(r"\b(?:wget|curl|tftp|ftpget|nc|ncat|netcat|socat)\b|/dev/(?:tcp|udp)/", re.I)
+_TRANSFER_RE = re.compile(r"\b(?:wget|curl|tftp|ftpget|nc|ncat|netcat|socat|slaveof|replicaof)\b|/dev/(?:tcp|udp)/", re.I)
 _CURL_SEND_RE = re.compile(
     r"--data(?:-binary|-raw|-urlencode|-ascii)?\b|--upload-file\b|--form\b|--json\b"
     r"|(?:-X|--request)\s*['\"]?(?:POST|PUT)\b|\s-[a-zA-Z]*[dFT](?:\s|['\"@]|$)")
@@ -238,8 +254,11 @@ def normalize_command(raw: str) -> str:
     return _clip(text)
 
 
-def is_trivial(normalized: str) -> bool:
-    return len(normalized) < 8 or normalized in TRIVIAL_COMMANDS
+def is_trivial(normalized: str, protocol: str = "") -> bool:
+    if len(normalized) < 8 or normalized in TRIVIAL_COMMANDS:
+        return True
+    return (protocol in DATABASE_PROTOCOLS and bool(_DATABASE_NOISE_RE.match(normalized))
+            and not _DATABASE_ACT_RE.search(normalized))
 
 
 def _routable_host(host: str) -> bool:
@@ -433,8 +452,8 @@ def collect_profiles(db, since_iso: str, ignored_hosts: Optional[Set[str]] = Non
                 continue
             is_tool = proto == "mcp"
             p.tool_calls += is_tool
-            p.raw_commands += not is_tool
             norm = "" if is_tool else normalize_command(action)
+            p.raw_commands += not is_tool and not (proto in DATABASE_PROTOCOLS and bool(_DATABASE_PROBE_RE.match(norm)))
             dt = None if is_tool else _parse_iso(ts)
             if dt is not None:
                 prev = last_ts.get(proto)
@@ -449,7 +468,7 @@ def collect_profiles(db, since_iso: str, ignored_hosts: Optional[Set[str]] = Non
                 current = sessions[proto][-1]
                 if not current or current[-1] != norm:
                     current.append(norm)
-                if not is_trivial(norm) and norm not in p.commands and len(p.commands) < MAX_TOKENS_PER_KIND:
+                if not is_trivial(norm, proto) and norm not in p.commands and len(p.commands) < MAX_TOKENS_PER_KIND:
                     p.commands[norm] = _clip(action, 500)
             urls, hosts, ips = extract_iocs(action, ip)
             urls = {u for u in urls if reported(_url_host(u))}
@@ -483,10 +502,10 @@ def collect_profiles(db, since_iso: str, ignored_hosts: Optional[Set[str]] = Non
             p.add("exfil_url", url.lower())
         for host in list(p.llm)[:MAX_TOKENS_PER_KIND]:
             p.add("llm_host", host)
-        for runs in sessions.values():
+        for proto, runs in sessions.items():
             for seq in runs:
                 distinct = list(dict.fromkeys(seq))
-                if len(distinct) >= MIN_SEQUENCE and sum(1 for c in distinct if not is_trivial(c)) >= 2:
+                if len(distinct) >= MIN_SEQUENCE and sum(1 for c in distinct if not is_trivial(c, proto)) >= 2:
                     digest = _digest(distinct)
                     p.add("cmdseq", digest)
                     more = f" (+{len(distinct) - 8} more)" if len(distinct) > 8 else ""
@@ -1015,6 +1034,15 @@ def command_tools(commands: Iterable[str]) -> List[str]:
     return tools
 
 
+# "create database", "config set", but "flushall"
+_DATABASE_VERB_RE = re.compile(r"(?:(?:create|drop|alter|insert|delete|load|config|module|script|acl)\s+)?[a-z]+", re.I)
+
+
+def database_verbs(commands: Iterable[str]) -> List[str]:
+    found = (_DATABASE_VERB_RE.match(str(command or "").strip()) for command in commands)
+    return list(dict.fromkeys(" ".join(verb.group().lower().split()) for verb in found if verb))
+
+
 def ua_label(ua: str) -> str:
     text = str(ua or "").strip()
     low = text.lower()
@@ -1043,6 +1071,7 @@ def campaign_title(evidence: List[Dict], profiles: List[Profile], users: List[Di
                      if (row["kind"], row["value"]) in p.details), "")
 
     shell = any(p.raw_commands for p in profiles)
+    database = all(set(p.protocols) <= set(DATABASE_PROTOCOLS) for p in profiles)
     row = first("bait")
     if row:
         return {"kind": "Bait account", "focus": _short(row["value"].split("|", 1)[0])}
@@ -1056,6 +1085,8 @@ def campaign_title(evidence: List[Dict], profiles: List[Profile], users: List[Di
     if row:
         steps = [c for c in detail(row).split(" ; ") if c and not c.startswith("(+")]
         raw = [next((p.commands[c] for p in profiles if c in p.commands), c) for c in steps]
+        if database:
+            return {"kind": "Database script", "focus": _listing(database_verbs(raw), 4)}
         return {"kind": "Shell script", "focus": _listing(command_tools(raw), 4)}
     row = first("file_hash")
     if row:
@@ -1074,6 +1105,8 @@ def campaign_title(evidence: List[Dict], profiles: List[Profile], users: List[Di
     if row:
         return {"kind": "MQTT", "focus": _short(row["value"])}
     row = first("cmd")
+    if row and database:
+        return {"kind": "Database commands", "focus": _short(row["value"])}
     if row:
         tools = command_tools([next((p.commands[row["value"]] for p in profiles if row["value"] in p.commands),
                                     row["value"])])

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 
+import contextlib
 import hashlib
+import ipaddress
 import json
 import logging
 import os
@@ -17,7 +19,7 @@ import time
 from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
-from typing import Collection, Dict, Optional, Set
+from typing import Collection, Dict, Optional, Sequence, Set, Tuple
 
 import requests
 import yaml
@@ -66,10 +68,11 @@ def read_lure_paths(manifest: Path) -> Collection[str]:
         return frozenset()
 
 
-# Hashes of the programs shipped with a shell decoy, read once per image. A
-# visitor who copies one of them has brought nothing
+# Hashes of the programs shipped with a decoy, read once per image. A visitor who
+# copies one of them has brought nothing
 class ShippedFiles:
-    FOLDERS = ('/usr/bin', '/usr/sbin', '/etc/skel')
+    SHELL_FOLDERS = ('/usr/bin', '/usr/sbin', '/etc/skel')
+    FOLDERS = {'ssh': SHELL_FOLDERS, 'telnet': SHELL_FOLDERS, 'mysql': ('/var/cache/private/plugin',)}
     RETRY_SECONDS = 300
 
     def __init__(self):
@@ -77,14 +80,14 @@ class ShippedFiles:
         self.images: Dict[str, tuple] = {}
 
     def __call__(self, module: str) -> Collection[str]:
-        if module not in ('ssh', 'telnet'):
+        if module not in self.FOLDERS:
             return ()
         image, checked = self.images.get(module, ('', -self.RETRY_SECONDS))
         if time.monotonic() - checked >= self.RETRY_SECONDS:
             image = self._image(f'melissae_{module}')
             self.images[module] = (image, time.monotonic())
         if image and image not in self.by_image:
-            self.by_image[image] = self._hashes(f'melissae_{module}')
+            self.by_image[image] = self._hashes(f'melissae_{module}', self.FOLDERS[module])
         return self.by_image.get(image, ())
 
     @staticmethod
@@ -95,9 +98,10 @@ class ShippedFiles:
         except (OSError, subprocess.SubprocessError):
             return ''
 
-    def _hashes(self, container: str) -> Set[str]:
+    @staticmethod
+    def _hashes(container: str, folders: Sequence[str]) -> Set[str]:
         found = set()
-        for folder in self.FOLDERS:
+        for folder in folders:
             try:
                 with subprocess.Popen(['docker', 'cp', f'{container}:{folder}', '-'], stdout=subprocess.PIPE,
                                       stderr=subprocess.DEVNULL) as proc:
@@ -299,6 +303,49 @@ HEALTH_MAX_CONNECTIONS = 256
 HEALTH_MAX_CONNECTIONS_PER_IP = 4
 
 
+MANAGER_ADDRESS_SECONDS = 300
+
+
+# The name that the manager asks for (manager/scripts/sensor_link.py)
+def control_name(ca_cert: str, sensor_id: str) -> str:
+    authority = ssl.PEM_cert_to_DER_cert(Path(ca_cert).read_text(encoding='ascii').strip())
+    digest = hashlib.sha256(b'control|' + authority + b'|' + sensor_id.encode()).hexdigest()
+    return f"{digest[:32]}.internal"
+
+
+# The certificate names the sensor and its authority. It is shown to the manager, which
+# asks for the right name or, before 2.17, comes from its own address. The others get
+# an alert, as from any server that does not know the name they ask for
+class ManagerOnly:
+    def __init__(self, name: str, manager_host: str):
+        self.name = name
+        self.manager_host = manager_host
+        self._addresses: Collection[str] = ()
+        self._resolved = float('-inf')
+        self._lock = threading.Lock()
+
+    def _manager_addresses(self) -> Collection[str]:
+        with self._lock:
+            if time.monotonic() - self._resolved >= MANAGER_ADDRESS_SECONDS:
+                self._resolved = time.monotonic()
+                try:
+                    self._addresses = {info[4][0] for info in socket.getaddrinfo(self.manager_host, None)}
+                except (OSError, UnicodeError):
+                    pass
+            return self._addresses
+
+    def __call__(self, sock: ssl.SSLSocket, server_name: Optional[str], _context: ssl.SSLContext) -> Optional[int]:
+        if server_name == self.name:
+            return None
+        try:
+            address = sock.getpeername()[0]
+            if ipaddress.ip_address(address).is_loopback or address in self._manager_addresses():
+                return None
+        except (OSError, ValueError):
+            pass
+        return ssl.ALERT_DESCRIPTION_UNRECOGNIZED_NAME
+
+
 class MTLSHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -490,6 +537,8 @@ class HealthHandler(BaseHTTPRequestHandler):
 
     MODULE_CONTAINERS = {
         'http': ('melissae_web', 'melissae_proxy'),
+        'mysql': ('melissae_mysql', 'melissae_mysql_relay'),
+        'redis': ('melissae_redis', 'melissae_redis_relay'),
     }
 
     @classmethod
@@ -579,16 +628,18 @@ class HealthHandler(BaseHTTPRequestHandler):
 MANAGER_CN_RETRY_SECONDS = 300
 
 
-def discover_manager_cn(config: dict):
-    mgr_cfg = config['manager']
-    url = mgr_cfg.get('url', '')
-    hostport = url.split('://', 1)[-1].split('/', 1)[0]
+def manager_address(config: dict) -> Tuple[str, str]:
+    hostport = config['manager'].get('url', '').split('://', 1)[-1].split('/', 1)[0]
     if hostport.startswith('['):
         host, _, rest = hostport[1:].partition(']')
-        port = rest.lstrip(':') or '443'
-    else:
-        host, _, port = hostport.partition(':')
-        port = port or '443'
+        return host, rest.lstrip(':') or '443'
+    host, _, port = hostport.partition(':')
+    return host, port or '443'
+
+
+def discover_manager_cn(config: dict):
+    mgr_cfg = config['manager']
+    host, port = manager_address(config)
     if not host:
         return None
     try:
@@ -645,6 +696,7 @@ def start_health_server(config: dict, sensor_state: dict):
     ctx.load_verify_locations(mgr_cfg['ca_cert'])
     ctx.verify_mode = ssl.CERT_REQUIRED
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.sni_callback = ManagerOnly(control_name(mgr_cfg['ca_cert'], config['sensor_id']), manager_address(config)[0])
 
     server = MTLSHTTPServer(('0.0.0.0', port), HealthHandler, ctx)
 
@@ -716,6 +768,20 @@ def get_container_statuses() -> list:
     except Exception:
         return []
 
+
+# Docker gives up on a relay that starts before its server, for example after a reboot.
+# "stop" stops the relay first: it is started again only if it is missing twice in a row
+def start_lost_relays(containers: list, missing: set) -> set:
+    states = {c['container']: c['status'] for c in containers}
+    lost = {name for name, state in states.items() if name.endswith('_relay') and state == 'stopped'
+            and states.get(name[:-len('_relay')]) == 'running'}
+    for name in sorted(lost & missing):
+        log.warning(f"{name} is stopped while its server runs: starting it")
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(['docker', 'start', name], capture_output=True, timeout=30)
+    return lost - missing
+
+
 def main():
     if len(sys.argv) < 3 or sys.argv[1] != '--config':
         print(f"Usage: {sys.argv[0]} --config <config.yml>")
@@ -757,12 +823,13 @@ def main():
     last_push_status = None
     retry_delay = push_interval
     next_push = 0.0
+    lost_relays = set()
 
     sensor_state = {
         'sensor_id': sensor_id,
         'status': 'healthy',
         'uptime_seconds': 0,
-        'version': '2.16',
+        'version': '2.17',
         'modules': [],
         'buffer': {'pending_logs': 0, 'oldest_pending': None},
         'last_push': None,
@@ -847,9 +914,11 @@ def main():
             log.error(f"Buffer error: {e}")
             buffer.replace_if_damaged(e)
             pending, oldest_pending = 0, None
+        containers = get_container_statuses()
+        lost_relays = start_lost_relays(containers, lost_relays)
         sensor_state.update({
             'uptime_seconds': int((datetime.now(timezone.utc) - start_time).total_seconds()),
-            'modules': get_container_statuses(),
+            'modules': containers,
             'egress_firewall': egress_firewall_status(),
             'disk': disk_status(logs_dir, os.path.dirname(buffer_db)),
             'storage_guard': storage_guard_status(),

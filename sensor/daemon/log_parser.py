@@ -26,7 +26,7 @@ ATTEMPT = (rf'attempt from=(?P<ip>{_IPV4})(?: port=(?P<port>\d{{1,5}}))?'
 SSH_ATTEMPT_RE = re.compile(ATTEMPT)
 FTP_ATTEMPT_RE = re.compile(
     rf'(?P<ts>\w{{3}} \w{{3}} [\d ]?\d \d{{2}}:\d{{2}}:\d{{2}} \d{{4}}) \[pid (?P<pid>\d+)\] {ATTEMPT}')
-TELNET_ATTEMPT_RE = re.compile(rf'(?P<ts>\S+) \S+ login\[(?P<pid>\d+)\]: pam_audit\(login:auth\): {ATTEMPT}')
+TELNET_ATTEMPT_RE = re.compile(rf'(?P<ts>\S+) \S+ login\[(?P<pid>\d+)\]: pam_[a-z]+\(login:auth\): {ATTEMPT}')
 
 SSH_MESSAGE_PATTERNS = [
     re.compile(
@@ -132,6 +132,12 @@ PATTERNS = {
     },
     'mcp': {
         'source': 'mcp/access.log',
+    },
+    'mysql': {
+        'source': 'mysql/access.log',
+    },
+    'redis': {
+        'source': 'redis/access.log',
     },
     'telnet_cve_2026_24061_commands': {
         'source': 'telnetd/commands.log',
@@ -695,18 +701,26 @@ def parse_ftp(logs_dir: str, file_states: Dict,
     _flush_pending(pending, logs)
     return logs
 
+# What the sign-in pages of the web decoy may use (pages.py)
+FORM_PATHS = ('/login', '/signin', '/sign-in', '/auth', '/auth/login', '/account/login', '/session', '/user/login')
+USER_FIELDS = ('username', 'user', 'login', 'email', 'userid', 'account')
+PASSWORD_FIELDS = ('password', 'passwd', 'pass', 'pwd')
+FORM_STATUSES = (200, 401, 403, 422)
+
+
 # The sign-in form of the web decoy, which refuses every account
 def _form_login(method: str, target: str, status: int, body: str) -> Optional[Dict]:
-    if method != 'POST' or target.split('?', 1)[0] != '/login' or status not in (200, 401):
+    if method != 'POST' or target.split('?', 1)[0] not in FORM_PATHS or status not in FORM_STATUSES:
         return None
     try:
         form = parse_qs(body, keep_blank_values=True, max_num_fields=50)
     except ValueError:
         return None
-    if 'username' not in form:
+    user = next((form[field] for field in USER_FIELDS if field in form), None)
+    if user is None:
         return None
-    password = form.get('password')
-    return {'user': escape_unprintable(form['username'][0])[:256],
+    password = next((form[field] for field in PASSWORD_FIELDS if field in form), None)
+    return {'user': escape_unprintable(user[0])[:256],
             'password': escape_unprintable(password[0])[:128] if password else None}
 
 
@@ -1040,7 +1054,45 @@ def parse_mcp(logs_dir: str, file_states: Dict) -> List[Dict]:
     return logs
 
 
-_LOGIN_PROTOCOLS = ('ssh', 'telnet', 'ftp', 'http')
+def _parse_database(logs_dir: str, file_states: Dict, module: str) -> List[Dict]:
+    logs = []
+    source = os.path.join(logs_dir, PATTERNS[module]['source'])
+    for line in read_new_lines(source, file_states):
+        try:
+            event = json.loads(line)
+            dt = datetime.fromisoformat(event['ts'])
+            ip, port = str(event['ip']), int(event['port'])
+            user, bait = str(event.get('user') or '') or None, str(event.get('bait') or '') or None
+            if 'login' in event:
+                password = event.get('password')
+                logs.append(create_entry(module, dt, ip, f"Login {'successful' if event['login'] else 'failed'}", port=port,
+                                         user=user, password=None if password is None else escape_unprintable(str(password)),
+                                         kind='bait' if bait else None, bait=bait))
+            elif 'command' in event:
+                command = ' '.join(str(event['command']).split())
+                logs.append(create_entry(module, dt, ip, command, port=port, user=user, kind='command'))
+            elif 'refused' in event:
+                logs.append(create_entry(module, dt, ip, f"Command refused: {event['refused']}", port=port))
+            elif 'web' in event:
+                logs.append(create_entry(module, dt, ip, f"HTTP request: {event['web']}", port=port))
+            elif 'more' in event:
+                logs.append(create_entry(module, dt, ip, f"{int(event['more'])} more commands not recorded", port=port))
+            else:
+                logs.append(create_entry(module, dt, ip, 'Client connected', port=port))
+        except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+            continue
+    return logs
+
+
+def parse_mysql(logs_dir: str, file_states: Dict) -> List[Dict]:
+    return _parse_database(logs_dir, file_states, 'mysql')
+
+
+def parse_redis(logs_dir: str, file_states: Dict) -> List[Dict]:
+    return _parse_database(logs_dir, file_states, 'redis')
+
+
+_LOGIN_PROTOCOLS = ('ssh', 'telnet', 'ftp', 'http', 'mysql', 'redis')
 
 
 def tag_bait_logins(logs: List[Dict], bait_user: Optional[str]) -> List[Dict]:
@@ -1064,6 +1116,8 @@ MODULE_PARSERS = {
     'cve-2021-41773':  [parse_http_cve_2021_41773],
     'cve-2025-55182':  [parse_http_cve_2025_55182],
     'mcp':             [parse_mcp],
+    'mysql':           [parse_mysql],
+    'redis':           [parse_redis],
 }
 
 _IDENTITY_FIELDS = ('protocol', 'timestamp', 'ip', 'port', 'action', 'path', 'user', 'user-agent')

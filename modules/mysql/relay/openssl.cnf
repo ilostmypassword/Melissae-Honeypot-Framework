@@ -1,0 +1,10 @@
+openssl_conf = init
+
+[init]
+ssl_conf = tls
+
+[tls]
+system_default = like_mysqld
+
+[like_mysqld]
+Groups = P-256:P-384:P-521
