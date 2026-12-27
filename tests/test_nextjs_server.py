@@ -1,6 +1,7 @@
 import http.client
 import importlib.util
 import json
+import re
 import socket
 import threading
 import time
@@ -11,7 +12,9 @@ import log_parser
 from conftest import REPO
 
 SERVER = REPO / "modules" / "cve" / "CVE-2025-55182" / "server" / "server.py"
+PAGES = SERVER.parent.parent / "pages"
 CVE = "CVE-2025-55182"
+FORM = "application/x-www-form-urlencoded"
 
 
 @pytest.fixture
@@ -19,6 +22,9 @@ def decoy(tmp_path, monkeypatch):
     log = tmp_path / "nextjs" / "access.log"
     monkeypatch.setenv("NEXTJS_LOG_FILE", str(log))
     monkeypatch.setenv("DECOY_BRAND", "Acme <Labs>")
+    monkeypatch.setenv("DECOY_SEED", "a sensor")
+    monkeypatch.setenv("NEXTJS_PAGES", str(PAGES))
+    monkeypatch.syspath_prepend(SERVER.parent)
     spec = importlib.util.spec_from_file_location("nextjs_server", SERVER)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -58,8 +64,9 @@ def test_home_looks_like_next(decoy):
     assert response.headers["X-Powered-By"] == "Next.js"
     assert response.headers["Server"] is None
     assert "Acme &lt;Labs&gt;" in page and "self.__next_f" in page
-    for path in decoy.CHUNKS:
-        assert path in page
+    linked = set(re.findall(r'(?:src|href)="(/_next/static/[^"]+)"', page))
+    assert len(linked) >= 5
+    for path in linked:
         assert ask(decoy, path=path)[0].status == 200
     assert ask(decoy, path="/admin")[0].status == 404
 
@@ -74,10 +81,11 @@ def test_probe_is_answered_and_tagged(decoy):
 
 
 def test_unknown_action_and_login_are_not_tagged(decoy):
-    assert ask(decoy, "POST", body="[]", Next_Action="x")[0].status == 404
-    assert ask(decoy, "POST", body="email=a%40b.c&password=x$1")[0].status == 200
+    assert ask(decoy, "POST", body="[]", Next_Action="x")[0].status == decoy.SITE.record["answers"]["action"]["status"]
+    assert ask(decoy, "POST", body="email=a%40b.c&password=x$1", Content_Type=FORM)[0].status == 200
+    assert ask(decoy, "POST", body="email=a%40b.c&password=x$1")[0].status == 405
     events = log_parser.parse_all_modules(str(decoy.logs_dir), {"cve-2025-55182": "enabled"}, {})
-    assert len(events) == 2 and not any("cve" in e for e in events)
+    assert len(events) == 3 and not any("cve" in e for e in events)
 
 
 def inert(note):
@@ -231,3 +239,53 @@ def test_hostile_payload_is_parsed_quickly(decoy):
         decoy.REDIRECT.search(payload)
         decoy.JS_CODE.search(payload)
     assert time.monotonic() - start < 5
+
+
+@pytest.fixture
+def nextsite(monkeypatch):
+    monkeypatch.syspath_prepend(SERVER.parent)
+    import nextsite
+    return nextsite
+
+
+VERSIONS = sorted(path.stem for path in PAGES.glob("*.json"))
+
+
+# What was recorded from the real Next.js comes out as it was, when nothing is drawn
+@pytest.mark.parametrize("version", VERSIONS)
+def test_answers_are_those_of_the_real_server(nextsite, version):
+    site = next(s for s in (nextsite.Site(f"k{n}", "Acme", str(PAGES)) for n in range(400)) if s.version == version)
+    site.swaps, site.names = {}, {}
+    site.design.body, site.design.title, site.design.refusal = nextsite.RECORDED_BODY, "PAGE_TITLE", ("error", "LOGIN_ERROR")
+    recorded = {name: answer for name, answer in site.answers.items() if not name.startswith("file_")}
+    site.bodies = {name: site.fill(answer["body"], name) for name, answer in recorded.items()}
+    for name, answer in recorded.items():
+        assert site.bodies[name] == answer["body"], name
+        if not name.endswith("_head"):
+            assert site.replay(name)[2] == [tuple(header) for header in answer["headers"]], name
+
+
+def test_the_application_differs_from_one_sensor_to_another(nextsite):
+    pages, builds, folders = set(), set(), set()
+    for n in range(80):
+        site = nextsite.Site(f"seed{n}", "Acme", str(PAGES))
+        again = nextsite.Site(f"seed{n}", "Acme", str(PAGES))
+        status, _, headers, body = site.answer("GET", "/", "", {})
+        assert status == 200 and (headers, body) == again.answer("GET", "/", "", {})[2:]
+        tree = {name: data if isinstance(data, bytes) else data.encode() for name, data in site.tree().items()}
+        assert tree.keys() == again.tree().keys()
+        assert not any(b"/work" in data or b"PAGE_TITLE" in data or b"LOGIN_ERROR" in data for data in (body, *tree.values()))
+        pages.add(body)
+        builds.add(site.build)
+        folders.add(tuple(sorted(tree)))
+    assert len(pages) == len(builds) == 80 and len(folders) > 60
+
+
+def test_a_connection_is_kept_like_node_does(decoy):
+    with socket.create_connection(("127.0.0.1", decoy.port), timeout=5) as s:
+        for _ in range(2):
+            s.sendall(b"HEAD / HTTP/1.1\r\nHost: x\r\n\r\n")
+            data = b""
+            while b"\r\n\r\n" not in data:
+                data += s.recv(4096)
+            assert data.startswith(b"HTTP/1.1 200 OK\r\n") and b"Keep-Alive: timeout=5\r\n" in data

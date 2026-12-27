@@ -17,11 +17,23 @@ REFUSAL = STYLE.choice((
     "Invalid username or password.", "The username or password is incorrect.",
     "Sign-in failed. Check your credentials and try again.", "Unknown user or wrong password.",
     "Authentication failed.", "Wrong credentials.", "We could not sign you in with these details.",
+    "Login failed.", "Invalid credentials.", "Incorrect login or password.", "These credentials do not match our records.",
+    "Access denied.", "Your username or password was not recognised.", "Sign-in failed, please try again.",
+    "Please enter a correct username and password.",
 ))
-COOKIE = STYLE.choice(("sid", "session", "sessionid", "connect.sid", "_session_id", "auth_session"))
-COOKIE_BYTES = STYLE.choice((16, 20, 24, 32))
-STATUS = STYLE.choice(("200 OK", "401 Unauthorized"))
-COLOR = STYLE.choice(("#b3261e", "#c0392b", "#a61b1b", "#d64545"))
+COOKIE = STYLE.choice(("sid", "session", "sessionid", "connect.sid", "_session_id", "auth_session", "JSESSIONID", "SESSION",
+                       "app_session", "_app_session", "portal_session", "usid"))
+COOKIE_BYTES = STYLE.choice((12, 16, 18, 20, 24, 28, 32, 40))
+COOKIE_FLAGS = STYLE.choice(("Path=/; HttpOnly; SameSite=Lax", "Path=/; HttpOnly", "Path=/; SameSite=Lax; HttpOnly",
+                             "HttpOnly; Path=/; SameSite=Strict", "Path=/; Max-Age=7200; HttpOnly; SameSite=Lax"))
+STATUS = STYLE.choice(("200 OK", "401 Unauthorized", "403 Forbidden", "422 Unprocessable Content"))
+NO_CACHE = STYLE.choice(("no-store", "no-cache", "no-cache, private", "no-store, max-age=0", "private, no-store",
+                         "no-cache, no-store, must-revalidate"))
+COLOR = STYLE.choice(("#b3261e", "#c0392b", "#a61b1b", "#d64545", "#cc0000", "#dc2626", "#b71c1c", "crimson"))
+NOTICE = STYLE.choice(('<p role="alert" style="color:{color}">{text}</p>', '<p class="error" style="color: {color}">{text}</p>',
+                       '<div class="alert" style="color:{color}">{text}</div>', '<p style="color: {color}">{text}</p>',
+                       '<div role="alert" style="color:{color};margin:12px 0">{text}</div>',
+                       '<p style="color:{color}"><strong>{text}</strong></p>'))
 # The time a password hash takes: the same for every account, known or not
 CHECK_SECONDS = STYLE.uniform(0.07, 0.28)
 
@@ -29,7 +41,7 @@ CHECK_SECONDS = STYLE.uniform(0.07, 0.28)
 def page(message=""):
     text = PAGE.read_text(encoding="utf-8")
     if message:
-        notice = f'<p role="alert" style="color:{COLOR}">{html.escape(message)}</p>\n'
+        notice = NOTICE.format(color=COLOR, text=html.escape(message)) + "\n"
         text = text.replace("<form", f"{notice}<form", 1)
     return text.encode()
 
@@ -37,9 +49,9 @@ def page(message=""):
 async def answer(method, cookies):
     if method not in ("GET", "HEAD", "POST"):
         return "405 Method Not Allowed", b"", ["Allow: GET, HEAD, POST"]
-    headers = ["Cache-Control: no-store"]
+    headers = [f"Cache-Control: {NO_CACHE}"]
     if not re.search(rf"(?:^|;\s*){re.escape(COOKIE)}=[0-9a-f]", cookies):
-        headers.append(f"Set-Cookie: {COOKIE}={secrets.token_hex(COOKIE_BYTES)}; Path=/; HttpOnly; SameSite=Lax")
+        headers.append(f"Set-Cookie: {COOKIE}={secrets.token_hex(COOKIE_BYTES)}; {COOKIE_FLAGS}")
     if method != "POST":
         return "200 OK", page(), headers
     await asyncio.sleep(max(0.03, random.gauss(CHECK_SECONDS, CHECK_SECONDS / 12)))

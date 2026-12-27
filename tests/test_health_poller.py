@@ -8,6 +8,7 @@ import time
 import pytest
 
 import health_poller
+import sensor_link
 
 HEALTH = {"sensor_id": "s1", "status": "healthy", "modules": []}
 
@@ -16,13 +17,14 @@ HEALTH = {"sensor_id": "s1", "status": "healthy", "modules": []}
 def certs(tmp_path_factory):
     folder = tmp_path_factory.mktemp("certs")
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                    "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+                    "-subj", "/CN=s1",
                     "-keyout", str(folder / "key"), "-out", str(folder / "crt")], check=True, capture_output=True)
     return str(folder / "crt"), str(folder / "key")
 
 
 @pytest.fixture
-def poll(certs):
+def poll(certs, monkeypatch):
+    monkeypatch.setattr(health_poller, "CA_CERT", certs[0])
     servers, seen = [], []
 
     def start(answer):
@@ -43,7 +45,7 @@ def poll(certs):
         server.socket = context.wrap_socket(server.socket, server_side=True)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         servers.append(server)
-        client = ssl.create_default_context(cafile=certs[0])
+        client = sensor_link.create_ssl_context(*certs, certs[0])
         return health_poller.poll_sensor({"sensor_id": "s1", "host": "127.0.0.1", "status": "healthy",
                                           "health_port": server.server_address[1]}, client)
 
@@ -98,10 +100,10 @@ def test_an_answer_sent_drop_by_drop_does_not_hold_the_poller(poll, monkeypatch,
 
     started = time.monotonic()
     result = poll(answer)
-    assert (result["status"], result["error"]) == ("unreachable", "health report too slow")
+    assert (result["status"], result["error"]) == ("unreachable", "the sensor answers too slowly")
     assert time.monotonic() - started < 3
 
 
 def test_an_oversized_report_is_refused(poll):
-    body = b"[" + b"1," * health_poller.MAX_HEALTH_BYTES + b"1]"
+    body = b"[" + b"1," * sensor_link.ANSWER_MAX_BYTES + b"1]"
     assert poll(lambda handler: send(handler, 200, body))["status"] == "unreachable"

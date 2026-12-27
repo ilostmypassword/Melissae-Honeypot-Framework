@@ -11,6 +11,7 @@ import yaml
 
 import log_parser
 import lures
+import pages
 import persona
 from conftest import REPO
 
@@ -20,7 +21,8 @@ WHEN = datetime(2026, 5, 4, 10, 30, tzinfo=timezone.utc)
 
 
 def lure(kind, seed, brand="Northwind Labs"):
-    return lures.build(kind, random.Random(seed), brand, "srv-web-01", *BAIT, b"<html>page</html>\n", WHEN)
+    application = lures.random_application(random.Random(f"app{seed}"), brand)
+    return lures.build(kind, random.Random(seed), brand, "srv-web-01", *BAIT, b"<html>page</html>\n", WHEN, application)
 
 
 def drawn(tmp_path, text=""):
@@ -55,13 +57,13 @@ def test_no_verifiable_key_is_invented():
 def test_only_believable_lures_are_drawn(tmp_path):
     assert set(persona.SITE_LURES) == set(persona.WEB_SITES)
     for site in persona.WEB_SITES:
-        assert {persona.draw({"WEB_LURE"}, site)["WEB_LURE"] for _ in range(60)} == set(persona.SITE_LURES[site])
+        assert {persona.draw({"WEB_LURE"}, {"WEB_SITE": site})["WEB_LURE"] for _ in range(60)} == set(persona.SITE_LURES[site])
     for n in range(40):
         folder = tmp_path / str(n)
         folder.mkdir()
         values, web = drawn(folder)
-        given = [p for p in (".env", ".git", ".mcp.json", "mcp.json", ".cursor") if (web / p).exists()]
-        assert len(given) == 1 and values["WEB_LURE"] in persona.SITE_LURES[values["WEB_SITE"]]
+        given = {p.relative_to(web).parts[0] for p in web.rglob("*") if p.is_file()} - {"index.html"}
+        assert given and values["WEB_LURE"] in persona.SITE_LURES[values["WEB_SITE"]]
 
 
 def test_repository_is_complete(tmp_path):
@@ -90,7 +92,8 @@ def test_update_from_2_15_keeps_the_page(tmp_path):
     (tmp_path / "persona" / ".web.stamp").write_text("portal|Acme Labs\n")
     values, web = drawn(tmp_path, "WEB_SITE=portal\nWEB_BRAND=Acme Labs\nSHELL_USER=admin\nSHELL_PASSWORD=admin123\n")
     assert (web / "index.html").read_text() == "page of 2.15"
-    assert values["WEB_LURE"] == "env" and (web / ".env").exists()
+    assert values["WEB_LURE"] in persona.SITE_LURES["portal"]
+    assert all((web / path.lstrip("/")).exists() for path in json.loads((web.parent / "lure.json").read_text())["paths"])
     before = {p: p.read_bytes() for p in web.rglob("*") if p.is_file()}
     assert drawn_again(tmp_path) == before
 
@@ -125,13 +128,33 @@ def test_manifest_cannot_remove_anything_else(tmp_path):
 
 def test_server_configuration(tmp_path):
     seed, server = "0123456789abcdef", tmp_path / "server"
-    persona.write_server(server, True, True, seed)
+    persona.write_server(server, persona.Form("/auth/login", "email"), True, seed)
     text = (server / "server.conf").read_text()
-    assert "location = /login" in text and "$request_body;" in (server / "http.conf").read_text()
+    assert "location = /auth/login {" in text and "$request_body;" in (server / "http.conf").read_text()
     hidden = re.search(r"mirror /(\w{32});", text)[1]
-    persona.write_server(server, False, False, seed + "0")
+    persona.write_server(server, persona.Form("/auth/login", "email"), False, seed)
+    assert "(?<form_user>email=[^&]*)" in (server / "http.conf").read_text()
+    persona.write_server(server, None, False, seed + "0")
     assert "login" not in (server / "server.conf").read_text() and hidden not in (server / "server.conf").read_text()
     assert "default $request_body" not in (server / "http.conf").read_text()
+
+
+def test_the_sensor_reads_every_form_that_the_pages_draw():
+    assert (log_parser.FORM_PATHS, log_parser.USER_FIELDS, log_parser.PASSWORD_FIELDS) == (
+        pages.FORM_PATHS, pages.USER_FIELDS, pages.PASSWORD_FIELDS)
+    server = (REPO / "modules" / "web" / "server" / "server.py").read_text()
+    drawn = re.search(r"STATUS = \w+\.choice\(\((.*?)\)\)", server, re.S)[1]
+    assert {int(code) for code in re.findall(r"\b[245]\d\d\b", drawn)} <= set(log_parser.FORM_STATUSES)
+    seen = set()
+    for seed in range(300):
+        for site in pages.SIGN_IN_SITES:
+            text = pages.render_site(site, "Acme Labs", 2026, random.Random(f"{site}{seed}"))
+            form = pages.read_form(text)
+            names = re.findall(r'<input[^>]*\sname="([\w-]+)"', text)
+            assert form.path in pages.FORM_PATHS and form.user_field in pages.USER_FIELDS and form.user_field in names
+            assert any(name in pages.PASSWORD_FIELDS for name in names) and not WORDS.search(text.encode())
+            seen.add(text)
+    assert len(seen) > 850
 
 
 def parse_web(tmp_path, *lines, **options):
@@ -180,7 +203,7 @@ def test_reading_the_lure(tmp_path, request_line, status, given):
 @pytest.fixture
 def sign_in(tmp_path, monkeypatch):
     page = tmp_path / "index.html"
-    page.write_text(persona.render_site("portal", "Acme Labs"))
+    page.write_text(pages.render_site("portal", "Acme Labs", 2026, random.Random(1)))
     monkeypatch.setenv("SIGN_IN_PAGE", str(page))
 
     def load(seed):
@@ -210,19 +233,26 @@ def test_sign_in_page_differs_between_sensors(sign_in):
 
 def test_nothing_visible_can_be_computed_from_the_brand():
     # The code is public: what a decoy invents must depend on a secret
-    for path in ("modules/mcp/server/server.py", "modules/cve/CVE-2025-55182/server/server.py"):
-        assert 'os.environ.pop("DECOY_SEED", "")' in (REPO / path).read_text()
+    for path in ("modules/mcp/server/server.py", "modules/cve/CVE-2025-55182/server/server.py",
+                 "modules/mysql/relay/server.py", "modules/redis/relay/server.py", "modules/modbus/server/server.py"):
+        assert re.search(r'(os\.environ|env)\.pop\("DECOY_SEED", ""\)', (REPO / path).read_text())
     compose = (REPO / "sensor" / "docker-compose.yml").read_text()
-    assert compose.count("DECOY_SEED=${PERSONA_SEED:-}") == 2 and "SITE_SEED=${PERSONA_SEED:-}" in compose
+    assert compose.count("DECOY_SEED=${PERSONA_SEED:-}") == 5 and "SITE_SEED=${PERSONA_SEED:-}" in compose
 
 
 def test_files_of_the_shell_decoys_say_nothing():
-    # One of these decoys gives a root shell: comments and variable names are read too
+    # One of these decoys gives a root shell: it reads what is left of these files, without
+    # the comments
     folders = [REPO / "modules" / name for name in ("shell", "ssh", "telnet", "cve/CVE-2026-24061")]
-    files = [path for folder in folders for path in folder.iterdir() if path.suffix in (".sh", ".conf")]
-    assert len(files) >= 6
+    folders += [REPO / "modules" / name for name in ("mysql", "mysql/conf", "redis")]
+    files = [path for folder in folders for path in folder.iterdir() if path.suffix in (".sh", ".conf", ".cnf")]
+    files += [REPO / "modules" / "shared" / name for name in ("state.sh", "build/proxyproto.c", "build/init.c")]
+    files += list((REPO / "modules" / "cve" / "CVE-2021-41773" / "conf").iterdir())
+    assert len(files) >= 14
     for path in files:
-        assert not WORDS.search(re.sub(rb"\btrap '|\btrap ", b"", path.read_bytes())), path
+        comments = (rb"/\*.*?\*/", re.S) if path.suffix == ".c" else (rb"^ *#.*$", re.M)
+        text = re.sub(comments[0], b"", path.read_bytes(), flags=comments[1])
+        assert not WORDS.search(re.sub(rb"\btrap '|\btrap ", b"", text)), path
 
 
 def test_shell_decoys_show_nothing_of_the_file_watch():

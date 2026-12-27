@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 import types
 from datetime import datetime, timedelta, timezone
@@ -321,3 +322,17 @@ def test_passwords_stay_out_of_inspektor(db, campaign, monkeypatch):
     assert "Username and password pair" in answers[0] and "root" in answers[2] and IP in answers[3]
     assert not any(SECRET in answer for answer in answers)
     assert "not searchable" in tools.search_logs("password", SECRET) and "not searchable" in tools.search_logs("body", SECRET)
+
+
+# The name of the module and the texts of the programs are drawn or read while the images
+# are built: the parser must know what comes out
+def test_the_parser_reads_what_the_images_write(parse):
+    texts = dict(line.split("=", 1) for line in (REPO / "modules/logins/texts.txt").read_text().splitlines())
+    script = (REPO / "modules/shell/install.sh").read_text()
+    first, second = re.search(r"module=pam_\$\(draw ([a-z ]+)\)\$\(draw ([a-z ]+)\)", script).groups()
+    account = texts["USER"] + "root".encode().hex() + texts["SECRET"] + "toor".encode().hex()
+    for name in {f"pam_{a}{b}" for a in first.split() for b in second.split()}:
+        line = telnet(1, f"{name}(login:auth): {texts['TELNET'] % (IP, account)}")
+        assert parse("telnet", line) == [("root", "toor", "Login failed")], name
+    assert log_parser.SSH_ATTEMPT_RE.search(texts["SSH"] % (IP, 4000, account))
+    assert log_parser.FTP_ATTEMPT_RE.search(texts["FTP"].replace("%u", "%d") % ("Mon Jun  1 10:05:00 2026", 7, IP, account))

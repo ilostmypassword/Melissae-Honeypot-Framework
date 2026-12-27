@@ -25,9 +25,13 @@ reproduce real vulnerabilities to catch targeted exploitation:
 (Apache 2.4.49 path traversal leading to CGI command execution, port 8080) and
 `CVE-2025-55182` (React2Shell, Next.js Server Actions leading to command
 execution, port 80). The **MCP** module (port 8000) imitates a tool server for AI
-assistants: fake tables, files and servers, nothing is run. Its answers give away
-a **bait account** that SSH and Telnet accept. The web module also gives it away,
-in one lure file per sensor (`/.env`, `/.git/config` or an `mcp.json`).
+assistants: fake tables, files and servers, nothing is run. **MySQL** (port 3306)
+and **Redis** (port 6379) are real servers filled with invented data, without any
+way out to the Internet; Redis is open without a password. The answers of the MCP
+module give away a **bait account** that SSH, Telnet, MySQL and Redis accept. The web module also gives it away,
+in one lure file per sensor (`/.env`, `/.git/config` or an `mcp.json`). A `/.env`
+or `mcp.json` file also holds a database account that MySQL accepts: using it counts
+as using the bait account.
 
 # Data model
 
@@ -66,10 +70,10 @@ The collections:
   `protocol`, `action`, `path`, `user`, `user-agent`, `sensor_id`, `status` (HTTP
   response code), `kind` (`command` for a command typed in a shell or posted to
   `/bin/sh` through the Apache CVE module, whose `action` is then the command;
-  with `protocol` `mcp` it is a tool call: tool name and arguments, not a shell
-  command; `bait` for a login with the bait account; `lure` for a lure file
-  downloaded from the web module; `file` for a file dropped over FTP, SSH or
-  Telnet, with its `sha256`, `size` and `file_type`), `body` (content of a web
+  with `protocol` `mcp` it is a tool call: tool name and arguments, with `mysql` a SQL
+  query and with `redis` a Redis command, not a shell command; `bait` for a login with the bait account; `lure` for a lure file
+  downloaded from the web module; `file` for a file dropped over FTP, SSH,
+  Telnet or MySQL, with its `sha256`, `size` and `file_type`), `body` (content of a web
   request), `cve` when a CVE module is
   hit, `client` (name and version declared by an MCP client) and `bait` (name of
   the bait account, when the event gave it away or used it).
@@ -140,9 +144,14 @@ detection rules (id · what it catches · score · severity · MITRE):
 | MLS027 | MCP tool called | 50 | high | T1190, T1213 |
 | MLS028 | Login attempt with the bait account given by the MCP and web honeypots | 90 | critical | T1078, T1552 |
 | MLS029 | Search for AI tool configuration files (mcp.json, .cursor, .claude...) | 20 | medium | T1595, T1552 |
-| MLS030 | Program or script dropped over FTP, SSH or Telnet | 80 | critical | T1105 |
+| MLS030 | Program or script dropped over FTP, SSH, Telnet or MySQL | 80 | critical | T1105 |
 | MLS031 | Web login brute-force on the sign-in page | 30 | medium | T1110 |
 | MLS032 | Lure file of the web honeypot downloaded | 30 | medium | T1552 |
+| MLS033 | MySQL or Redis brute-force (login failed) | 35 | high | T1110 |
+| MLS034 | Successful MySQL login | 70 | critical | T1078 |
+| MLS035 | Redis key written, Lua script run or setting changed | 45 | high | T1565.001 |
+| MLS036 | Database used to take over the server (INTO OUTFILE, UDF, new account, Redis CONFIG SET dir, SLAVEOF, MODULE LOAD) | 85 | critical | T1190, T1505, T1053.003 |
+| MLS037 | Database destroyed or held for ransom (DROP, FLUSHALL, ransom note) | 85 | critical | T1485, T1486 |
 
 **Bait account:** to find who read it and who used it, call `search_logs` on the
 `bait` field. An IP that used it without reading it got it from another one.
@@ -150,6 +159,10 @@ detection rules (id · what it catches · score · severity · MITRE):
 **Dropped files:** search the `sha256` field to find every IP that dropped the same
 file. The content is not kept and was not analysed: a hash tells that two files are
 identical, not what they do. Files whose author is uncertain are not in the logs.
+
+**Databases:** Redis accepts any password for the user `default`, as an open server
+does, so a successful login there proves nothing. `SLAVEOF` and `MODULE LOAD` never
+succeed: the address given is an indicator, the file behind it was not seen.
 
 **AI agent clues:** `get_threat` lists them when there are any. A client name or a
 User-Agent is declared by the attacker and can be false; the command rhythm does

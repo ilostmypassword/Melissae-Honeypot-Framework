@@ -39,6 +39,8 @@ function moduleProtocol(name) {
   if (n.includes('modbus')) return 'modbus'
   if (n.includes('mqtt'))   return 'mqtt'
   if (n.includes('mcp'))    return 'mcp'
+  if (n.includes('mysql'))  return 'mysql'
+  if (n.includes('redis'))  return 'redis'
   if (n.includes('web') || n.includes('http') || n.includes('apache') || n.includes('nginx')) return 'http'
   return n
 }

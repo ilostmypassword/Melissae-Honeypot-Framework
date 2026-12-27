@@ -1,0 +1,11 @@
+[mysqld]
+user = mysql
+bind-address = *
+mysqlx = OFF
+skip-name-resolve
+skip-log-bin
+secure_file_priv =
+local_infile = ON
+log_error = /var/log/mysql/error.log
+
+performance_schema = OFF

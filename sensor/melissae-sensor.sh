@@ -6,7 +6,7 @@ WORKING_DIRECTORY=$(cd "$(dirname "$0")" && pwd)
 cd "$WORKING_DIRECTORY" || exit 1
 compose_cmd=()
 COMPOSE_FILE="docker-compose.yml"
-VERSION="2.16"
+VERSION="2.17"
 CONFIG_DIR="$WORKING_DIRECTORY/config"
 CONFIG_FILE="$CONFIG_DIR/config.yml"
 LEGACY_CONFIG_FILE="$WORKING_DIRECTORY/daemon/config.yml"
@@ -380,6 +380,8 @@ MODULE_REGISTRY=(
     "cve-2021-41773|melissae_cve_2021_41773|8080|CVE-2021-41773/42013 Apache Path Traversal + RCE"
     "cve-2025-55182|melissae_cve_2025_55182|80|CVE-2025-55182 React2Shell (Next.js RCE)"
     "mcp|melissae_mcp|8000|MCP Server Honeypot (AI agent tools)"
+    "mysql|melissae_mysql|3306|MySQL Database Honeypot"
+    "redis|melissae_redis|6379|Redis Honeypot (open, no password)"
 )
 
 _mod_field() {
@@ -396,6 +398,15 @@ _mod_field() {
     return 1
 }
 
+# The containers of a module: some need two
+_mod_services() {
+    case "$1" in
+        http)         echo "melissae_web melissae_proxy" ;;
+        mysql|redis)  echo "melissae_$1 melissae_$1_relay" ;;
+        *)            _mod_field "$1" 1 ;;
+    esac
+}
+
 _mod_log_file() {
     case "$1" in
         ssh)              echo "ssh/sshd.log" ;;
@@ -408,6 +419,8 @@ _mod_log_file() {
         cve-2021-41773)   echo "httpd/access.log" ;;
         cve-2025-55182)   echo "nextjs/access.log" ;;
         mcp)              echo "mcp/access.log" ;;
+        mysql)            echo "mysql/access.log" ;;
+        redis)            echo "redis/access.log" ;;
         *)                return 1 ;;
     esac
 }
@@ -492,7 +505,7 @@ cmd_help() {
     echo -e "${BOLD}${WHITE}MANAGEMENT${RESET}"
     echo -e "  ${CYAN}install${RESET} <url> <token> <pin>   Install sensor and enroll with manager"
     echo -e "  ${CYAN}firewall${RESET} [status|apply]       Egress firewall of the shell honeypots"
-    echo -e "  ${CYAN}persona${RESET} [show|rotate]         Decoy accounts, hostname, web page and FTP ports"
+    echo -e "  ${CYAN}persona${RESET} [show|rotate]         Decoy accounts, hostname, web page, database and FTP ports"
     echo
     echo -e "${BOLD}${WHITE}SHELL${RESET}"
     echo -e "  ${CYAN}clear${RESET}                        Clear screen"
@@ -697,6 +710,12 @@ modules:
   mcp:
     enabled: false
     log_path: "mcp/access.log"
+  mysql:
+    enabled: false
+    log_path: "mysql/access.log"
+  redis:
+    enabled: false
+    log_path: "redis/access.log"
 CFGEOF
     success "Config written: $CONFIG_FILE"
     if [ ${#kept_modules[@]} -gt 0 ]; then
@@ -800,10 +819,20 @@ daemon_pid() {
     fi
 }
 
+DAEMON_STAMP="$DATA_DIR/.daemon-code"
+
+_daemon_code() {
+    cat "$WORKING_DIRECTORY"/daemon/*.py | cksum
+}
+
 start_daemon() {
     if daemon_running; then
-        info "Sensor daemon already running (PID $(daemon_pid))"
-        return 0
+        if [ "$(cat "$DAEMON_STAMP" 2>/dev/null)" = "$(_daemon_code)" ]; then
+            info "Sensor daemon already running (PID $(daemon_pid))"
+            return 0
+        fi
+        info "Code changed since the sensor daemon was started: restarting it..."
+        stop_daemon
     fi
     if [ ! -f "$CONFIG_FILE" ]; then
         error "Sensor not configured. Run 'install' first."
@@ -825,6 +854,7 @@ start_daemon() {
         fi
         rm -f "$PID_FILE"
         if sudo systemctl start "$SENSOR_UNIT" && sleep 1 && systemctl is-active --quiet "$SENSOR_UNIT"; then
+            _daemon_code > "$DAEMON_STAMP"
             success "Sensor daemon started ($SENSOR_UNIT, PID $(daemon_pid)) — log: daemon/sensor.log"
             return 0
         fi
@@ -838,6 +868,7 @@ start_daemon() {
     echo "$pid" > "$PID_FILE"
     sleep 1
     if kill -0 "$pid" 2>/dev/null; then
+        _daemon_code > "$DAEMON_STAMP"
         success "Sensor daemon started (PID $pid) — log: daemon/sensor.log"
     else
         error "Sensor daemon failed to start — check daemon/sensor.log"
@@ -990,8 +1021,9 @@ cmd_enable() {
     done
 
     _detect_conflicts 2>/dev/null || true
-    if { _mod_enabled mcp || _mod_enabled http; } && ! _mod_enabled ssh && ! _mod_enabled telnet; then
-        warn "The http and mcp decoys give away an account that only the ssh and telnet decoys accept"
+    if { _mod_enabled mcp || _mod_enabled http; } && ! _mod_enabled ssh && ! _mod_enabled telnet \
+        && ! _mod_enabled mysql && ! _mod_enabled redis; then
+        warn "The http and mcp decoys give away an account that only the ssh, telnet, mysql and redis decoys accept"
         echo -e "${DIM}  Enable one of them to see what attackers do with it${RESET}"
     fi
     return "$rc"
@@ -1024,15 +1056,12 @@ cmd_start() {
         fi
         _detect_leftovers || return 1
 
-        local services=()
+        local services=() containers
         for entry in "${MODULE_REGISTRY[@]}"; do
             IFS='|' read -r name service port desc <<< "$entry"
             if _mod_enabled "$name"; then
-                if [ "$name" = "http" ]; then
-                    services+=(melissae_web melissae_proxy)
-                else
-                    services+=("$service")
-                fi
+                read -r -a containers <<< "$(_mod_services "$name")"
+                services+=("${containers[@]}")
             fi
         done
 
@@ -1043,7 +1072,7 @@ cmd_start() {
 
         ensure_logs_location || return 1
         ensure_images_current || return 1
-        mkdir -p "$LOGS_DIR"/{ssh,ftp,web,modbus,mqtt,telnet,telnetd,httpd,nextjs,mcp,files}
+        mkdir -p "$LOGS_DIR"/{ssh,ftp,web,modbus,mqtt,telnet,telnetd,httpd,nextjs,mcp,mysql,redis,files}
 
         _ensure_shell_isolation "${services[@]}" || return 1
         info "Starting ${#services[@]} enabled services..."
@@ -1068,19 +1097,17 @@ cmd_start() {
         _ensure_shell_isolation "$service" || return 1
         ensure_logs_location || return 1
         ensure_images_current || return 1
-        mkdir -p "$LOGS_DIR"/{ssh,ftp,web,modbus,mqtt,telnet,telnetd,httpd,nextjs,mcp,files}
+        mkdir -p "$LOGS_DIR"/{ssh,ftp,web,modbus,mqtt,telnet,telnetd,httpd,nextjs,mcp,mysql,redis,files}
         info "Starting $target..."
-        if [ "$target" = "http" ]; then
-            "${compose_cmd[@]}" up --detach --quiet-pull melissae_web melissae_proxy 2>&1 || up_rc=$?
-        else
-            local services=("$service") name
-            if [ "$target" = "mcp" ]; then
-                for name in ssh telnet; do
-                    _mod_running "$(_mod_field "$name" 1)" && services+=("$(_mod_field "$name" 1)")
-                done
-            fi
-            "${compose_cmd[@]}" up --detach --quiet-pull "${services[@]}" 2>&1 || up_rc=$?
+        local services name
+        read -r -a services <<< "$(_mod_services "$target")"
+        services+=("${RENEWED_SERVICES[@]}")
+        if [ "$target" = "mcp" ]; then
+            for name in ssh telnet; do
+                _mod_running "$(_mod_field "$name" 1)" && services+=("$(_mod_field "$name" 1)")
+            done
         fi
+        "${compose_cmd[@]}" up --detach --quiet-pull "${services[@]}" 2>&1 || up_rc=$?
     fi
     if [ "$up_rc" != 0 ]; then
         error "Some services failed to start: check the error above and 'status'"
@@ -1097,7 +1124,7 @@ _ensure_shell_isolation() {
     local svc needs=0
     for svc in "$@"; do
         case "$svc" in
-            melissae_ssh|melissae_telnet|melissae_mcp|melissae_cve_*) needs=1 ;;
+            melissae_ssh|melissae_telnet|melissae_mcp|melissae_mysql|melissae_redis|melissae_cve_*) needs=1 ;;
         esac
     done
     [ "$needs" = 1 ] || return 0
@@ -1105,6 +1132,32 @@ _ensure_shell_isolation() {
         error "Shell honeypots not started: they must not run without the egress firewall"
         return 1
     fi
+    _renew_shell_network
+}
+
+SHELL_SERVICES=(melissae_ssh melissae_telnet melissae_mcp melissae_mysql melissae_mysql_relay melissae_redis
+                melissae_redis_relay melissae_cve_2026_24061 melissae_cve_2021_41773 melissae_cve_2025_55182)
+
+# Docker cannot change the addresses of a network: it is made again, with the decoys on it.
+# RENEWED_SERVICES tells which ones were running
+RENEWED_SERVICES=()
+_renew_shell_network() {
+    local wanted id current
+    RENEWED_SERVICES=()
+    wanted=$(_env_value SHELL_SUBNET)
+    for id in $(docker network ls -q --filter label=com.docker.compose.network=melissae_shells 2>/dev/null); do
+        [ "$(docker network inspect -f '{{index .Options "com.docker.network.bridge.name"}}' "$id" 2>/dev/null)" = melissae-sh0 ] || continue
+        current=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' "$id" 2>/dev/null)
+        [ "$current" != "$wanted" ] || continue
+        info "New addresses for the shell honeypots ($wanted): their network is made again..."
+        mapfile -t RENEWED_SERVICES < <("${compose_cmd[@]}" ps --services --status running 2>/dev/null \
+            | grep -xF "$(printf '%s\n' "${SHELL_SERVICES[@]}")")
+        "${compose_cmd[@]}" rm --stop --force "${SHELL_SERVICES[@]}" >/dev/null 2>&1
+        if ! docker network rm "$id" >/dev/null 2>&1; then
+            error "Could not remove the network of the shell honeypots: 'docker network inspect $id' tells what still uses it"
+            return 1
+        fi
+    done
 }
 
 cmd_stop() {
@@ -1116,7 +1169,7 @@ cmd_stop() {
         info "Stopping honeypot containers..."
         "${compose_cmd[@]}" stop || rc=$?
     else
-        local service
+        local service services
         service=$(_mod_field "$target" 1 2>/dev/null)
         if [ -z "$service" ]; then
             error "Unknown module: $target"
@@ -1124,11 +1177,8 @@ cmd_stop() {
             return 1
         fi
         info "Stopping $target..."
-        if [ "$target" = "http" ]; then
-            "${compose_cmd[@]}" stop melissae_web melissae_proxy || rc=$?
-        else
-            "${compose_cmd[@]}" stop "$service" || rc=$?
-        fi
+        read -r -a services <<< "$(_mod_services "$target")"
+        "${compose_cmd[@]}" stop "${services[@]}" || rc=$?
     fi
     if [ "$rc" != 0 ]; then
         error "Some services could not be stopped: check the error above and 'status'"
@@ -1295,7 +1345,7 @@ _print_log() {
 cmd_logs() {
     if [ $# -eq 0 ]; then
         warn "Usage: logs <module> [count]"
-        echo -e "${DIM}  Modules: ssh, ftp, http, modbus, mqtt, telnet, cve-2026-24061, cve-2021-41773, cve-2025-55182, mcp${RESET}"
+        echo -e "${DIM}  Modules: ssh, ftp, http, modbus, mqtt, telnet, cve-2026-24061, cve-2021-41773, cve-2025-55182, mcp, mysql, redis${RESET}"
         return 1
     fi
     local module="$1"

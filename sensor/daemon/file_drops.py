@@ -11,6 +11,7 @@ from log_parser import create_entry, parse_iso8601_ts, read_new_lines, remember
 FILES_LOG = 'files/files.log'
 SFTP_LOG = 'ssh/transfers.log'
 SHELLS = ('ssh', 'telnet')
+DATABASE = 'mysql'
 
 SESSION_MAX = timedelta(hours=12)
 SESSION_SLACK = timedelta(seconds=3)
@@ -102,14 +103,15 @@ def _owner(drop: Dict, notes: Dict, sessions: Dict[str, Dict]) -> Optional[Dict]
         return None
     connected = _connected(sessions, module, when)
     name = path.rsplit('/', 1)[-1]
-    commands = [c for c in notes['commands'] if c['module'] == module and c['ip'] in connected
+    # The server of a database also writes files of its own: only a query that names one counts
+    commands = [c for c in notes['commands'] if c['module'] == module and (c['ip'] in connected or module == DATABASE)
                 and -COMMAND_AGE <= _time(c['ts']) - when <= SESSION_SLACK]
     naming = [c for c in commands if _names(c['text'], name)]
     if naming:
         nearest = max(naming, key=lambda c: c['ts'])
         rivals = {c['ip'] for c in naming if _time(nearest['ts']) - _time(c['ts']) <= RIVAL_WINDOW}
         return {'ip': nearest['ip'], 'user': nearest['user']} if len(rivals) == 1 else None
-    if len(connected) == 1:
+    if len(connected) == 1 and module != DATABASE:
         last = max((c for c in commands), key=lambda c: c['ts'], default=None)
         return {'ip': connected[0], 'user': last['user'] if last else None}
     return None
@@ -148,6 +150,9 @@ def parse_drops(logs_dir: str, file_states: Dict, state: Dict, enabled: Collecti
             notes['uploads'].append({**note, 'path': upload.group('path'), 'size': int(upload.group('size'))})
         elif module in SHELLS and entry.get('kind') == 'command' and not entry.get('cve'):
             notes['commands'].append({**note, 'text': entry['action'][:1024]})
+        elif module == DATABASE and entry.get('kind') == 'command':
+            # The path comes last: SELECT ... INTO DUMPFILE '/tmp/x'
+            notes['commands'].append({**note, 'text': entry['action'][-1024:]})
     if 'ssh' in enabled:
         notes['uploads'] += _read_sftp(logs_dir, file_states, state.setdefault('sftp_clients', {}), trusted)
 

@@ -24,10 +24,10 @@
 +	char attempt[ATTEMPT_LEN];
 +
 +	attempt_format(attempt, authctxt->user,
-+	    getenv("LOGIN_TRACE") != NULL ? password : NULL);
++	    getenv(TEXT(TRACE)) != NULL ? password : NULL);
 +	/* logit() cuts a message at 500 bytes: a long username would hide the password */
 +	openlog("sshd", LOG_PID, LOG_AUTH);
-+	syslog(LOG_INFO, "attempt from=%s port=%d %s", ssh_remote_ipaddr(ssh),
++	syslog(LOG_INFO, TEXT(SSH), ssh_remote_ipaddr(ssh),
 +	    ssh_remote_port(ssh), attempt);
 +	closelog();
  

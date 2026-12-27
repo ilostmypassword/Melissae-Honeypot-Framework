@@ -53,3 +53,9 @@ modules:
   mcp:
     enabled: false
     log_path: "mcp/access.log"
+  mysql:
+    enabled: false
+    log_path: "mysql/access.log"
+  redis:
+    enabled: false
+    log_path: "redis/access.log"

@@ -27,6 +27,9 @@ services:
       - telnet_tmp:/drops/telnet/tmp:ro
       - telnet_var_tmp:/drops/telnet/var_tmp:ro
       - telnet_shm:/drops/telnet/shm:ro
+      - mysql_tmp:/drops/mysql/tmp:ro
+      - mysql_plugin:/drops/mysql/plugin:ro
+      - mysql_web:/drops/mysql/web:ro
     network_mode: none
     read_only: true
     cap_drop:
@@ -142,15 +145,18 @@ services:
       - SECOND_NAME=${BAIT_USER:-}
       - SECOND_SECRET=${BAIT_PASSWORD:-}
       - LOG_GID=${LOG_GID:-0}
+      - LOG_NAME=${SHELL_SPOOL:-queue}
       - LOGIN_TRACE=${RECORD_PASSWORDS-yes}
     ports:
       - "22:22"
     volumes:
-      - ./logs/ssh:/var/log
+      - ./logs/ssh:/var/spool/rsyslog/${SHELL_SPOOL:-queue}
       - {type: volume, source: ssh_home, target: /home, volume: {nocopy: true}}
       - {type: volume, source: ssh_tmp, target: /tmp, volume: {nocopy: true}}
       - {type: volume, source: ssh_var_tmp, target: /var/tmp, volume: {nocopy: true}}
       - {type: volume, source: ssh_shm, target: /dev/shm, volume: {nocopy: true}}
+    # The domains of the machine are nobody's business
+    dns_search: .
     networks:
       - melissae_shells
     security_opt:
@@ -159,9 +165,12 @@ services:
       - NET_RAW
       - MKNOD
       - SETFCAP
-      - SETPCAP
+    # Given up by the first program (modules/shared/build/init.c)
+    cap_add:
+      - NET_ADMIN
     tmpfs:
       - /run/lock:rw,noexec,nosuid,nodev,mode=1777,size=4m,nr_inodes=1024
+      - /var/log:rw,noexec,nosuid,nodev,mode=775,size=16m,nr_inodes=1024
     pids_limit: 256
     mem_limit: 256m
     cpus: 0.5
@@ -175,6 +184,8 @@ services:
       - melissae_guard
     restart: unless-stopped
     logging: *bounded-logs
+    environment:
+      - DECOY_SEED=${PERSONA_SEED:-}
     ports:
       - "502:502"
     volumes:
@@ -225,15 +236,17 @@ services:
       - SECOND_NAME=${BAIT_USER:-}
       - SECOND_SECRET=${BAIT_PASSWORD:-}
       - LOG_GID=${LOG_GID:-0}
+      - LOG_NAME=${SHELL_SPOOL:-queue}
       - LOGIN_TRACE=${RECORD_PASSWORDS-yes}
     ports:
       - "23:23"
     volumes:
-      - ./logs/telnet:/var/log
+      - ./logs/telnet:/var/spool/rsyslog/${SHELL_SPOOL:-queue}
       - {type: volume, source: telnet_home, target: /home, volume: {nocopy: true}}
       - {type: volume, source: telnet_tmp, target: /tmp, volume: {nocopy: true}}
       - {type: volume, source: telnet_var_tmp, target: /var/tmp, volume: {nocopy: true}}
       - {type: volume, source: telnet_shm, target: /dev/shm, volume: {nocopy: true}}
+    dns_search: .
     networks:
       - melissae_shells
     security_opt:
@@ -242,9 +255,12 @@ services:
       - NET_RAW
       - MKNOD
       - SETFCAP
-      - SETPCAP
+    # Given up by the first program (modules/shared/build/init.c)
+    cap_add:
+      - NET_ADMIN
     tmpfs:
       - /run/lock:rw,noexec,nosuid,nodev,mode=1777,size=4m,nr_inodes=1024
+      - /var/log:rw,noexec,nosuid,nodev,mode=775,size=16m,nr_inodes=1024
     pids_limit: 512
     mem_limit: 256m
     cpus: 0.5
@@ -261,13 +277,17 @@ services:
     hostname: ${SHELL_HOSTNAME:?missing sensor persona, start the modules with melissae-sensor.sh}
     environment:
       - LOG_GID=${LOG_GID:-0}
+      - LOG_NAME=${SHELL_SPOOL:-queue}
     ports:
       - "23:23"
     volumes:
-      - telnetd_logs:/var/log
+      - telnetd_logs:/var/spool/rsyslog/${SHELL_SPOOL:-queue}
     cap_drop:
       - ALL
     cap_add:
+      # Given up by the first program (modules/shared/build/init.c)
+      - NET_ADMIN
+      - SETPCAP
       - NET_BIND_SERVICE
       - SETUID
       - SETGID
@@ -281,12 +301,12 @@ services:
       - /tmp:rw,noexec,nosuid,size=16m
       - /run:rw,noexec,nosuid,size=16m
       - /var/run:rw,noexec,nosuid,size=8m
-      - /var/spool/rsyslog:rw,noexec,nosuid,size=8m
-      - /var/lib/rsyslog:rw,noexec,nosuid,size=8m
+      - /var/log:rw,noexec,nosuid,nodev,mode=775,size=8m,nr_inodes=1024
       - /root:rw,noexec,nosuid,size=8m
     pids_limit: 64
     mem_limit: 128m
     cpus: 0.5
+    dns_search: .
     networks:
       - melissae_shells
     sysctls:
@@ -294,14 +314,14 @@ services:
 
   melissae_cve_2021_41773:
     build:
-      context: ../modules/cve/CVE-2021-41773
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: modules/cve/CVE-2021-41773/Dockerfile
     container_name: melissae_cve_2021_41773
     depends_on:
       - melissae_guard
     restart: unless-stopped
     logging: *bounded-logs
-    hostname: www
+    hostname: ${SHELL_HOSTNAME:?missing sensor persona, start the modules with melissae-sensor.sh}
     ports:
       - "8080:80"
     volumes:
@@ -309,6 +329,9 @@ services:
     cap_drop:
       - ALL
     cap_add:
+      # Given up by the first program (modules/shared/build/init.c)
+      - NET_ADMIN
+      - SETPCAP
       - NET_BIND_SERVICE
       - SETUID
       - SETGID
@@ -323,6 +346,7 @@ services:
     pids_limit: 96
     mem_limit: 128m
     cpus: 0.5
+    dns_search: .
     networks:
       - melissae_shells
 
@@ -339,13 +363,17 @@ services:
     environment:
       - DECOY_BRAND=${WEB_BRAND:?missing sensor persona, start the modules with melissae-sensor.sh}
       - DECOY_SEED=${PERSONA_SEED:-}
+      - LOG_NAME=${SHELL_SPOOL:-queue}
     ports:
       - "80:80"
     volumes:
-      - ./logs/nextjs:/var/lib/private/nextjs
+      - ./logs/nextjs:/var/lib/private/${SHELL_SPOOL:-queue}
     cap_drop:
       - ALL
     cap_add:
+      # Given up by the first program (modules/shared/build/init.c)
+      - NET_ADMIN
+      - SETPCAP
       - NET_BIND_SERVICE
       - SETUID
       - SETGID
@@ -355,11 +383,12 @@ services:
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=16m,nr_inodes=4096
-      - /home/nextjs:rw,noexec,nosuid,size=8m,nr_inodes=1024,uid=1001,gid=1001,mode=755
+      - /app:rw,noexec,nosuid,size=8m,nr_inodes=1024,uid=1001,gid=1001,mode=755
     shm_size: 8m
     pids_limit: 256
     mem_limit: 256m
     cpus: 0.5
+    dns_search: .
     networks:
       - melissae_shells
 
@@ -394,8 +423,164 @@ services:
     pids_limit: 192
     mem_limit: 256m
     cpus: 0.5
+    dns_search: .
     networks:
       - melissae_shells
+
+  melissae_mysql:
+    build:
+      context: ..
+      dockerfile: modules/mysql/Dockerfile
+    container_name: melissae_mysql
+    depends_on:
+      - melissae_guard
+    restart: unless-stopped
+    logging: *bounded-logs
+    hostname: ${SHELL_HOSTNAME:?missing sensor persona, start the modules with melissae-sensor.sh}
+    environment:
+      - STATE_NAME=${SHELL_SPOOL:-queue}
+    ports:
+      - "3306:33060"
+    volumes:
+      - {type: volume, source: mysql_state, target: '/run/${SHELL_SPOOL:-queue}', volume: {nocopy: true}}
+      - {type: volume, source: mysql_tmp, target: /tmp, volume: {nocopy: true}}
+      - {type: volume, source: mysql_plugin, target: /usr/lib/mysql/plugin, volume: {nocopy: true}}
+      - {type: volume, source: mysql_web, target: /var/www/html, volume: {nocopy: true}}
+    cap_drop:
+      - ALL
+    cap_add:
+      # Given up by the first program (modules/shared/build/init.c)
+      - NET_ADMIN
+      - SETPCAP
+      - SETUID
+      - SETGID
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - KILL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 512m
+    cpus: 0.5
+    dns_search: .
+    networks:
+      - melissae_shells
+
+  # Shares the network of the server, and nothing else: a visitor who takes the
+  # server sees neither this container nor the logs
+  melissae_mysql_relay:
+    build:
+      context: ..
+      dockerfile: modules/mysql/relay/Dockerfile
+    container_name: melissae_mysql_relay
+    restart: unless-stopped
+    logging: *bounded-logs
+    environment:
+      - RELAY_STATE=/run/${SHELL_SPOOL:-queue}
+      - DECOY_BRAND=${WEB_BRAND:?missing sensor persona, start the modules with melissae-sensor.sh}
+      - DECOY_SEED=${PERSONA_SEED:-}
+      - ACCOUNT_NAME=${MYSQL_USER:?missing sensor persona, start the modules with melissae-sensor.sh}
+      - ACCOUNT_SECRET=${MYSQL_PASSWORD:?missing sensor persona, start the modules with melissae-sensor.sh}
+      - APP_NAME=${APP_USER:-}
+      - APP_SECRET=${APP_PASSWORD:-}
+      - BAIT_NAME=${BAIT_USER:-}
+      - BAIT_SECRET=${BAIT_PASSWORD:-}
+      - APP_STACK=${APP_STACK:-}
+      - APP_DATABASE=${APP_DATABASE:-}
+      - LOGIN_TRACE=${RECORD_PASSWORDS-yes}
+    volumes:
+      - ./logs/mysql:/var/lib/private/mysql
+      - ./persona/mysql:/keys
+      - {type: volume, source: mysql_state, target: '/run/${SHELL_SPOOL:-queue}', volume: {nocopy: true}}
+    network_mode: "service:melissae_mysql"
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - DAC_OVERRIDE
+      - FOWNER
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    pids_limit: 32
+    mem_limit: 256m
+    cpus: 0.5
+
+  melissae_redis:
+    build:
+      context: ..
+      dockerfile: modules/redis/Dockerfile
+    container_name: melissae_redis
+    depends_on:
+      - melissae_guard
+    restart: unless-stopped
+    logging: *bounded-logs
+    hostname: ${SHELL_HOSTNAME:?missing sensor persona, start the modules with melissae-sensor.sh}
+    environment:
+      - STATE_NAME=${SHELL_SPOOL:-queue}
+    ports:
+      - "6379:16379"
+    volumes:
+      - {type: volume, source: redis_state, target: '/run/${SHELL_SPOOL:-queue}', volume: {nocopy: true}}
+    cap_drop:
+      - ALL
+    cap_add:
+      # Given up by the first program (modules/shared/build/init.c)
+      - NET_ADMIN
+      - SETPCAP
+      - SETUID
+      - SETGID
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - KILL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 256m
+    cpus: 0.5
+    dns_search: .
+    networks:
+      - melissae_shells
+
+  # Shares the network of the server, and nothing else: a visitor who takes the
+  # server sees neither this container nor the logs
+  melissae_redis_relay:
+    build:
+      context: ..
+      dockerfile: modules/redis/relay/Dockerfile
+    container_name: melissae_redis_relay
+    restart: unless-stopped
+    logging: *bounded-logs
+    environment:
+      - RELAY_STATE=/run/${SHELL_SPOOL:-queue}
+      - DECOY_BRAND=${WEB_BRAND:?missing sensor persona, start the modules with melissae-sensor.sh}
+      - DECOY_SEED=${PERSONA_SEED:-}
+      - ACCOUNT_SECRET=${REDIS_PASSWORD:-}
+      - BAIT_NAME=${BAIT_USER:-}
+      - BAIT_SECRET=${BAIT_PASSWORD:-}
+      - APP_STACK=${APP_STACK:-}
+      - APP_DATABASE=${APP_DATABASE:-}
+      - LOGIN_TRACE=${RECORD_PASSWORDS-yes}
+    volumes:
+      - ./logs/redis:/var/lib/private/redis
+      - {type: volume, source: redis_state, target: '/run/${SHELL_SPOOL:-queue}', volume: {nocopy: true}}
+    network_mode: "service:melissae_redis"
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - DAC_OVERRIDE
+      - FOWNER
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    pids_limit: 32
+    mem_limit: 256m
+    cpus: 0.5
 
 networks:
   melissae_backend:
@@ -408,7 +593,8 @@ networks:
       com.docker.network.bridge.enable_icc: "false"
     ipam:
       config:
-        - subnet: 172.30.1.0/24
+        # Seen from inside the shells: another one makes the script create the network again
+        - subnet: ${SHELL_SUBNET:-172.30.1.0/24}
 
 volumes:
   telnetd_logs:
@@ -466,3 +652,34 @@ volumes:
       type: tmpfs
       device: tmpfs
       o: "size=16m,nr_inodes=4096,mode=1777,nosuid,nodev"
+  mysql_tmp:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=64m,nr_inodes=4096,mode=1777,nosuid,nodev"
+  mysql_plugin:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=32m,nr_inodes=1024,mode=755,nosuid,nodev"
+  mysql_web:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=16m,nr_inodes=4096,mode=755,nosuid,nodev"
+  # What the servers and their relays leave to each other
+  mysql_state:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=8m,nr_inodes=64,mode=700,uid=65534,nosuid,nodev,noexec"
+  redis_state:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=8m,nr_inodes=64,mode=700,uid=65534,nosuid,nodev,noexec"

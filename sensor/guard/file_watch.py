@@ -18,8 +18,9 @@ DROPS_DIR = os.getenv("GUARD_DROPS_DIR", "/drops")
 FILES_LOG = os.getenv("GUARD_FILES_LOG", "/logs/files/files.log")
 # Folder of the module -> path that the visitor sees
 SHELL_ROOTS = {"home": "/home", "tmp": "/tmp", "var_tmp": "/var/tmp", "shm": "/dev/shm"}
-ROOTS = {"ssh": SHELL_ROOTS, "telnet": SHELL_ROOTS, "ftp": {"files": ""}}
-IGNORED = {".bash_history", ".gitkeep"}
+ROOTS = {"ssh": SHELL_ROOTS, "telnet": SHELL_ROOTS, "ftp": {"files": ""},
+         "mysql": {"tmp": "/tmp", "plugin": "/usr/lib/mysql/plugin", "web": "/var/www/html"}}
+IGNORED = {".bash_history"}
 
 CLOSE_WRITE, MOVED_FROM, MOVED_TO, CREATE, DELETE = 0x8, 0x40, 0x80, 0x100, 0x200
 DELETE_SELF, OVERFLOW, IGNORED_WATCH, IS_DIR = 0x400, 0x4000, 0x8000, 0x40000000

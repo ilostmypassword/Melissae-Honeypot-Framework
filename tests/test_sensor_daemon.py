@@ -135,3 +135,16 @@ def test_remote_commands_for_another_sensor_are_refused(monkeypatch, target, sta
 
     Handler().do_POST()
     assert answers == [status]
+
+
+def test_a_relay_left_behind_by_its_server_is_started(monkeypatch):
+    started = []
+    monkeypatch.setattr(sensor_daemon.subprocess, "run", lambda cmd, **_: started.append(cmd[-1]))
+    lost = [{"container": "melissae_mysql", "status": "running"}, {"container": "melissae_mysql_relay", "status": "stopped"},
+            {"container": "melissae_redis", "status": "stopped"}, {"container": "melissae_redis_relay", "status": "stopped"},
+            {"container": "melissae_ssh", "status": "stopped"}]
+    missing = sensor_daemon.start_lost_relays(lost, set())
+    assert missing == {"melissae_mysql_relay"} and not started
+    sensor_daemon.start_lost_relays(lost, missing)
+    assert started == ["melissae_mysql_relay"]
+    assert not sensor_daemon.start_lost_relays([{**c, "status": "running"} for c in lost], missing) and len(started) == 1

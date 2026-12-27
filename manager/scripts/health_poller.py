@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
 
-import http.client
 import json
 import os
 import re
-import socket
 import ssl
-import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
@@ -15,6 +11,7 @@ from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
 from melissae_config import mongo_uri
+from sensor_link import ask, create_ssl_context
 
 
 def _utc_iso(dt: datetime) -> str:
@@ -36,7 +33,6 @@ MANAGER_KEY = os.path.join(CERTS_DIR, "certs", "manager", "manager.key")
 CA_CERT = os.path.join(CERTS_DIR, "ca.crt")
 
 TIMEOUT = 10
-MAX_HEALTH_BYTES = 256 * 1024
 MAX_PARALLEL = 16
 SENSOR_STATUSES = ("healthy", "degraded")
 INSTALL_GRACE = timedelta(minutes=15)
@@ -92,16 +88,6 @@ def clean_health(data) -> dict:
     }
 
 
-# Build mTLS SSL context for sensor health checks
-def create_ssl_context():
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    ctx.load_cert_chain(MANAGER_CERT, MANAGER_KEY)
-    ctx.load_verify_locations(CA_CERT)
-    ctx.check_hostname = True
-    ctx.verify_mode = ssl.CERT_REQUIRED
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-    return ctx
-
 def _being_installed(sensor: dict) -> bool:
     status = sensor.get("status")
     if status == "pending":
@@ -110,52 +96,16 @@ def _being_installed(sensor: dict) -> bool:
         datetime.now(timezone.utc) - INSTALL_GRACE)
 
 
-def _abort(sock: ssl.SSLSocket) -> None:
-    try:
-        sock.shutdown(socket.SHUT_RDWR)
-    except (OSError, ValueError):
-        pass
-
-
-# The sensor may be compromised: redirects are not followed, and the timer ends
-# a connection that is kept open by sending the answer byte by byte
-def _fetch_health(host: str, port: int, ssl_ctx: ssl.SSLContext) -> bytes:
-    deadline = time.monotonic() + TIMEOUT
-    with socket.create_connection((host, port), timeout=TIMEOUT) as plain, \
-            ssl_ctx.wrap_socket(plain, server_hostname=host, do_handshake_on_connect=False) as sock:
-        timer = threading.Timer(TIMEOUT, _abort, (sock,))
-        timer.daemon = True
-        timer.start()
-        try:
-            sock.do_handshake()
-            conn = http.client.HTTPSConnection(host, port, timeout=TIMEOUT)
-            conn.sock = sock
-            conn.request("GET", "/health")
-            resp = conn.getresponse()
-            if resp.status != 200:
-                raise ValueError(f"HTTP {resp.status}")
-            raw = resp.read(MAX_HEALTH_BYTES + 1)
-        except Exception:
-            if time.monotonic() >= deadline:
-                raise TimeoutError("health report too slow") from None
-            raise
-        finally:
-            timer.cancel()
-    if time.monotonic() >= deadline:
-        raise TimeoutError("health report too slow")
-    if len(raw) > MAX_HEALTH_BYTES:
-        raise ValueError("health report too large")
-    return raw
-
-
 def poll_sensor(sensor: dict, ssl_ctx: ssl.SSLContext) -> dict:
     host = sensor.get("host", "")
     port = sensor.get("health_port", 8444)
     sensor_id = sensor.get("sensor_id", "unknown")
 
     try:
-        data = clean_health(json.loads(_fetch_health(host, int(port), ssl_ctx)))
-        # A machine enrolled again under another name still answers for the old one
+        status, raw = ask(host, int(port), str(sensor_id), CA_CERT, ssl_ctx, "GET", "/health", timeout=TIMEOUT)
+        if status != 200:
+            raise ValueError(f"HTTP {status}")
+        data = clean_health(json.loads(raw))
         if data["sensor_id"] and data["sensor_id"] != _text(sensor_id):
             raise ValueError(f"this address belongs to another sensor: {data['sensor_id']}")
         return {
@@ -226,7 +176,7 @@ def main():
             print(f"[health_poller] Missing cert file: {path}")
             return
 
-    ssl_ctx = create_ssl_context()
+    ssl_ctx = create_ssl_context(MANAGER_CERT, MANAGER_KEY, CA_CERT)
 
     def poll_and_store(sensor: dict) -> None:
         sensor_id = sensor.get("sensor_id", "")

@@ -1,0 +1,6 @@
+USER=user=
+SECRET= secret=
+TRACE=LOGIN_TRACE
+SSH=attempt from=%s port=%d %s
+TELNET=attempt from=%.45s %s
+FTP=%s [pid %u] attempt from=%s %s

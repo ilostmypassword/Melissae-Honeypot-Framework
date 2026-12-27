@@ -253,3 +253,57 @@ MLS032:
   ignore:
     - {protocol: http, action: GET, path: /.env, status: 404}
     - {protocol: mcp, action: read_file, kind: command, status: 200, bait: svc-report}
+
+MLS033:
+  match:
+    - {protocol: mysql, action: Login failed, user: root, password: "123"}
+    - {protocol: redis, action: Login failed, user: default}
+  ignore:
+    - {protocol: mysql, action: Login successful, user: root}
+    - {protocol: mysql, action: "select 'Login failed'", kind: command}
+    - {protocol: ssh, action: Login failed, user: root}
+
+MLS034:
+  match:
+    - {protocol: mysql, action: Login successful, user: root}
+  ignore:
+    - {protocol: mysql, action: Client connected}
+    - {protocol: redis, action: Login successful, user: default}
+
+MLS035:
+  match:
+    - {protocol: redis, action: SET x 1, kind: command}
+    - {protocol: redis, action: config set stop-writes-on-bgsave-error no, kind: command}
+    - {protocol: redis, action: 'EVAL "return 1" 0', kind: command}
+    - {protocol: redis, action: HSET h a 1, kind: command}
+  ignore:
+    - {protocol: redis, action: PING, kind: command}
+    - {protocol: redis, action: INFO, kind: command}
+    - {protocol: redis, action: CONFIG GET save, kind: command}
+    - {protocol: redis, action: client setinfo LIB-NAME redis-py, kind: command}
+    - {protocol: redis, action: CLIENT SETNAME probe, kind: command}
+    - {protocol: mysql, action: SET NAMES utf8, kind: command}
+
+MLS036:
+  match:
+    - {protocol: redis, action: config set dir /var/spool/cron, kind: command}
+    - {protocol: redis, action: SLAVEOF 203.0.113.50 6379, kind: command}
+    - {protocol: redis, action: MODULE LOAD /tmp/exp.so, kind: command}
+    - {protocol: mysql, action: "SELECT 0x7f45 INTO DUMPFILE '/usr/lib/mysql/plugin/x.so'", kind: command}
+    - {protocol: mysql, action: CREATE FUNCTION sys_eval RETURNS STRING SONAME 'x.so', kind: command}
+    - {protocol: mysql, action: "SET GLOBAL general_log_file='/var/www/html/a.php'", kind: command}
+  ignore:
+    - {protocol: redis, action: SLAVEOF NO ONE, kind: command}
+    - {protocol: redis, action: CONFIG GET dir, kind: command}
+    - {protocol: mysql, action: select * from users, kind: command}
+    - {protocol: http, action: GET, path: "/?q=INTO OUTFILE"}
+
+MLS037:
+  match:
+    - {protocol: mysql, action: DROP DATABASE `app`, kind: command}
+    - {protocol: mysql, action: "INSERT INTO README VALUES ('send 0.01 BTC to')", kind: command}
+    - {protocol: redis, action: FLUSHALL, kind: command}
+  ignore:
+    - {protocol: mysql, action: SHOW DATABASES, kind: command}
+    - {protocol: redis, action: DBSIZE, kind: command}
+    - {protocol: ssh, action: redis-cli flushall, kind: command}

@@ -6,7 +6,7 @@ WORKING_DIRECTORY=$(cd "$(dirname "$0")" && pwd)
 cd "$WORKING_DIRECTORY" || exit 1
 compose_cmd=()
 COMPOSE_FILE="docker-compose.yml"
-VERSION="2.16"
+VERSION="2.17"
 PKI_DIR="$WORKING_DIRECTORY/pki/ca"
 CERTS_DIR="$PKI_DIR/certs"
 CRL_FILE="$CERTS_DIR/manager/crl.pem"
@@ -938,6 +938,8 @@ cmd_modules() {
     printf "   %-18s ${RED}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "cve-2021-41773"   ":8080" "cve"        "CVE-2021-41773/42013 — Apache path traversal + CGI RCE"
     printf "   %-18s ${RED}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "cve-2025-55182"   ":80"   "cve"        "CVE-2025-55182 — React2Shell, Next.js RCE (port 80 conflict)"
     printf "   %-18s ${CYAN}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "mcp"              ":8000" "ai"         "MCP Server — fake tools for AI agents, bait account"
+    printf "   %-18s ${CYAN}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "mysql"            ":3306" "database"   "MySQL Server — real server, weak account, bait account"
+    printf "   %-18s ${CYAN}%-8s${RESET} %-12s ${DIM}%s${RESET}\n" "redis"            ":6379" "database"   "Redis Server — real server, open without a password"
     echo
     echo -e "${DIM}   Sensors manage modules via 'list', 'enable', 'disable' commands.${RESET}"
     echo -e "${DIM}   Use 'sensor-exec <sensor> start/stop <module>' for remote control.${RESET}"
@@ -949,7 +951,7 @@ cmd_sensor_exec() {
     if [ $# -lt 2 ]; then
         warn "Usage: sensor-exec <sensor-name> <action> [module]"
         echo -e "${DIM}  Actions: start, stop, restart, status${RESET}"
-        echo -e "${DIM}  Module:  ssh, ftp, http, modbus, mqtt, telnet, cve-2026-24061, cve-2021-41773, cve-2025-55182, mcp, all (default: all)${RESET}"
+        echo -e "${DIM}  Module:  ssh, ftp, http, modbus, mqtt, telnet, cve-2026-24061, cve-2021-41773, cve-2025-55182, mcp, mysql, redis, all (default: all)${RESET}"
         return 1
     fi
     local sensor_name="$1"
@@ -1002,20 +1004,14 @@ else:
     info "Sending '$action' to sensor '$sensor_name' (module: $module)..."
 
     local response http_code body
-    response=$(curl -s --connect-timeout 10 --max-time 100 \
-        --cert "$cert_file" \
-        --key "$key_file" \
-        --cacert "$ca_file" \
-        -X POST "https://${sensor_host}:${sensor_port}/command" \
-        -H "Content-Type: application/json" \
-        -d "{\"action\":\"$action\",\"module\":\"$module\",\"sensor_id\":\"$sensor_name\"}" \
-        -w "\n%{http_code}" 2>/dev/null)
+    response=$(python3 "$WORKING_DIRECTORY/scripts/sensor_link.py" --host "$sensor_host" --port "$sensor_port" \
+        --sensor "$sensor_name" --cert "$cert_file" --key "$key_file" --cacert "$ca_file" "$action" "$module" 2>/dev/null)
 
     http_code=$(tail -1 <<< "$response")
     body=$(sed '$d' <<< "$response" | _plain_text)
 
-    if [ "$http_code" = "000" ]; then
-        error "Sensor '$sensor_name' unreachable (${sensor_host}:${sensor_port})"
+    if [ -z "$http_code" ] || [ "$http_code" = "000" ]; then
+        error "Sensor '$sensor_name' unreachable (${sensor_host}:${sensor_port})${body:+: $body}"
         return 1
     fi
 

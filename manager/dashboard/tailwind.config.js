@@ -31,8 +31,10 @@ export default {
           mqtt: '#9085e9',
           telnet: '#d55181',
           mcp: '#22b8cf',
+          mysql: '#8a9a2b',
+          redis: '#c23b3b',
           // Lighter shades for small text on a tinted background
-          label: { ssh: '#62a1ec', ftp: '#e27a50', http: '#2bab7c', modbus: '#c98500', mqtt: '#9085e9', telnet: '#e07ba2', mcp: '#22b8cf' },
+          label: { ssh: '#62a1ec', ftp: '#e27a50', http: '#2bab7c', modbus: '#c98500', mqtt: '#9085e9', telnet: '#e07ba2', mcp: '#22b8cf', mysql: '#9bab3a', redis: '#e07070' },
         },
         severity: { high: '#cc8b62' },
         verdict: {

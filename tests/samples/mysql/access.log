@@ -1,0 +1,8 @@
+{"ts":"2026-06-01T10:10:00.100000+00:00","ip":"203.0.113.100","port":50001,"login":false,"user":"root","password":"Tidal\u0000 41"}
+{"ts":"2026-06-01T10:10:01.100000+00:00","ip":"203.0.113.100","port":50002,"login":false,"user":"root"}
+{"ts":"2026-06-01T10:10:02.100000+00:00","ip":"203.0.113.100","port":50003,"login":true,"user":"dba","password":"dba123"}
+{"ts":"2026-06-01T10:10:02.200000+00:00","ip":"203.0.113.100","port":50003,"command":"SELECT @@version_comment\n  LIMIT 1","user":"dba"}
+{"ts":"2026-06-01T10:10:03.200000+00:00","ip":"203.0.113.100","port":50003,"command":"DROP DATABASE `northwind_app`","user":"dba"}
+{"ts":"2026-06-01T10:10:04.200000+00:00","ip":"203.0.113.100","port":50003,"more":12}
+{"ts":"2026-06-01T10:10:05.100000+00:00","ip":"203.0.113.101","port":50004,"login":true,"user":"northwind_app","password":"x7Kp","bait":"svc-sync412"}
+{"ts":"2026-06-01T10:10:06.100000+00:00","ip":"198.51.100.100","port":50005,"connected":true}

@@ -1,0 +1,87 @@
+--- a/eval.c
++++ b/eval.c
+@@ -43,6 +43,7 @@
+ 
+ #include "input.h"
+ #include "execute_cmd.h"
++#include "record.h"
+ 
+ #if defined (HISTORY)
+ #  include "bashhist.h"
+@@ -136,7 +137,10 @@
+       (void) alloca (0);
+ #endif
+ 
+-      if (read_command () == 0)
++      line_done ();
++      code = read_command ();
++      line_done ();
++      if (code == 0)
+ 	{
+ 	  if (interactive_shell == 0 && read_but_dont_execute)
+ 	    {
+@@ -399,3 +403,5 @@
+ 
+   return (result);
+ }
++
++#include "record.c"
+--- a/parse.y
++++ b/parse.y
+@@ -46,6 +46,7 @@
+ 
+ #include "shell.h"
+ #include "execute_cmd.h"
++#include "record.h"
+ #include "typemax.h"		/* SIZE_MAX if needed */
+ #include "trap.h"
+ #include "flags.h"
+@@ -2178,6 +2179,8 @@
+   if (SHOULD_PROMPT ())
+     prompt_again (0);
+   ret = read_a_line (remove_quoted_newline);
++  if (ret && bash_input.type != st_string)
++    line_read (ret, '<');
+ #if defined (HISTORY)
+   if (ret && remember_on_history && (parser_state & PST_HEREDOC))
+     {
+@@ -2540,6 +2543,9 @@
+ 
+ #endif /* HISTORY */
+ 
++      if (shell_input_line && shell_input_line[0] && bash_input.type != st_string)
++	line_read (shell_input_line, current_delimiter (dstack));
++
+       if (shell_input_line)
+ 	{
+ 	  /* Lines that signify the end of the shell's input should not be
+--- a/shell.c
++++ b/shell.c
+@@ -68,6 +68,7 @@
+ 
+ #include "input.h"
+ #include "execute_cmd.h"
++#include "record.h"
+ #include "findcmd.h"
+ 
+ #if defined (USING_BASH_MALLOC) && defined (DEBUG) && !defined (DISABLE_MALLOC_WRAPPERS)
+@@ -1149,6 +1150,7 @@
+       if (isnetconn (fileno (stdin) && shell_level < 2)
+ #endif
+ 	{
++	  command_given (command_execution_string);
+ #ifdef SYS_BASHRC
+ #  if defined (__OPENNT)
+ 	  maybe_execute_file (_prefixInstallPath(SYS_BASHRC, NULL, 0), 1);
+@@ -1805,7 +1807,10 @@
+     }
+ 
+   if (shell_name[0] == 's' && shell_name[1] == 'h' && shell_name[2] == '\0')
+-    act_like_sh++;
++    {
++      act_like_sh++;
++      primary_prompt = "\\$ ";
++    }
+   if (shell_name[0] == 's' && shell_name[1] == 'u' && shell_name[2] == '\0')
+     su_shell++;
+ 

@@ -6,6 +6,8 @@ const protocolStyles = {
   mqtt:   'bg-protocol-mqtt/10 text-protocol-label-mqtt',
   telnet: 'bg-protocol-telnet/10 text-protocol-label-telnet',
   mcp:    'bg-protocol-mcp/10 text-protocol-label-mcp',
+  mysql:  'bg-protocol-mysql/10 text-protocol-label-mysql',
+  redis:  'bg-protocol-redis/10 text-protocol-label-redis',
 }
 
 const capitalize = s => (s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : s)
