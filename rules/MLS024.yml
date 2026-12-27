@@ -5,6 +5,7 @@ description: >
   CVE-2025-55182 (React2Shell) reaches unsafe deserialization in React Server
   Components and Next.js. Covers scanners that only check for the flaw as well
   as full payloads.
+category: [cve-2025-55182]
 severity: high
 enabled: true
 schedule: "*/1 * * * *"

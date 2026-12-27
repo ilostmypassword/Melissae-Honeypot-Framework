@@ -1,0 +1,21 @@
+id: MLS042
+name: Search for a sandbox or a honeypot
+description: >
+  A command checks whether the machine is virtual, a container or a
+  honeypot. The visitor is careful: a bot that stops here did not get the
+  answer it wanted.
+category: [ssh, telnet, cve-2026-24061, cve-2021-41773, cve-2025-55182]
+severity: medium
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  (protocol:ssh OR protocol:telnet OR protocol:http) AND kind:command AND
+  (action:systemd-detect-virt OR action:virt-what OR action:dmidecode OR action:/sys/class/dmi OR action:.dockerenv
+   OR action:docker.sock OR action:/proc/1/cgroup OR action:/proc/1/sched OR action:/proc/self/cgroup
+   OR action:cowrie OR action:kippo OR action:honeypot)
+group_by: ip
+threshold: 1
+score: 35
+tags: [post-compromise, defense-evasion, discovery]
+mitre: [T1497.001, T1082]

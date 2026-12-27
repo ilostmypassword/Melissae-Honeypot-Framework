@@ -1,0 +1,27 @@
+id: MLS048
+name: Command injection in a web request
+description: >
+  Web request carrying a system command or the PHP function that runs one,
+  in its address or its body: the way botnets exploit routers, cameras and
+  web applications (download with wget or curl, then run from /tmp). The CVE
+  decoys, which run the command, have their own rules (MLS018, MLS025).
+category: [http, cve-2021-41773, cve-2025-55182, mcp]
+severity: high
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  protocol:http AND NOT kind:command AND NOT cve:CVE-2021 AND
+  (path:wget OR path:curl%20 OR path:curl+ OR path:busybox OR path:/bin/sh OR path:%2fbin%2fsh
+   OR path:/bin/bash OR path:cd%20/tmp OR path:cd+/tmp OR path:%2ftmp%2f OR path:chmod
+   OR path:${ifs} OR path:/dev/tcp OR path:base64_decode OR path:shell_exec OR path:passthru
+   OR path:invokefunction OR path:allow_url_include OR path:"system(" OR path:system%28 OR body:wget
+   OR body:curl%20 OR body:curl+ OR body:busybox OR body:/bin/sh OR body:%2fbin%2fsh
+   OR body:/bin/bash OR body:cd%20/tmp OR body:cd+/tmp OR body:%2ftmp%2f OR body:chmod
+   OR body:${ifs} OR body:/dev/tcp OR body:base64_decode OR body:shell_exec OR body:passthru
+   OR body:invokefunction OR body:allow_url_include OR body:"system(" OR body:system%28)
+group_by: ip
+threshold: 1
+score: 50
+tags: [exploitation, web-scanner, execution, iot-botnet]
+mitre: [T1190, T1059]

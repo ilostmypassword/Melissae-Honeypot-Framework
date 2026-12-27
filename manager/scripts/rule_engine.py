@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import re
 from collections import defaultdict
@@ -151,6 +152,11 @@ def _labels(value, max_len: int) -> List[str]:
     return [str(v)[:max_len] for v in values if isinstance(v, (str, int)) and str(v).strip()][:32]
 
 
+# The decoys that a rule watches, named as in "melissae-sensor.sh list". Only shown: the query decides
+def _categories(value) -> List[str]:
+    return list(dict.fromkeys(label.strip().lower() for label in _labels(value, 32)))
+
+
 def _rule_error(raw: Dict) -> Optional[str]:
     if not isinstance(raw.get("id"), str) or not _RULE_ID_RE.fullmatch(raw["id"]):
         return "missing or invalid id"
@@ -184,6 +190,7 @@ def _normalize_rule(raw, source: str) -> Dict:
         "id": rid,
         "name": str(raw.get("name") or rid)[:200],
         "description": str(raw.get("description") or "")[:2000],
+        "category": _categories(raw.get("category")),
         "severity": severity if severity in VALID_SEVERITIES else "medium",
         "enabled": parse_enabled(raw.get("enabled", True)),
         "schedule": str(raw.get("schedule", DEFAULT_SCHEDULE))[:200],
@@ -241,6 +248,17 @@ def load_rules(rules_dir: str = RULES_DIR) -> List[Dict]:
         if rule["error"]:
             print(f"[rule_engine] {rule['source_file']} skipped: {rule['error']}")
     return [rule for rule in rules if not rule["error"]]
+
+
+# What a rule adds to the score of an address: its own score, then 5 points each time its
+# number of alerts doubles. The low and medium rules mostly see scans: volume alone must not
+# make them look like a break-in
+MAX_VOLUME_BONUS = {"low": 15.0, "medium": 15.0}
+
+
+def contribution(score: int, count: int, severity: str) -> float:
+    bonus = 5.0 * math.log2(max(1, int(count)))
+    return float(score) + min(bonus, MAX_VOLUME_BONUS.get(str(severity).lower(), math.inf))
 
 
 def _alert_id(rule_id: str, log_id: str) -> str:

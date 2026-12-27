@@ -46,11 +46,19 @@ _FIELD_TERM_RE = re.compile(r'^([A-Za-z_][\w-]*):(.*)$', re.DOTALL)
 _KNOWN_FIELDS = set(_FIELD_GETTERS) | {"hour"}
 
 
-def _split_field_term(term: str) -> Optional[Tuple[str, str]]:
+# field:value looks for the value anywhere in the field, field:=value for the whole field
+def _split_value(raw: str) -> Tuple[str, bool]:
+    exact = raw.startswith("=")
+    return _unquote(raw[1:] if exact else raw), exact
+
+
+# Asked again for every event that a rule reads
+@lru_cache(maxsize=4096)
+def _split_field_term(term: str) -> Optional[Tuple[str, str, bool]]:
     m = _FIELD_TERM_RE.match(term)
     if not m or m.group(1).lower() not in _KNOWN_FIELDS:
         return None
-    return m.group(1).lower(), _unquote(m.group(2))
+    return (m.group(1).lower(), *_split_value(m.group(2)))
 
 
 def _is_full_ip(value: str) -> bool:
@@ -75,7 +83,7 @@ def _match_simple_term(log: Dict, term: str) -> bool:
 
     fv = _split_field_term(term)
     if fv:
-        field, value = fv
+        field, value, exact = fv
         if not value:
             return False
         if field == "hour":
@@ -83,7 +91,7 @@ def _match_simple_term(log: Dict, term: str) -> bool:
         value = value.lower()
         actual = _FIELD_GETTERS[field](log)
         actual = "" if actual is None else str(actual).lower()
-        if field == "ip" and _is_full_ip(value):
+        if exact or (field == "ip" and _is_full_ip(value)):
             return actual == value
         return value in actual
 
@@ -135,8 +143,8 @@ def _tokenize(query: str) -> List[str]:
         j = i
         while j < n and not query[j].isspace() and query[j] not in '():"':
             j += 1
-        if j > i and query.startswith(':"', j):
-            close = query.find('"', j + 2)
+        if j > i and query.startswith((':"', ':="'), j):
+            close = query.find('"', query.index('"', j) + 1)
             if close != -1:
                 end = close + 1
         elif ch == '"':
@@ -293,7 +301,7 @@ def query_notice(query: str) -> Optional[str]:
         field = m.group(1)[:40]
         if field.lower() not in _KNOWN_FIELDS:
             return f"'{field}' is not a field: '{term[:80]}' is searched as plain text"
-        if not _unquote(m.group(2)):
+        if not _split_value(m.group(2))[0]:
             return f"'{field}:' has no value: it matches nothing"
     return None
 
@@ -307,14 +315,19 @@ _MONGO_FIELDS = {
 }
 
 
-def _contains(field: str, value: str) -> Dict:
-    return {field: {"$regex": re.escape(value), "$options": "i"}}
+# \z and not $, which also accepts a line break at the end
+def _pattern(value: str, exact: bool) -> str:
+    return rf"\A{re.escape(value)}\z" if exact else re.escape(value)
 
 
-def _numeric_contains(value: str, field: str = "port") -> Dict:
+def _contains(field: str, value: str, exact: bool = False) -> Dict:
+    return {field: {"$regex": _pattern(value, exact), "$options": "i"}}
+
+
+def _numeric_contains(value: str, field: str = "port", exact: bool = False) -> Dict:
     return {"$expr": {"$regexMatch": {
         "input": {"$toString": {"$ifNull": [f"${field}", ""]}},
-        "regex": re.escape(value), "options": "i",
+        "regex": _pattern(value, exact), "options": "i",
     }}}
 
 
@@ -324,7 +337,7 @@ def _term_to_mongo(term: str) -> Dict:
         return _MATCH_NOTHING
     fv = _split_field_term(term)
     if fv:
-        field, value = fv
+        field, value, exact = fv
         if not value:
             return _MATCH_NOTHING
         if field == "hour":
@@ -333,13 +346,11 @@ def _term_to_mongo(term: str) -> Dict:
                 return _MATCH_NOTHING
             return {"hour": {"$regex": f"^{re.escape(hour)}(:|$)", "$options": "i"}}
         if field in _NUMERIC_FIELDS:
-            return _numeric_contains(value, field)
+            return _numeric_contains(value, field, exact)
         target = _MONGO_FIELDS.get(field)
         if target is None:
             return _MATCH_NOTHING
-        if field == "ip" and _is_full_ip(value):
-            return {"ip": {"$regex": f"^{re.escape(value)}$", "$options": "i"}}
-        return _contains(target, value)
+        return _contains(target, value, exact or (field == "ip" and _is_full_ip(value)))
     needle = _unquote(term)
     if not needle:
         return _MATCH_NOTHING

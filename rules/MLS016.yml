@@ -5,6 +5,7 @@ description: >
   in Apache HTTP Server 2.4.49 (".%2e", CVE-2021-41773) or 2.4.50
   ("%%32%65", CVE-2021-42013). Mass-scanned by botnets looking for file
   disclosure and CGI command execution.
+category: [cve-2021-41773]
 severity: high
 enabled: true
 schedule: "*/1 * * * *"

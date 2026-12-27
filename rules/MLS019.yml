@@ -6,14 +6,15 @@ description: >
   "artx5v" staging folder, or the framework name in a command, an HTTP path
   or a username (Google GTIG, CrowdStrike). Direct evidence that an ARTEX
   agent drives the session.
+category: [ssh, ftp, http, mqtt, telnet, cve-2026-24061, cve-2021-41773, cve-2025-55182, mcp, mysql, redis]
 severity: critical
 enabled: true
 schedule: "*/1 * * * *"
 lookback: 1m
 mql: >
   (kind:command AND (action:artex OR action:artx5v))
-  OR (protocol:http AND (path:artex OR user-agent:artex))
-  OR user:artex
+  OR path:artex OR path:artx5v OR user-agent:artex OR user:artex
+  OR (protocol:ftp AND (action:artex OR action:artx5v))
 group_by: ip
 threshold: 1
 score: 85

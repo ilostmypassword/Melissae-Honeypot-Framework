@@ -1,0 +1,24 @@
+id: MLS046
+name: Web path traversal or local file read
+description: >
+  Web request that tries to leave the folder of the site or to make it read
+  a local file: "../" in every spelling, /etc/passwd, php:// or file://
+  wrappers, in the address or the body (file inclusion, XXE). The two Apache
+  flaws of 2021 have their own rules (MLS016, MLS017).
+category: [http, cve-2021-41773, cve-2025-55182, mcp]
+severity: medium
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  protocol:http AND NOT kind:command AND NOT cve:CVE-2021 AND
+  (path:../ OR path:..%2f OR path:..\ OR path:..%5c OR path:%2e%2e OR path:/etc/passwd
+   OR path:%2fetc%2fpasswd OR path:/etc/shadow OR path:/proc/self OR path:win.ini OR path:php://
+   OR path:php%3a%2f%2f OR path:file:// OR path:file%3a%2f%2f OR body:../ OR body:..%2f
+   OR body:/etc/passwd OR body:%2fetc%2fpasswd OR body:win.ini OR body:php:// OR body:php%3a%2f%2f
+   OR body:file:// OR body:file%3a%2f%2f)
+group_by: ip
+threshold: 1
+score: 35
+tags: [exploitation, web-scanner, path-traversal]
+mitre: [T1190, T1083]

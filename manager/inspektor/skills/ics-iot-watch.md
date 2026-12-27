@@ -9,7 +9,8 @@ Telnet botnets, "any ICS tampering", "who wrote to the PLC", "MQTT abuse".
    exists and which sensors carry it. No events on these protocols means the
    sensors are quiet there; say so.
 2. Call `get_recent_alerts` and keep the relevant rules: MLS007 (Modbus write),
-   MLS014 (MQTT publish / wildcard subscribe), MLS001 / MLS011 / MLS013 (Telnet).
+   MLS049 (Modbus read or identification), MLS014 (MQTT publish / wildcard
+   subscribe), MLS001 / MLS011 / MLS013 (Telnet), MLS043 (IoT botnet loader).
 3. For the protocol of interest, call `search_logs` with `field: protocol` and
    the protocol name. Read the `action` text yourself:
    * Modbus: write functions are tampering; reads are reconnaissance.

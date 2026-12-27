@@ -1,13 +1,18 @@
 id: MLS003
 name: Malicious FTP file activity
 description: >
-  Upload, download or destructive command (DELETE, RMDIR) on the FTP
-  honeypot. Indicates hands-on activity post-authentication.
+  File uploaded, downloaded, renamed or deleted, folder created or removed,
+  or SITE command on the FTP honeypot, refused attempts included. Listing a
+  folder is left out: the login itself already raises MLS004.
+category: [ftp]
 severity: critical
 enabled: true
 schedule: "*/1 * * * *"
 lookback: 1m
-mql: 'protocol:ftp AND (action:LIST OR action:PUT OR action:GET OR action:DELETE OR action:RMDIR)'
+mql: >
+  protocol:ftp AND
+  (action:"PUT " OR action:"GET " OR action:"DELETE " OR action:"RENAME " OR action:"MKDIR "
+   OR action:"RMDIR " OR action:"SITE ")
 group_by: ip
 threshold: 1
 score: 70

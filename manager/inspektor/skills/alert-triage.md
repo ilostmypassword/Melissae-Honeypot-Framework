@@ -13,8 +13,9 @@ last hour", "explain MLS009 hits").
 3. For the noteworthy IPs only, drill in one batch: `get_threat` for cumulative
    score/verdict/other rules, and `get_killchain` if the operator wants the
    underlying actions.
-4. Separate signal from noise: low-severity scans (MLS005/MLS006/MLS012) are
-   background; prioritize critical rules (successful logins, post-exploitation,
+4. Separate signal from noise: scans (MLS005/MLS006/MLS012/MLS026/MLS049) are
+   background; web attack attempts (MLS023/MLS045/MLS046/MLS047/MLS048) are often
+   sent blindly to every address; prioritize critical rules (successful logins, post-exploitation,
    CVE) and high-impact ones (ICS writes MLS007, MQTT tampering MLS014).
    Brute-force rules (MLS002/MLS008/MLS013) matter mainly when the same IP also
    fired a success rule: that sequence means the attacker got in.

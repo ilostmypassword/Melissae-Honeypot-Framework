@@ -7,14 +7,15 @@ description: >
   Autonomous pentest agents use them to prove a blind injection or a remote
   command execution, and to send data out. On a honeypot, no legitimate
   traffic contains them.
+category: [ssh, ftp, http, mqtt, telnet, cve-2026-24061, cve-2021-41773, cve-2025-55182, mcp, mysql, redis]
 severity: high
 enabled: true
 schedule: "*/1 * * * *"
 lookback: 1m
 mql: >
-  webhook.site OR interact.sh OR oast.pro OR oast.live OR oast.site OR oast.online
-  OR oast.fun OR oast.me OR oastify.com OR burpcollaborator.net OR dnslog.cn
-  OR ceye.io OR requestbin OR pipedream.net OR canarytokens.com
+  webhook.site OR .interact.sh OR interactsh OR .oast. OR oastify.com OR burpcollaborator.net
+  OR dnslog.cn OR .ceye.io OR requestbin OR requestcatcher.com OR beeceptor.com OR pipedream.net
+  OR canarytokens.com
 group_by: ip
 threshold: 1
 score: 50

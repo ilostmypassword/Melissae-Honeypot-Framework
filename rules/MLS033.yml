@@ -3,6 +3,7 @@ name: Database brute-force
 description: >
   Repeated login failures on the MySQL or Redis honeypot from the same IP.
   The usernames and passwords tried are in the logs.
+category: [mysql, redis]
 severity: high
 enabled: true
 schedule: "*/1 * * * *"

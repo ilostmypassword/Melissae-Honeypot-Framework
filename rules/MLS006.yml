@@ -1,8 +1,11 @@
 id: MLS006
 name: HTTP probing of sensitive paths
 description: >
-  Requests targeting admin panels, secrets, version-control or
-  framework consoles (/wp-admin, /.git, /.env, /actuator, /phpmyadmin).
+  Requests for admin panels, secrets, version control, backups or framework
+  consoles (/wp-admin, /.git, /.env, /actuator, /phpmyadmin), or for the
+  address of a product known for its flaws: routers and cameras, VPN
+  gateways, PHPUnit, Solr, Docker, Exchange...
+category: [http, cve-2021-41773, cve-2025-55182, mcp]
 severity: medium
 enabled: true
 schedule: "*/3 * * * *"
@@ -12,7 +15,20 @@ mql: >
   (path:/wp-admin OR path:/wp-login OR path:/phpmyadmin OR path:/.git
    OR path:/.env OR path:/admin OR path:/shell OR path:/cgi-bin
    OR path:/xmlrpc OR path:/console OR path:/manager OR path:/actuator
-   OR path:/.aws OR path:/.ssh OR path:/passwd OR path:/backup)
+   OR path:/.aws OR path:/.ssh OR path:/passwd OR path:/backup
+   OR path:/.svn OR path:/.hg OR path:/.htpasswd OR path:/.ds_store OR path:/.vscode OR path:/.docker
+   OR path:/.kube OR path:/.npmrc OR path:/wp-config OR path:/phpinfo OR path:/info.php
+   OR path:/server-status OR path:/telescope OR path:/adminer OR path:/swagger OR path:/config.json
+   OR path:/credentials OR path:/secrets OR path:docker-compose OR path:.sql OR path:.bak OR path:.pem
+   OR path:/boaform/ OR path:/gponform OR path:/hnap1 OR path:/setup.cgi
+   OR path:/sdk/weblanguage OR path:/device.rsp OR path:/ctrlt/deviceupgrade OR path:/picsdesc.xml
+   OR path:/wanipcn.xml OR path:/goform/ OR path:/remote/login OR path:/remote/fgt_lang
+   OR path:/dana-na/ OR path:/vpns/ OR path:/+cscoe+/ OR path:/global-protect
+   OR path:eval-stdin.php OR path:/_ignition/ OR path:/solr/ OR path:/druid/
+   OR path:/containers/json OR path:/containers/create OR path:/ws/v1/cluster OR path:/mgmt/tm/
+   OR path:/owa/ OR path:/autodiscover OR path:/ecp/ OR path:/geoserver OR path:/nacos
+   OR path:/developmentserver OR path:/jenkins OR path:/hudson OR path:/invoker/ OR path:/jolokia
+   OR path:/wls-wsat)
 group_by: ip
 threshold: 3
 score: 15

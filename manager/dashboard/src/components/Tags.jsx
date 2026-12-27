@@ -26,6 +26,35 @@ export function ProtocolTag({ protocol }) {
   )
 }
 
+// A CVE decoy takes the colour of the protocol it speaks
+const decoyProtocols = { 'cve-2026-24061': 'telnet', 'cve-2021-41773': 'http', 'cve-2025-55182': 'http' }
+
+// The decoys that a rule watches: beyond max, the others are counted and named on hover
+export function DecoyTags({ decoys, first, max = Infinity }) {
+  const list = Array.isArray(decoys) ? decoys : []
+  const all = list.includes(first) ? [first, ...list.filter(d => d !== first)] : list
+  if (all.length === 0) return <span className="text-[11px] text-text-muted">—</span>
+  const names = all.map(d => d.toUpperCase())
+  const hidden = all.length - max
+  return (
+    <span className="flex flex-wrap items-center gap-1 min-w-0" title={names.join(', ')}>
+      {all.slice(0, max).map((d, i) => (
+        <span
+          key={d}
+          className={`max-w-full truncate px-2 py-0.5 rounded-md text-[11px] font-medium ${
+            protocolStyles[decoyProtocols[d] || d] || 'bg-surface-tertiary text-text-secondary'
+          }`}
+        >
+          {names[i]}
+        </span>
+      ))}
+      {hidden > 0 && (
+        <span className="text-[11px] text-text-muted" aria-label={`and ${names.slice(max).join(', ')}`}>+{hidden}</span>
+      )}
+    </span>
+  )
+}
+
 const verdictStyles = {
   benign:     'bg-verdict-benign/10 text-verdict-benign',
   suspicious: 'bg-verdict-suspicious/10 text-verdict-suspicious',

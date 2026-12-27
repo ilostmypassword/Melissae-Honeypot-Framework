@@ -1,15 +1,19 @@
 id: MLS011
 name: Successful Telnet login
 description: >
-  Telnet is a deprecated protocol; any successful login is treated as
-  malicious.
+  An attacker authenticated successfully against a Telnet honeypot. The root
+  login of the CVE-2026-24061 decoy is left out: no password was needed, and
+  MLS001 reports it.
+category: [telnet, cve-2026-24061]
 severity: critical
 enabled: true
 schedule: "*/1 * * * *"
 lookback: 1m
-mql: 'protocol:telnet AND action:successful AND NOT kind:command'
+mql: >
+  protocol:telnet AND action:"login successful" AND NOT kind:command
+  AND NOT (cve:CVE-2026-24061 AND action:"Root login")
 group_by: ip
 threshold: 1
-score: 60
+score: 70
 tags: [credential-access, iot-botnet]
 mitre: [T1078]

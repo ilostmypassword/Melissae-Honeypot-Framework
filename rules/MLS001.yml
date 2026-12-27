@@ -7,6 +7,7 @@ description: >
   the decoy, so a root login there is always the bypass; the commands run in
   that shell are flagged too. Failed password guesses on the same port are
   brute force and fall under MLS013, not under this rule.
+category: [cve-2026-24061]
 severity: critical
 enabled: true
 schedule: "*/1 * * * *"

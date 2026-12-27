@@ -1,0 +1,27 @@
+id: MLS047
+name: SQL injection probe
+description: >
+  Web request carrying the usual tests for a SQL injection: UNION SELECT, a
+  condition that is always true, a time delay, an error that shows data, in
+  the address, the body or the sign-in form, or the signature of sqlmap. The
+  steps towards command execution are in MLS023.
+category: [http, cve-2021-41773, cve-2025-55182, mcp]
+severity: medium
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  protocol:http AND NOT kind:command AND
+  (user-agent:sqlmap OR (path:union AND path:select) OR (body:union AND body:select)
+   OR path:information_schema OR path:extractvalue OR path:updatexml OR path:"benchmark("
+   OR path:benchmark%28 OR path:"sleep(" OR path:sleep%28 OR path:%27%20or%20 OR path:%27+or+
+   OR path:%20or%201=1 OR path:+or+1=1 OR body:information_schema OR body:extractvalue
+   OR body:updatexml OR body:"benchmark(" OR body:benchmark%28 OR body:"sleep(" OR body:sleep%28
+   OR body:%27%20or%20 OR body:%27+or+ OR body:%20or%201=1 OR body:+or+1=1
+   OR body:"' or " OR body:"or 1=1" OR user:"' or"
+   OR user:"'or'" OR user:"'or " OR user:1=1 OR user:"'--" OR user:"' --" OR user:"' #")
+group_by: ip
+threshold: 1
+score: 35
+tags: [exploitation, web-scanner, sql-injection]
+mitre: [T1190]

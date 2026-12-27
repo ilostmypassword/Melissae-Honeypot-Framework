@@ -1,6 +1,7 @@
 id: MLS004
 name: Successful FTP login
 description: An attacker authenticated successfully against the FTP honeypot.
+category: [ftp]
 severity: critical
 enabled: true
 schedule: "*/1 * * * *"

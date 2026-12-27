@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import json
-import math
 import os
 import re
 import subprocess
@@ -25,7 +24,7 @@ import migrations
 import trusted_ips
 from melissae_config import int_setting, mongo_uri, setting, single_run
 
-from rule_engine import run_due_rules
+from rule_engine import contribution, run_due_rules
 
 MONGO_URI = mongo_uri()
 DB_NAME = os.getenv("MONGO_DB", "melissae")
@@ -213,9 +212,9 @@ def _aggregate_alerts_by_ip(db) -> Dict[str, Dict]:
         {"$match": {"created_at": {"$gte": cutoff}, "ip": {"$ne": None}}},
         {"$group": {
             "_id": {"ip": "$ip", "rule_id": "$rule_id"},
-            "name": {"$first": "$rule_name"},
-            "score": {"$first": "$score"},
-            "severity": {"$first": "$severity"},
+            # The most recent alert: the score of a rule may change with a version
+            "latest": {"$max": {"at": "$created_at", "score": "$score", "severity": "$severity",
+                                "name": "$rule_name"}},
             "count": {"$sum": 1},
             "first_seen": {"$min": "$created_at"},
             "last_seen": {"$max": "$created_at"},
@@ -237,6 +236,7 @@ def _aggregate_alerts_by_ip(db) -> Dict[str, Dict]:
         bucket["sensors"].update(a for a in (row.get("sensors") or []) if a)
         bucket["tags"].update(_flatten(row.get("tags")))
         bucket["mitre"].update(_flatten(row.get("mitre")))
+        latest = row.get("latest") or {}
         first = _parse_iso(row.get("first_seen"))
         last = _parse_iso(row.get("last_seen"))
         if first and (bucket["first_seen"] is None or first < bucket["first_seen"]):
@@ -244,9 +244,9 @@ def _aggregate_alerts_by_ip(db) -> Dict[str, Dict]:
         if last and (bucket["last_seen"] is None or last > bucket["last_seen"]):
             bucket["last_seen"] = last
         bucket["rules"][rid] = {
-            "name": row.get("name", rid) if row.get("name") is not None else rid,
-            "score": int(row.get("score") or 0),
-            "severity": row.get("severity", "medium") or "medium",
+            "name": latest["name"] if latest.get("name") is not None else rid,
+            "score": int(latest.get("score") or 0),
+            "severity": latest.get("severity") or "medium",
             "count": count,
             "last_seen": _format_utc_iso(last) if last else None,
         }
@@ -281,13 +281,8 @@ def _protocols_from_stats(stats: Dict[str, Dict]) -> Dict[str, List[str]]:
             for ip, doc in stats.items()}
 
 
-def _rule_contribution(score: int, count: int) -> float:
-    count = max(1, int(count))
-    return float(score) + 5.0 * math.log2(count)
-
-
 def _base_score(bucket: Dict) -> int:
-    raw_score = sum(_rule_contribution(r["score"], r["count"])
+    raw_score = sum(contribution(r["score"], r["count"], r["severity"])
                     for r in bucket["rules"].values())
     return int(round(min(100.0, max(0.0, raw_score))))
 

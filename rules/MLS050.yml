@@ -1,0 +1,22 @@
+id: MLS050
+name: MCP tool used against its server
+description: >
+  A call to a tool of the MCP honeypot goes further than its purpose: a path
+  outside the folder it serves, a system file, a key or a secrets file, or a
+  query that writes to the database or attaches another one. The answers are
+  fictitious and nothing is run on the sensor.
+category: [mcp]
+severity: critical
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  protocol:mcp AND kind:command AND
+  (action:../ OR action:..\ OR action:/etc/ OR action:/proc/ OR action:/root OR action:/home/ OR action:.ssh
+   OR action:id_rsa OR action:id_ed25519 OR action:.env OR action:.aws OR action:"drop table" OR action:"delete from"
+   OR action:"insert into" OR action:"attach database" OR action:load_extension OR action:writefile OR action:readfile)
+group_by: ip
+threshold: 1
+score: 70
+tags: [mcp, exploitation, credential-access]
+mitre: [T1190, T1083, T1552]

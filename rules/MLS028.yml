@@ -6,6 +6,7 @@ description: >
   lure file. Nobody can guess it: the attacker read it there,
   or got it from someone who did. An address that never read it is the second
   step of the same operation.
+category: [ssh, ftp, http, telnet, cve-2026-24061, mysql, redis]
 severity: critical
 enabled: true
 schedule: "*/1 * * * *"

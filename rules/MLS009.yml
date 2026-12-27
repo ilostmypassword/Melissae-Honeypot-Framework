@@ -1,20 +1,24 @@
 id: MLS009
 name: Post-compromise SSH command
 description: >
-  Reconnaissance or fetcher-style command observed in an SSH session
-  (wget, curl, chmod +x, /etc/passwd, base64, ...). Strong indicator of
-  hands-on-keyboard activity after a successful login.
+  Reconnaissance or download command run in an SSH session (wget, curl, tftp,
+  chmod, uname, /etc/passwd, /proc/cpuinfo, id...), by hand or by a bot. Same
+  list as MLS015 for Telnet. What comes next has its own rules: persistence
+  (MLS040), traces erased (MLS041), secrets (MLS044).
+category: [ssh]
 severity: critical
 enabled: true
 schedule: "*/1 * * * *"
 lookback: 1m
 mql: >
   protocol:ssh AND kind:command AND
-  (action:wget OR action:curl OR action:chmod OR action:/etc/passwd
-   OR action:/etc/shadow OR action:base64 OR action:nmap OR action:useradd
-   OR action:ssh-keygen OR action:crontab OR action:whoami OR action:id)
+  (action:wget OR action:curl OR action:tftp OR action:ftpget OR action:busybox OR action:"scp -"
+   OR action:chmod OR action:base64 OR action:nmap OR action:/etc/passwd OR action:/etc/shadow
+   OR action:/proc/cpuinfo OR action:/proc/meminfo OR action:uname OR action:lscpu OR action:nproc
+   OR action:ifconfig OR action:"ip addr" OR action:="ip a" OR action:netstat OR action:"ps -" OR action:"ps aux"
+   OR action:whoami OR action:=id OR action:"id;" OR action:"; id" OR action:";id" OR action:"& id" OR action:"| id")
 group_by: ip
 threshold: 1
 score: 70
 tags: [post-compromise, recon, execution]
-mitre: [T1059, T1083]
+mitre: [T1059, T1083, T1105]

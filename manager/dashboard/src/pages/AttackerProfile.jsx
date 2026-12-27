@@ -367,7 +367,7 @@ function ScoreBreakdown({ rows, threat, campaign }) {
   const reasons = Array.isArray(threat.reasons) ? threat.reasons : []
   const mitre = threat.mitre || []
   const subtitle = rows.length > 0
-    ? `Rule score + 5·log₂(hits) per rule${boost ? ' + campaign boost' : ''}, capped at 100`
+    ? `Rule score + 5·log₂(hits) per rule (at most +15 for low and medium)${boost ? ' + campaign boost' : ''}, capped at 100`
     : boost ? 'No detection rule matched: the score comes from campaign membership' : 'No detection rule matched this address'
   const campaignId = campaign?.id ?? threat.campaign?.id
   return (

@@ -2,17 +2,19 @@ from datetime import timedelta
 
 import pytest
 
+import rule_engine
 import threatIntel
 from threatIntel import _campaign_links, _compute_threat, _format_utc_iso, _new_bucket
 
+RULES = {rule["id"]: rule for rule in rule_engine.load_rules()}
 IP = "203.0.113.10"
 PEER = "203.0.113.11"
 
 
-def bucket(*rules):
+def bucket(*rules, severity="high"):
     out = _new_bucket()
     for index, (score, count) in enumerate(rules):
-        out["rules"][f"R{index}"] = {"name": f"Rule {index}", "score": score, "severity": "medium",
+        out["rules"][f"R{index}"] = {"name": f"Rule {index}", "score": score, "severity": severity,
                                      "count": count, "last_seen": None}
         out["alert_count"] += count
     return out
@@ -48,6 +50,38 @@ def test_verdict_thresholds(score, verdict):
 ])
 def test_score_adds_rules_and_repetitions(rules, score):
     assert _compute_threat(IP, bucket(*rules))["protocol-score"] == score
+
+
+@pytest.mark.parametrize("severity, count, score", [
+    ("low", 1, 20), ("low", 4, 30), ("low", 8, 35), ("low", 9, 35), ("low", 10 ** 9, 35), ("medium", 8, 35),
+    ("medium", 10 ** 6, 35), ("Medium", 10 ** 6, 35), ("high", 16, 40), ("high", 1024, 70), ("critical", 16, 40),
+])
+def test_volume_adds_little_to_a_minor_rule(severity, count, score):
+    assert _compute_threat(IP, bucket((20, count), severity=severity))["protocol-score"] == score
+
+
+def test_a_large_scan_is_not_malicious():
+    rules = [(RULES[rule_id]["score"], 10 ** 5) for rule_id in ("MLS005", "MLS006")]
+    assert _compute_threat(IP, bucket(*rules, severity="medium"))["verdict"] == "suspicious"
+
+
+def test_a_new_score_replaces_the_old_one(db, now):
+    db["alerts"].insert_many([
+        alert(IP, 70, now, severity="critical", rule_name="New name"),
+        *(alert(IP, 60, now - timedelta(minutes=n), rule_name="Old name") for n in range(1, 4)),
+    ])
+    rule, = threats(db)[IP]["rules"]
+    assert (rule["name"], rule["score"], rule["severity"], rule["count"]) == ("New name", 70, "critical", 4)
+
+
+def test_the_profile_explains_the_score(client, db, now):
+    db["alerts"].insert_many(
+        [alert(IP, 5, now - timedelta(seconds=n), severity="low") for n in range(40)]
+        + [alert(IP, 35, now - timedelta(seconds=n), rule="R2") for n in range(3)])
+    base = threats(db)[IP]["base-score"]
+    rows = client.get(f"/api/attackers/{IP}").get_json()["score_breakdown"]
+    assert {row["id"]: row["contribution"] for row in rows} == {"R1": 20.0, "R2": 42.9}
+    assert base == 63
 
 
 @pytest.mark.parametrize("peer_score, cohesion, boost", [

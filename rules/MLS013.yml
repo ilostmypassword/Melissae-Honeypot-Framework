@@ -3,6 +3,7 @@ name: Telnet brute-force attempt
 description: >
   Multiple Telnet login failures from the same IP within a short window.
   Typical of IoT botnets (Mirai-style) cycling through default credentials.
+category: [telnet, cve-2026-24061]
 severity: high
 enabled: true
 schedule: "*/1 * * * *"

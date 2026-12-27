@@ -3,6 +3,7 @@ name: Web login brute-force
 description: >
   Repeated sign-in attempts on the web honeypot, which refuses every account.
   The usernames and passwords tried are in the logs.
+category: [http]
 severity: medium
 enabled: true
 schedule: "*/1 * * * *"

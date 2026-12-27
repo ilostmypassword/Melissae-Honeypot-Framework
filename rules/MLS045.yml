@@ -1,0 +1,20 @@
+id: MLS045
+name: Log4Shell attempt (JNDI injection)
+description: >
+  A field sent by the visitor (address, user agent, body, username...) holds
+  a JNDI lookup, plain or hidden with nested lookups: CVE-2021-44228 in
+  Log4j. Sent blindly to every service that may write it to a log, so it
+  says nothing about the version of the target.
+category: [ssh, ftp, http, mqtt, telnet, cve-2026-24061, cve-2021-41773, cve-2025-55182, mcp, mysql, redis]
+severity: high
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  "jndi:" OR "jndi%3a" OR "${lower:" OR "${upper:" OR "${::-" OR "%24%7blower%3a" OR "%24%7bupper%3a"
+  OR "%24%7b%3a%3a-"
+group_by: ip
+threshold: 1
+score: 50
+tags: [exploitation, cve, log4shell]
+mitre: [T1190]

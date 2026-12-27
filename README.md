@@ -38,7 +38,7 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 - **Leaked secrets** : The web decoy leaves one believable secrets file behind (`.env`, `.git`, a Docker Compose file, an MCP or SFTP configuration, a script). The accounts inside work on SSH, Telnet, MySQL and Redis, which gives the reader away.
 
 **Detect**
-- **Scoring** : 37 YAML rules rate each IP from 0 to 100 (benign · suspicious · malicious).
+- **Scoring** : 52 YAML rules, each tied to its decoys, rate each IP from 0 to 100 (benign · suspicious · malicious).
 - **Campaigns** : Links IPs that share a payload, a dropped file, a script, a toolkit or a credential list, and explains why.
 - **Notifications** : Sends grouped alerts and sensor outages to Discord, Slack or any JSON endpoint.
 - **Trusted IPs** : Your own scanners raise no alert and get no score.

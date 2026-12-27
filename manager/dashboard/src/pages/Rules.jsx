@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { fetchRules } from '../api'
-import { SeverityTag } from '../components/Tags'
+import { DecoyTags, SeverityTag } from '../components/Tags'
 import LoadError from '../components/LoadError'
 import PageTabs from '../components/PageTabs'
 import { ALERT_TABS } from './Alerts'
@@ -11,7 +11,7 @@ const REFRESH_INTERVAL = 30_000
 const isActive = rule => rule.enabled && !rule.error
 const SEVERITIES = ['critical', 'high', 'medium', 'low']
 // Trigger and last-run columns only show on wide screens
-const COLS = 'md:grid-cols-[72px_1fr_96px_56px_20px] xl:grid-cols-[80px_1fr_100px_64px_100px_180px_20px]'
+const COLS = 'md:grid-cols-[72px_1fr_150px_80px_48px_20px] xl:grid-cols-[72px_1fr_170px_88px_56px_72px_170px_20px]'
 
 
 
@@ -24,6 +24,7 @@ export default function Rules() {
   const retry = () => setAttempt(n => n + 1)
   const [query, setQuery] = useState('')
   const [severity, setSeverity] = useState('')
+  const [category, setCategory] = useState('')
   const [showDisabled, setShowDisabled] = useState(true)
   const [expanded, setExpanded] = useState(null)
 
@@ -46,17 +47,20 @@ export default function Rules() {
     return () => { cancelled = true; stop() }
   }, [attempt])
 
+  const categories = useMemo(() => [...new Set(rules.flatMap(r => r.category || []))].sort(), [rules])
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     return rules.filter(r => {
       if (!showDisabled && !r.enabled && !r.error) return false
       if (severity && (r.severity || '').toLowerCase() !== severity) return false
+      if (category && !r.category?.includes(category)) return false
       if (!q) return true
-      const haystack = [r.id, r.name, r.description, r.mql, r.source_file, r.error, ...(r.tags || []), ...(r.mitre || [])]
+      const haystack = [r.id, r.name, r.description, r.mql, r.source_file, r.error, ...(r.category || []), ...(r.tags || []), ...(r.mitre || [])]
         .filter(Boolean).join(' ').toLowerCase()
       return haystack.includes(q)
     })
-  }, [rules, query, severity, showDisabled])
+  }, [rules, query, severity, category, showDisabled])
 
   if (loading) {
     return (
@@ -102,7 +106,7 @@ export default function Rules() {
           aria-label="Filter rules"
           value={query}
           onChange={e => setQuery(e.target.value)}
-          placeholder="Filter by id, name, MQL, tag or MITRE technique…"
+          placeholder="Filter by id, name, decoy, MQL, tag or MITRE technique…"
           className="flex-1 min-w-[220px] bg-surface-secondary border border-border rounded-lg px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none focus:border-border-light"
         />
         <div className="flex bg-surface-secondary rounded-lg border border-border p-0.5">
@@ -119,6 +123,15 @@ export default function Rules() {
             </button>
           ))}
         </div>
+        <select
+          value={category}
+          onChange={e => setCategory(e.target.value)}
+          className="px-2.5 py-1.5 bg-surface-secondary border border-border rounded-lg text-text-primary text-xs focus:border-border-light outline-none"
+          aria-label="Category"
+        >
+          <option value="">All categories</option>
+          {categories.map(c => <option key={c} value={c}>{c.toUpperCase()}</option>)}
+        </select>
         <label className="flex items-center gap-2 text-xs text-text-secondary cursor-pointer select-none">
           <input
             type="checkbox"
@@ -145,6 +158,7 @@ export default function Rules() {
           <div className={`hidden md:grid ${COLS} gap-4 px-4 py-2.5 border-b border-border text-[11px] font-medium text-text-muted`}>
             <span>ID</span>
             <span>Rule</span>
+            <span>Category</span>
             <span>Severity</span>
             <span className="text-right">Score</span>
             <span className="hidden xl:block">Trigger</span>
@@ -155,6 +169,7 @@ export default function Rules() {
             <RuleRow
               key={rule.source_file || rule.id}
               rule={rule}
+              category={category}
               open={expanded === rule.source_file}
               onToggle={() => setExpanded(expanded === rule.source_file ? null : rule.source_file)}
             />
@@ -165,7 +180,7 @@ export default function Rules() {
   )
 }
 
-function RuleRow({ rule, open, onToggle }) {
+function RuleRow({ rule, category, open, onToggle }) {
   const navigate = useNavigate()
   const disabled = !rule.enabled && !rule.error
 
@@ -176,7 +191,10 @@ function RuleRow({ rule, open, onToggle }) {
         aria-expanded={open}
         className={`w-full text-left grid grid-cols-[1fr_auto] ${COLS} gap-x-4 gap-y-1 items-center px-4 py-3 hover:bg-surface-hover/40 transition-colors`}
       >
-        <span className="font-mono text-xs text-accent-hover">{rule.id}</span>
+        <span className="flex flex-wrap items-center gap-2 min-w-0">
+          <span className="font-mono text-xs text-accent-hover">{rule.id}</span>
+          <span className="md:hidden min-w-0 max-w-full"><DecoyTags decoys={rule.category} first={category} max={1} /></span>
+        </span>
         <span className="min-w-0 order-first md:order-none col-span-2 md:col-span-1 flex items-center gap-2">
           <span className="text-sm text-text-primary truncate">{rule.name || rule.id}</span>
           {disabled && (
@@ -190,6 +208,7 @@ function RuleRow({ rule, open, onToggle }) {
             </span>
           )}
         </span>
+        <span className="hidden md:block min-w-0"><DecoyTags decoys={rule.category} first={category} max={1} /></span>
         <span className="justify-self-end md:justify-self-auto"><SeverityTag severity={rule.severity} /></span>
         <span className={`hidden md:block text-right text-sm tabular-nums text-text-primary`}>
           +{rule.score}
@@ -224,6 +243,11 @@ function RuleRow({ rule, open, onToggle }) {
             <pre className="bg-surface-tertiary border border-border rounded-lg px-3 py-2.5 text-xs font-mono text-text-primary whitespace-pre-wrap break-all">
               {String(rule.mql || '').trim()}
             </pre>
+          </div>
+
+          <div>
+            <p className="text-[11px] text-text-muted font-medium mb-1.5">Category (decoys watched)</p>
+            <DecoyTags decoys={rule.category} />
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-x-4 gap-y-3 text-xs">

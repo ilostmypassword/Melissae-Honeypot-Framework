@@ -1,9 +1,10 @@
 id: MLS035
 name: Redis data or settings changed
 description: >
-  A visitor of the open Redis honeypot wrote a key, ran a Lua script or
-  changed a setting. Scanners that only ask for PING or INFO are left out.
+  A visitor of the open Redis honeypot wrote or deleted a key, ran a Lua
+  script or changed a setting. Scanners that only ask for PING or INFO are left out.
   Often the first step of a takeover (MLS036).
+category: [redis]
 severity: high
 enabled: true
 schedule: "*/1 * * * *"
@@ -12,7 +13,8 @@ mql: >
   protocol:redis AND kind:command AND
   (action:"config set" OR action:"set " OR action:"append " OR action:"push "
    OR action:"add " OR action:"rename " OR action:"restore " OR action:"eval "
-   OR action:"evalsha " OR action:"script load" OR action:"function load")
+   OR action:"evalsha " OR action:"script load" OR action:"function load"
+   OR action:"setex " OR action:"setnx " OR action:"del " OR action:"unlink " OR action:"migrate ")
 group_by: ip
 threshold: 1
 score: 45

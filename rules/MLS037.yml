@@ -5,6 +5,7 @@ description: >
   Extortion campaigns drop every database, then create a table that asks for
   a payment. Redis miners also empty the server before they write their own
   keys.
+category: [mysql, redis]
 severity: critical
 enabled: true
 schedule: "*/1 * * * *"
@@ -12,7 +13,8 @@ lookback: 1m
 mql: >
   kind:command AND (
    (protocol:mysql AND (action:"drop database" OR action:"drop schema" OR action:"drop table" OR action:"truncate table"
-    OR action:bitcoin OR action:" btc" OR action:recover_your_data OR action:readme_to_recover))
+    OR action:"delete from " OR action:bitcoin OR action:" btc" OR action:recover_your_data
+    OR action:readme_to_recover OR action:.onion OR action:onionmail))
    OR (protocol:redis AND (action:flushall OR action:flushdb OR action:bitcoin OR action:" btc")))
 group_by: ip
 threshold: 1

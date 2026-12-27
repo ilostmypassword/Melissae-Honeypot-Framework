@@ -1,0 +1,25 @@
+id: MLS038
+name: Cryptominer activity
+description: >
+  A command or a dropped file names a cryptominer (XMRig, cpuminer,
+  Kinsing...) or a mining pool. The attacker wants the processor of the
+  server. Bots also look for the miners of their rivals to stop them, and
+  raise this rule too.
+category: [ssh, ftp, telnet, cve-2026-24061, cve-2021-41773, cve-2025-55182, mysql, redis]
+severity: critical
+enabled: true
+schedule: "*/1 * * * *"
+lookback: 1m
+mql: >
+  NOT protocol:mcp AND
+  ((kind:command AND
+    (action:xmrig OR action:xmr-stak OR action:stratum+tcp OR action:stratum+ssl OR action:minerd OR action:cpuminer
+     OR action:kinsing OR action:kdevtmpfsi OR action:moneroocean OR action:minexmr OR action:supportxmr
+     OR action:nanopool OR action:c3pool OR action:hashvault OR action:--donate-level))
+   OR (kind:file AND
+    (path:xmrig OR path:xmr-stak OR path:minerd OR path:cpuminer OR path:kinsing OR path:kdevtmpfsi)))
+group_by: ip
+threshold: 1
+score: 85
+tags: [post-compromise, resource-hijacking, malware]
+mitre: [T1496]

@@ -149,7 +149,8 @@ export default function Search() {
       {showHelp && (
         <div className="glass-card p-4 text-xs text-text-secondary space-y-2">
           <p>
-            <code className="text-accent">field:value</code> matches when the field contains the value (case-insensitive).
+            <code className="text-accent">field:value</code> matches when the field contains the value (case-insensitive),{' '}
+            <code className="text-accent">field:=value</code> when it is exactly the value.
             A bare word searches every field. Combine with <code className="text-accent">AND</code>, <code className="text-accent">OR</code>,{' '}
             <code className="text-accent">NOT</code> and parentheses; quote values with spaces.
           </p>
