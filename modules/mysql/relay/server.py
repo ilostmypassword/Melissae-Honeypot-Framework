@@ -6,7 +6,6 @@ import os
 import random
 import re
 import ssl
-import struct
 import time
 from pathlib import Path
 
