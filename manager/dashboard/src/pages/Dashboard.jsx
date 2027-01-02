@@ -168,7 +168,7 @@ export default function Dashboard() {
                 </div>
                 {hiddenAttackers > 0 && (
                   <Link to="/alerts?status=new" className="pt-2 border-t border-border/40 text-[11px] text-text-muted hover:text-accent-hover">
-                    +{formatNumber(hiddenAttackers)} more attacker{hiddenAttackers > 1 ? 's' : ''} in the queue
+                    {formatNumber(alertAttackers.length)} of {formatNumber(newAlerts.total)} attackers listed here, all of them in the queue
                   </Link>
                 )}
               </>

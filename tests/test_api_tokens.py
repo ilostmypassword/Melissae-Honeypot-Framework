@@ -139,9 +139,9 @@ def test_writes_are_refused(client, token, method, path):
     assert response.status_code == 405
 
 
-@pytest.mark.parametrize("path", ["logs", "logs/search", "logs/export", "alerts", "alerts/count", "notes", "sensors",
-                                  "rules", "skills", "insights", "inspektor/status", "inspektor/report", "geoip/192.0.2.1",
-                                  "ingest", "enroll", "", "../alerts"])
+@pytest.mark.parametrize("path", ["logs", "logs/search", "logs/export", "alerts", "alerts/count", "alerts/attackers",
+                                  "notes", "sensors", "rules", "skills", "insights", "inspektor/status",
+                                  "inspektor/report", "geoip/192.0.2.1", "ingest", "enroll", "", "../alerts"])
 def test_other_endpoints_do_not_exist(get, path):
     assert get(f"/api/v1/{path}").status_code == 404
 

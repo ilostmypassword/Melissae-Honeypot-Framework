@@ -414,6 +414,8 @@ export default function Alerts() {
     }
   }
 
+  const setSelectedTo = status => bulkSet(idsToChange(alerts.filter(a => selected.has(a._id)), status), status)
+
   const undoLast = async () => {
     if (!undo || busy) return
     setBusy(true)
@@ -466,8 +468,8 @@ export default function Alerts() {
     if (document.querySelector('[role="dialog"]') && !showHelp) return
     const row = focusIdx >= 0 ? rows[focusIdx] : null
     const setTarget = status => {
-      const target = selected.size > 0 ? alerts.filter(a => selected.has(a._id)) : row ? rowMembers(row) : []
-      bulkSet(idsToChange(target, status), status)
+      if (selected.size > 0) setSelectedTo(status)
+      else if (row) bulkSet(idsToChange(rowMembers(row), status), status)
     }
     const key = e.key
     if (key === 'Enter' && e.target.closest?.('button, a, input')) return
@@ -593,21 +595,21 @@ export default function Alerts() {
             <span className="text-xs text-text-muted">{selected.size} selected</span>
             <button
               disabled={busy}
-              onClick={() => bulkSet([...selected], 'acknowledged')}
+              onClick={() => setSelectedTo('acknowledged')}
               className="btn"
             >
               Acknowledge
             </button>
             <button
               disabled={busy}
-              onClick={() => bulkSet([...selected], 'resolved')}
+              onClick={() => setSelectedTo('resolved')}
               className="btn"
             >
               Resolve
             </button>
             <button
               disabled={busy}
-              onClick={() => bulkSet([...selected], 'new')}
+              onClick={() => setSelectedTo('new')}
               className="btn"
             >
               Reopen
