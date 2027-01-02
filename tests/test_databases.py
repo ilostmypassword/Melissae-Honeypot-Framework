@@ -374,7 +374,8 @@ def test_the_lure_names_the_account_that_mysql_accepts(tmp_path, kind):
         if kind == "env":
             assert all(values[key] in text for key in ("APP_DATABASE", "APP_USER", "APP_PASSWORD"))
             assert lures.read_application(text) == tuple(values[key] for key in persona.APP_KEYS)
-        assert "postgres" not in text and "5432" not in text
+        # A random key can hold these digits
+        assert "postgres" not in text and not re.search(r"\b5432\b", text)
         assert values["APP_USER"] != values["MYSQL_USER"] and values["REDIS_PASSWORD"] == ""
         stacks.add(values["APP_STACK"])
     assert stacks == set(lures.STACKS)
