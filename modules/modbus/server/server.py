@@ -3,6 +3,7 @@ import asyncio
 import os
 import logging
 import math
+import pwd
 import random
 import secrets
 import signal
@@ -349,9 +350,19 @@ async def run_server(honeypot: ModbusHoneypot):
     async with server:
         await server.serve_forever()
 
+# The folder of the log belongs to the account that installed the sensor, whose number is
+# not known here: the log is opened as root, before this
+def drop_privileges(account):
+    os.setgroups([])
+    os.setgid(account.pw_gid)
+    os.setuid(account.pw_uid)
+
+
 if __name__ == "__main__":
     # As PID 1 of the container, Python ignores SIGTERM unless it is handled
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    if os.getuid() == 0:
+        drop_privileges(pwd.getpwnam("modbus"))
 
     honeypot = ModbusHoneypot(sys.argv[1] if len(sys.argv) > 1 else None, os.environ.pop("DECOY_SEED", ""))
     
