@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-2.17-brightgreen?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/version-2.18-brightgreen?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker" />
   <img src="https://img.shields.io/badge/Python-3-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python" />
   <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=white" alt="React" />
@@ -57,7 +57,7 @@ Most honeypots give you a wall of logs. **Melissae gives you a fleet of decoys, 
 <details>
 <summary><strong>🚨 Alerts &amp; detection rules</strong></summary>
 <br>
-<img alt="Alert queue grouped by rule and source" src="docs/screenshots/alerts.png" />
+<img alt="Alert queue: one row per attacker, with its verdict and its rules, the most severe first" src="docs/screenshots/alerts.png" />
 <img alt="Detection rules with severity, score and trigger" src="docs/screenshots/rules.png" />
 </details>
 
