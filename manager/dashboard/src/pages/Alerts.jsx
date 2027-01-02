@@ -53,7 +53,7 @@ const REFRESH_INTERVAL = 20_000
 const FETCH_LIMIT = 5000
 const ROW_PAGE = 200
 const MEMBER_PAGE = 100
-const RULES_SHOWN = 4
+const RULES_SHOWN = 3
 const UNDO_MS = 10_000
 const DEFAULT_STATUS = 'new,acknowledged'
 const DONE_LABEL = { new: 'reopened', acknowledged: 'acknowledged', resolved: 'resolved' }
@@ -636,7 +636,7 @@ export default function Alerts() {
             value={ruleFilter}
             onChange={e => setParam('rule_id', e.target.value)}
             aria-label="Rule"
-            className="min-w-0 flex-1 lg:flex-none max-w-full px-2.5 py-1.5 bg-surface-secondary border border-border rounded-lg text-text-primary text-xs focus:border-border-light outline-none transition-colors"
+            className="min-w-0 flex-1 lg:flex-none max-w-full lg:max-w-[260px] px-2.5 py-1.5 bg-surface-secondary border border-border rounded-lg text-text-primary text-xs focus:border-border-light outline-none transition-colors"
           >
             <option value="">All rules</option>
             {ruleOptions.map(([id, name]) => (
@@ -690,6 +690,7 @@ export default function Alerts() {
                   {viewMode === 'attacker' ? (
                     <>
                       <th className="th">Attacker</th>
+                      <th className="th">Verdict</th>
                       <th className="th w-full min-w-[220px]">Rules</th>
                     </>
                   ) : (
@@ -939,43 +940,44 @@ function AttackerRows({
   const name = attacker.ip || 'unknown source'
   return (
     <>
-      <tr data-row={idx} aria-current={focused || undefined} onClick={onFocus} className={rowClass(focused, fresh)}>
-        <td className="px-3 py-2.5">
+      <tr data-row={idx} aria-current={focused || undefined} onClick={onFocus} className={`align-top ${rowClass(focused, fresh)}`}>
+        <td className="px-3 py-3">
           <input type="checkbox" checked={allSelected} onChange={onToggleSelect} className="accent-accent" aria-label={`Select ${name}`} />
         </td>
-        <td className="px-2 py-2.5"><ExpandButton expanded={expanded} label={name} onClick={onToggleExpand} /></td>
-        <td className="px-3 py-2.5 whitespace-nowrap">
+        <td className="px-2 py-3"><ExpandButton expanded={expanded} label={name} onClick={onToggleExpand} /></td>
+        <td className="px-3 py-3 whitespace-nowrap">
           <TimeCell first={attacker.first_seen} last={attacker.last_seen} />
         </td>
-        <td className="px-3 py-2.5"><SeverityTag severity={attacker.severity} /></td>
-        <td className="px-3 py-2.5">
-          <div className="flex flex-col items-start gap-1">
-            <IpLink ip={attacker.ip} note={note} />
-            {totals?.verdict && (
-              <span className="inline-flex items-center gap-1.5">
-                <VerdictTag verdict={totals.verdict} />
-                <span className="text-[11px] text-text-muted tabular-nums" title="Score of the attacker">{totals.score ?? '—'}</span>
-              </span>
-            )}
-          </div>
+        <td className="px-3 py-3"><SeverityTag severity={attacker.severity} /></td>
+        <td className="px-3 py-3">
+          {/* A long IPv6 address takes two lines rather than push the actions out of sight */}
+          <div className="w-max max-w-[155px]"><IpLink ip={attacker.ip} note={note} className="whitespace-normal break-all" /></div>
         </td>
-        <td className="px-3 py-2.5">
-          <ul className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <td className="px-3 py-2.5 whitespace-nowrap">
+          {totals?.verdict ? (
+            <span className="inline-flex items-center gap-2">
+              <VerdictTag verdict={totals.verdict} />
+              <span className="text-xs text-text-secondary tabular-nums" title="Score of the attacker">{totals.score ?? '—'}</span>
+            </span>
+          ) : <span className="text-xs text-text-muted">—</span>}
+        </td>
+        <td className="px-3 py-3">
+          <ul className="space-y-1.5">
             {attacker.groups.slice(0, RULES_SHOWN).map((g, i) => (
-              <li key={g.key} className="inline-flex items-center gap-1.5" title={`${g.rule_id} · ${g.severity}`}>
-                <SeverityDot severity={g.severity} />
-                <span className={`text-[13px] ${i === 0 ? 'text-text-primary' : 'text-text-secondary'}`}>{g.rule_name}</span>
-                {g.ids.length > 1 && <span className="text-[11px] text-text-muted tabular-nums">×{formatNumber(g.ids.length)}</span>}
+              <li key={g.key} className="flex items-baseline gap-2 text-[13px] leading-snug" title={`${g.rule_id} · ${g.severity}`}>
+                <span className="relative -top-0.5 inline-flex"><SeverityDot severity={g.severity} /></span>
+                <span className={i === 0 ? 'text-text-primary' : 'text-text-secondary'}>{g.rule_name}</span>
+                {g.ids.length > 1 && <span className="text-[11px] text-text-muted tabular-nums whitespace-nowrap">×{formatNumber(g.ids.length)}</span>}
               </li>
             ))}
             {hiddenRules > 0 && (
-              <li>
+              <li className="pl-3.5">
                 <button
                   onClick={onToggleExpand}
-                  className="text-[11px] text-text-muted hover:text-text-primary"
-                  title={attacker.groups.slice(RULES_SHOWN).map(g => g.rule_name).join(', ')}
+                  className="text-[11px] text-text-muted hover:text-text-primary whitespace-nowrap"
+                  title={attacker.groups.slice(RULES_SHOWN).map(g => g.rule_name).join('\n')}
                 >
-                  +{hiddenRules} rule{hiddenRules > 1 ? 's' : ''}
+                  {expanded ? 'Hide the details' : `+${hiddenRules} more rule${hiddenRules > 1 ? 's' : ''}`}
                 </button>
               </li>
             )}
@@ -992,8 +994,8 @@ function AttackerRows({
             </button>
           )}
         </CountCell>
-        <td className="px-3 py-2.5"><AlertStatusTag status={attacker.status} /></td>
-        <td className="px-3 py-2.5 text-right">
+        <td className="px-3 py-3"><AlertStatusTag status={attacker.status} /></td>
+        <td className="px-3 py-2 text-right">
           <RowActions row={attacker} scope="attacker" busy={busy} onLogs={onLogs} onStatus={onStatus} />
         </td>
       </tr>
@@ -1040,7 +1042,7 @@ function GroupRows({
           <TimeCell first={group.first_seen} last={group.last_seen} />
         </td>
         <td className="px-3 py-2.5"><SeverityTag severity={group.severity} /></td>
-        {nested ? <><td />{rule}</> : <>{rule}<td className="px-3 py-2.5"><IpLink ip={group.ip} note={note} /></td></>}
+        {nested ? <><td colSpan={2} />{rule}</> : <>{rule}<td className="px-3 py-2.5"><IpLink ip={group.ip} note={note} /></td></>}
         <CountCell row={group} />
         <td className="px-3 py-2.5"><AlertStatusTag status={group.status} /></td>
         <td className="px-3 py-2.5 text-right">
@@ -1064,7 +1066,7 @@ function GroupRows({
           <td className="px-3 py-2">
             {m.protocol ? <ProtocolTag protocol={m.protocol} /> : <span className="text-[11px] text-text-muted">—</span>}
           </td>
-          <td colSpan={2} className="px-3 py-2 text-[11px] text-text-secondary truncate max-w-[280px]" title={m.log?.action}>
+          <td colSpan={nested ? 3 : 2} className="px-3 py-2 text-[11px] text-text-secondary truncate max-w-[280px]" title={m.log?.action}>
             {m.log?.action || '—'}
           </td>
           <td className="px-3 py-2 text-[10px] text-text-muted font-mono">
@@ -1107,7 +1109,7 @@ function GroupRows({
       ))}
       {expanded && group.members.length > MEMBER_PAGE && (
         <tr className="border-b border-border/20 bg-surface-tertiary/20">
-          <td colSpan={9} className="px-3 py-2 text-center text-[11px] text-text-muted">
+          <td colSpan={nested ? 10 : 9} className="px-3 py-2 text-center text-[11px] text-text-muted">
             {formatNumber(group.members.length - MEMBER_PAGE)} older alerts of this group are not drawn; group actions still cover them.
           </td>
         </tr>
