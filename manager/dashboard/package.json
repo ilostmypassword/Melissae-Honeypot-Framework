@@ -1,7 +1,7 @@
 {
   "name": "melissae-dashboard",
   "private": true,
-  "version": "2.17.0",
+  "version": "2.18.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -28,5 +28,8 @@
     "postcss": "^8.4.0",
     "tailwindcss": "^3.4.0",
     "vite": "^6.0.0"
+  },
+  "overrides": {
+    "d3-color": "^3.1.0"
   }
 }
