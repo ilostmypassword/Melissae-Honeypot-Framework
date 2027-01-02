@@ -1,12 +1,11 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
-  fetchLogs, fetchLogStats, fetchLogTimeline, fetchAlertGroups, fetchCampaigns, fetchTrends,
+  fetchLogs, fetchLogStats, fetchLogTimeline, fetchAlertAttackers, fetchCampaigns, fetchTrends,
 } from '../api'
 import StatCard from '../components/StatCard'
 import PageTabs from '../components/PageTabs'
 import { SeverityTag } from '../components/Tags'
-import IpLink from '../components/IpLink'
 import {
   DailyChart, ProtocolChart, ActivityChart, Heatmap, SensorBarChart, ProtocolTimelineChart,
 } from '../components/charts'
@@ -16,7 +15,7 @@ import { useFleet } from '../context/FleetContext'
 import { useLatestRequest } from '../hooks'
 import LoadError from '../components/LoadError'
 import UpdatedAgo from '../components/UpdatedAgo'
-import { every } from '../utils'
+import { every, formatNumber } from '../utils'
 
 const REFRESH_INTERVAL = 30_000
 const NO_ROWS = []
@@ -30,7 +29,7 @@ export default function Dashboard() {
   const [trends, setTrends] = useState(null)
   const [recentLogs, setRecentLogs] = useState(null)
   const sensors = useFleet()
-  const [newAlertGroups, setNewAlertGroups] = useState(null)
+  const [newAlerts, setNewAlerts] = useState(null)
   const [campaigns, setCampaigns] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -46,12 +45,12 @@ export default function Dashboard() {
     const failed = []
     const optional = (name, request) => request.catch(() => { failed.push(name); return null })
     try {
-      const [statsData, timelineData, trendData, logsData, groupsData, campaignData] = await Promise.all([
+      const [statsData, timelineData, trendData, logsData, alertsData, campaignData] = await Promise.all([
         fetchLogStats(params),
         optional('activity charts', fetchLogTimeline(params)),
         optional('trends', fetchTrends(params)),
         optional('live sensor activity', fetchLogs({ sensor_id: params.sensor_id, limit: 200 })),
-        optional('new alerts', fetchAlertGroups({ ...params, status: 'new', limit: 50 })),
+        optional('new alerts', fetchAlertAttackers({ ...params, status: 'new', limit: 50 })),
         optional('campaigns', fetchCampaigns(params)),
       ])
       if (!isCurrent()) return
@@ -62,7 +61,7 @@ export default function Dashboard() {
       setTimeline(timelineData || keep)
       setTrends(trendData || keep)
       setRecentLogs(Array.isArray(logsData) ? logsData : keep)
-      setNewAlertGroups(Array.isArray(groupsData?.groups) ? groupsData : keep)
+      setNewAlerts(Array.isArray(alertsData?.attackers) ? alertsData : keep)
       setCampaigns(campaignData || keep)
       setMissing(failed)
       setLastRefresh(Date.now())
@@ -82,8 +81,8 @@ export default function Dashboard() {
   }, [loadData])
 
   const timeline = timelineData || NO_ROWS
-  const recentAlertGroups = newAlertGroups?.groups || NO_ROWS
-  const hiddenAlertGroups = Math.max(0, (newAlertGroups?.total || 0) - recentAlertGroups.length)
+  const alertAttackers = newAlerts?.attackers || NO_ROWS
+  const hiddenAttackers = Math.max(0, (newAlerts?.total || 0) - alertAttackers.length)
 
   const sensorIds = useMemo(() => [...new Set(sensors.map(a => a.sensor_id).filter(Boolean))].sort(), [sensors])
 
@@ -144,37 +143,39 @@ export default function Dashboard() {
                 Triage →
               </Link>
             </div>
-            {recentAlertGroups.length > 0 ? (
+            {alertAttackers.length > 0 ? (
               <>
                 <div className="panel-scroll flex-1 min-h-0 -mr-3 pr-1 divide-y divide-border/40">
-                  {recentAlertGroups.map(g => (
-                    <div key={`${g.rule_id}|${g.ip}`} className="flex items-center gap-2 py-2 min-w-0">
-                      <SeverityTag severity={g.severity} />
-                      <Link
-                        to={`/alerts?status=new&rule_id=${encodeURIComponent(g.rule_id || '')}`}
-                        className="text-xs font-semibold text-text-primary truncate flex-1 min-w-0 hover:text-accent-hover"
-                      >
-                        {g.rule_name || g.rule_id}
-                      </Link>
-                      {g.ip && <IpLink ip={g.ip} className="text-[10px]" />}
-                      {g.count > 1 && (
-                        <span className="text-[10px] font-mono text-text-muted shrink-0 px-1.5 py-0.5 rounded bg-surface-tertiary border border-border">
-                          ×{g.count}
+                  {alertAttackers.map(a => (
+                    <Link
+                      key={a.ip || '_'}
+                      to={`/alerts?status=new${a.ip ? `&ip=${encodeURIComponent(a.ip)}` : ''}`}
+                      title={`${a.rule_name}\n${formatNumber(a.count)} new alert${a.count > 1 ? 's' : ''} from ${a.ip || 'an unknown source'}: open in the queue`}
+                      className="group flex items-center gap-2 py-2 min-w-0"
+                    >
+                      <span className="w-[62px] shrink-0"><SeverityTag severity={a.severity} /></span>
+                      <span className="font-mono text-xs text-text-primary truncate shrink-0 max-w-[45%] group-hover:text-accent-hover">
+                        {a.ip || 'Unknown source'}
+                      </span>
+                      <span className="text-xs text-text-secondary truncate flex-1 min-w-0">{a.rule_name}</span>
+                      {(a.rules > 1 || a.count > 1) && (
+                        <span className="text-[10px] text-text-muted tabular-nums shrink-0 px-1.5 py-0.5 rounded bg-surface-tertiary border border-border">
+                          {a.rules > 1 ? `+${a.rules - 1} rule${a.rules > 2 ? 's' : ''}` : `×${formatNumber(a.count)}`}
                         </span>
                       )}
-                    </div>
+                    </Link>
                   ))}
                 </div>
-                {hiddenAlertGroups > 0 && (
+                {hiddenAttackers > 0 && (
                   <Link to="/alerts?status=new" className="pt-2 border-t border-border/40 text-[11px] text-text-muted hover:text-accent-hover">
-                    +{hiddenAlertGroups} older new alert group{hiddenAlertGroups > 1 ? 's' : ''} in the queue
+                    +{formatNumber(hiddenAttackers)} more attacker{hiddenAttackers > 1 ? 's' : ''} in the queue
                   </Link>
                 )}
               </>
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center text-center py-6">
-                {newAlertGroups && <div className="text-2xl mb-2 opacity-40">✓</div>}
-                <div className="text-xs text-text-muted">{newAlertGroups ? 'No new alerts' : 'Alerts could not be loaded'}</div>
+                {newAlerts && <div className="text-2xl mb-2 opacity-40">✓</div>}
+                <div className="text-xs text-text-muted">{newAlerts ? 'No new alerts' : 'Alerts could not be loaded'}</div>
               </div>
             )}
           </div>

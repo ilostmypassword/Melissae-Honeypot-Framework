@@ -115,14 +115,54 @@ def test_alerts(client, alerts, query, expected):
     assert ids(client.get(f"/api/alerts{query}")) == list(expected)
 
 
-def test_alert_counts_and_groups(client, alerts):
+def test_alert_counts(client, alerts):
     counts = client.get("/api/alerts/count").get_json()
     assert (counts["total"], counts["new"], counts["resolved"]) == (8, 6, 2)
     assert counts["severity"] == {"critical": 2, "high": 2, "medium": 2, "low": 2}
-    assert counts["groups"] == 4
-    groups = client.get("/api/alerts/groups?limit=1").get_json()
-    assert groups["total"] == 4
-    assert [(g["rule_id"], g["count"], g["severity"]) for g in groups["groups"]] == [("MLS000", 2, "critical")]
+    assert (counts["groups"], counts["new_attackers"]) == (4, 2)
+    counts = client.get("/api/alerts/count?status=resolved&ip=203.0.113.1").get_json()
+    assert (counts["total"], counts["new_attackers"]) == (1, 1)
+
+
+@pytest.fixture
+def attackers(db, now):
+    rows = [  # ip, rule, severity, status, age in hours
+        ("203.0.113.1", "MLS001", "medium", "new", 1),
+        ("203.0.113.2", "MLS002", "critical", "new", 30),
+        ("203.0.113.2", "MLS001", "medium", "new", 2),
+        ("203.0.113.2", "MLS001", "medium", "new", 3),
+        ("203.0.113.3", "MLS002", "critical", "resolved", 1),
+        ("203.0.113.3", "MLS003", "low", "new", 1),
+        ("203.0.113.4", "MLS002", "critical", "new", 40),
+    ]
+    db["alerts"].insert_many([{
+        "_id": f"{index:064x}", "ip": ip, "rule_id": rule, "rule_name": f"Rule {rule}", "severity": severity,
+        "status": status, "sensor_id": SENSOR, "created_at": iso(now - timedelta(hours=age)),
+    } for index, (ip, rule, severity, status, age) in enumerate(rows)])
+    db["threats"].insert_one({"ip": "203.0.113.2", "protocol-score": 90, "verdict": "malicious"})
+
+
+@pytest.mark.parametrize("query, expected", [
+    ("?status=new", [2, 4, 1, 3]),
+    ("", [3, 2, 4, 1]),
+    ("?status=new&limit=1", [2]),
+    ("?status=new&range=24h", [1, 2, 3]),
+    ("?ip=203.0.113.4", [4]),
+    ("?rule_id=MLS003", [3]),
+    ("?sensor_id=unknown", []),
+])
+def test_alert_attackers_are_sorted_by_severity_then_date(client, attackers, query, expected):
+    rows = client.get(f"/api/alerts/attackers{query}").get_json()["attackers"]
+    assert [int(row["ip"].rsplit(".", 1)[1]) for row in rows] == expected
+
+
+def test_alert_attacker_sums_up_its_rules(client, attackers, now):
+    body = client.get("/api/alerts/attackers?status=new&limit=3").get_json()
+    assert body["total"] == 4
+    assert body["attackers"][0] == {
+        "ip": "203.0.113.2", "severity": "critical", "rule_id": "MLS002", "rule_name": "Rule MLS002", "rules": 2,
+        "count": 3, "last_seen": iso(now - timedelta(hours=2)), "score": 90, "verdict": "malicious"}
+    assert (body["attackers"][1]["score"], body["attackers"][1]["verdict"]) == (None, None)
 
 
 def test_alert_status(client, db, alerts):
@@ -165,7 +205,8 @@ def test_rules(client):
     ("/api/alerts?limit=abc", 400),
     ("/api/alerts?ip=abc", 400),
     ("/api/alerts/count?ip=abc", 400),
-    ("/api/alerts/groups?limit=abc", 400),
+    ("/api/alerts/attackers?limit=abc", 400),
+    ("/api/alerts/attackers?ip=abc", 400),
     ("/api/threats?limit=abc", 400),
     ("/api/attackers/abc", 400),
     ("/api/attackers/203.0.113.1", 404),
@@ -200,7 +241,7 @@ def test_post_errors(client, path, body, status):
 
 
 @pytest.mark.parametrize("path", ["/api/logs", "/api/logs/search", "/api/logs/export", "/api/alerts",
-                                  "/api/alerts/count", "/api/threats", "/api/sensors", "/api/campaigns"])
+                                  "/api/alerts/count", "/api/alerts/attackers", "/api/threats", "/api/sensors", "/api/campaigns"])
 def test_database_down(client, monkeypatch, path):
     down = MongoClient("mongodb://127.0.0.1:1", serverSelectionTimeoutMS=20)
     monkeypatch.setattr(api, "get_db", lambda: down["melissae_tests"])
