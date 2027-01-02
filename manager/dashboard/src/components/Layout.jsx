@@ -70,13 +70,13 @@ export default function Layout({ children }) {
     return () => window.removeEventListener('keydown', handler)
   }, [])
 
-  // Poll the active-alerts count for the navbar badge
+  // Poll the number of attackers with new alerts for the navbar badge
   useEffect(() => {
     let cancelled = false
     const tick = async () => {
       try {
         const c = await fetchAlertCounts()
-        if (!cancelled) setAlertBadge(c?.new_groups ?? 0)
+        if (!cancelled) setAlertBadge(c?.new_attackers ?? 0)
       } catch {
         /* ignore: best-effort */
       }
@@ -193,6 +193,9 @@ export default function Layout({ children }) {
                     : item.badge === 'sensors' && !issues.some(i => i.level === 'critical')
                       ? 'bg-verdict-suspicious/15 text-verdict-suspicious'
                       : 'bg-verdict-malicious/15 text-[#dba3a3]'
+                  const badgeTitle = item.badge === 'alerts'
+                    ? `${badgeCount} attacker${badgeCount > 1 ? 's' : ''} with new alerts`
+                    : `${badgeCount} pending`
                   return (
                     <NavLink
                       key={item.to}
@@ -208,7 +211,7 @@ export default function Layout({ children }) {
                       <item.icon active={isActive} />
                       <span className="truncate flex-1">{item.label}</span>
                       {badgeCount > 0 && (
-                        <span aria-label={`${badgeCount} pending`} className={`shrink-0 ml-auto inline-flex items-center justify-center min-w-[18px] h-[18px] px-1.5 rounded-full text-[11px] font-medium tabular-nums leading-none ${badgeTone}`}>
+                        <span aria-label={badgeTitle} title={badgeTitle} className={`shrink-0 ml-auto inline-flex items-center justify-center min-w-[18px] h-[18px] px-1.5 rounded-full text-[11px] font-medium tabular-nums leading-none ${badgeTone}`}>
                           {badgeCount > 99 ? '99+' : badgeCount}
                         </span>
                       )}

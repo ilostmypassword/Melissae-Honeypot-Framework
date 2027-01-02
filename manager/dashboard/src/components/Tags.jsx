@@ -102,11 +102,16 @@ const severityText = {
 }
 
 
+export function SeverityDot({ severity }) {
+  return <span className={`shrink-0 w-1.5 h-1.5 rounded-full ${severityDots[severity?.toLowerCase()] || 'bg-text-muted'}`} aria-hidden="true" />
+}
+
+
 export function SeverityTag({ severity }) {
   const key = severity?.toLowerCase() || 'medium'
   return (
     <span className={`inline-flex align-middle items-center gap-1.5 text-xs font-medium whitespace-nowrap ${severityText[key] || 'text-text-secondary'}`}>
-      <span className={`w-1.5 h-1.5 rounded-full ${severityDots[key] || 'bg-text-muted'}`} aria-hidden="true" />
+      <SeverityDot severity={key} />
       {capitalize(severity || 'unknown')}
     </span>
   )

@@ -90,6 +90,7 @@ Arguments go to pytest, for example `./tests/run.sh -k MLS008` for a single rule
 | `test_webhook.py` | Notifications: one message per rule and IP, sensors down and back, retries, no burst after an outage, and neutralised attacker text in Discord, Slack and JSON |
 | `test_stix_dates.py` | Each attacker keeps its creation date, used in STIX exports |
 | `stix.test.mjs` | STIX exports keep the same IDs and dates, and an attacker is the same object in every export |
+| `alertGroups.test.mjs` | The alert queue: alerts gathered by rule and by attacker, their order, and what each action changes |
 | `test_sensor_update.py` | `update` and `restart` leave the modules running when an image cannot be built |
 
 These tests start no decoy. Another command builds the real ones, visits each of them as an attacker would (login, command, file, exploit) and checks that the sensor reads every step in their logs:

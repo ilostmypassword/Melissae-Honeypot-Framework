@@ -249,8 +249,8 @@ export async function fetchAlertCounts(filters = {}) {
   return res.json()
 }
 
-export function fetchAlertGroups({ status, sensor_id, range, limit } = {}) {
-  return getJson('/alerts/groups', { status, sensor_id, range, limit })
+export function fetchAlertAttackers({ status, severity, rule_id, ip, sensor_id, range, limit } = {}) {
+  return getJson('/alerts/attackers', { status, severity, rule_id, ip, sensor_id, range, limit })
 }
 
 export const ALERTS_CHANGED = 'melissae:alerts-changed'
