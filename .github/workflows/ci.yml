@@ -4,6 +4,10 @@ on:
   pull_request:
   push:
     branches: [main]
+  # The decoys are made from the packages of Ubuntu and Debian: a new version of one of
+  # them can break a build, or what it records, without any change here
+  schedule:
+    - cron: "23 3 * * *"
 
 permissions:
   contents: read
@@ -47,3 +51,23 @@ jobs:
           persist-credentials: false
       - run: docker compose --profile inspektor build ${{ matrix.service }}
         working-directory: manager
+
+  decoys:
+    name: Decoys (${{ matrix.modules }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The first three compile their own programs
+        modules:
+          - ssh
+          - telnet
+          - cve-2026-24061
+          - http ftp modbus mqtt mcp mysql redis cve-2021-41773 cve-2025-55182
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Several words: one argument for each module
+      - run: ./tests/decoys/run.sh ${{ matrix.modules }}

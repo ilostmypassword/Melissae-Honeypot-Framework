@@ -263,7 +263,7 @@ ensure_images_current() {
     [ "$(cat "$IMAGES_STAMP" 2>/dev/null)" = "$rev" ] && return 0
     info "Code changed since the decoy images were built: rebuilding them..."
     if ! "${compose_cmd[@]}" build; then
-        error "Build failed: modules not started"
+        error "Build failed: the modules were left as they are"
         return 1
     fi
     mark_images_current
@@ -489,7 +489,7 @@ cmd_help() {
     echo -e "  ${CYAN}stop${RESET} [module|all]             Stop modules"
     echo -e "  ${CYAN}restart${RESET} [module|all]          Restart modules"
     echo -e "  ${CYAN}build${RESET}                        Rebuild containers"
-    echo -e "  ${CYAN}update${RESET}                       Stop, git pull, rebuild, prompt to restart"
+    echo -e "  ${CYAN}update${RESET}                       Git pull, rebuild, prompt to restart"
     echo
     echo -e "${BOLD}${WHITE}MODULES${RESET}"
     echo -e "  ${CYAN}list${RESET}                         List available modules with status"
@@ -1187,8 +1187,9 @@ cmd_stop() {
     success "Services stopped"
 }
 
+# The images first: a build that fails must not leave the sensor stopped
 cmd_restart() {
-    cmd_stop "$@" && cmd_start "$@"
+    ensure_compose_cmd && ensure_images_current && cmd_stop "$@" && cmd_start "$@"
 }
 
 cmd_build() {
@@ -1213,38 +1214,38 @@ cmd_update() {
     fi
 
     echo
-    info "Step 1/3: Stopping honeypot modules and daemon..."
-    cmd_stop all
-
-    echo
-    info "Step 2/3: Pulling latest changes (git pull)..."
+    info "Step 1/3: Pulling latest changes (git pull)..."
     _migrate_config
     if ! git -C "$repo_root" pull --ff-only; then
-        error "git pull failed. Resolve conflicts manually then re-run 'update'."
+        error "git pull failed: the modules still run the previous version. Resolve conflicts manually then re-run 'update'."
         return 1
     fi
     success "Repository updated"
     compose_cmd=()
     ensure_compose_cmd || return 1
 
+    # The modules run until their new images are ready: the packages that these are made
+    # from change upstream, and a build that fails must not leave the sensor stopped
     echo
-    info "Step 3/3: Rebuilding honeypot containers..."
+    info "Step 2/3: Rebuilding honeypot containers..."
     if ! "${compose_cmd[@]}" build --no-cache; then
-        error "Build failed."
+        error "Build failed: the modules still run the previous version. Re-run 'update' once it is fixed."
         return 1
     fi
     mark_images_current
     success "Containers rebuilt"
 
     echo
+    info "Step 3/3: Restarting enabled modules and daemon..."
     local answer=""
     read -r -p "$(echo -e "${YELLOW}[?]${RESET} Restart enabled modules now? [Y/n] ")" answer
     case "${answer,,}" in
         ""|y|yes)
+            cmd_stop all
             cmd_start all
             ;;
         *)
-            warn "Modules left stopped. Run 'start' when ready."
+            warn "The modules still run the previous version. Run 'restart' when ready."
             ;;
     esac
 }
