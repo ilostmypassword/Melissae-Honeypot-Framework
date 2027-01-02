@@ -49,4 +49,8 @@ visitor python ../tests/decoys/prepare.py "$work" "$image" "$@"
 
 compose "${build[@]}"
 compose up --detach --quiet-pull
+# The SSH server draws its keys while its image is built
+if grep -q '"melissae_ssh":' "$work/decoys.json"; then
+    compose exec -T melissae_ssh sh -c 'cat /etc/ssh/ssh_host_*_key.pub' | sed 's/^/melissae_ssh /' > "$work/known_hosts"
+fi
 compose run --rm visitor

@@ -20,6 +20,8 @@ import log_parser
 import persona
 
 SENSOR = Path(__file__).resolve().parents[2] / "sensor"
+# Written by run.sh. An SSH server with another key is refused
+KNOWN_HOSTS = SENSOR.parent / "known_hosts"
 WRONG = "not-the-password"
 AGENT = "decoy-check/1.0"
 SCRIPT = b"#!/bin/sh\necho a file that only this check drops\n"
@@ -122,7 +124,7 @@ def visit_ssh(host, values):
     def session(user, password):
         sock = connect(host, 22)
         client = paramiko.SSHClient()
-        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        client.load_host_keys(KNOWN_HOSTS)
         seen = {**address(sock), "protocol": "ssh", "user": user}
         return client, seen, lambda: client.connect(host, username=user, password=password, sock=sock,
                                                     allow_agent=False, look_for_keys=False)
