@@ -190,6 +190,12 @@ services:
       - "502:502"
     volumes:
       - ./logs/modbus:/host-logs/modbus
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - DAC_OVERRIDE
     security_opt:
       - no-new-privileges:true
     pids_limit: 256
